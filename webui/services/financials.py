@@ -122,7 +122,12 @@ class FinancialsService:
     # wacc_components (the Financeiro review picks) — cached v3 payloads
     # would render without the new cards.
     _NS_OVERVIEW = "financials_overview_v4"
-    _NS_STATEMENTS = "financials_statements"
+    # [v2.2.1.16] ITEM 5 — the statements payload gained the conditional
+    # ``currency_note`` key (a foreign-currency filer's all-"—" columns
+    # now explain themselves; a pre-bump cached row for such a filer
+    # would keep serving the silently-BRL-assumed values — the ns bump
+    # rebuilds every row once).
+    _NS_STATEMENTS = "financials_statements_v2"
     # [v2.2.1.5] THE SUBTAB SPLIT — the Financeiro Visão Geral became
     # THREE lazy subtabs (Visão Geral · Trajetória · Risco & Retorno),
     # and each one now asks ONLY for the sections it renders: the
@@ -178,7 +183,11 @@ class FinancialsService:
     # [v2.1.7] bumped v3 → v4: the earnings-quality trio (receivables ×
     # revenue, inventory × COGS, margin jump) joined the rows — cached
     # v3 payloads must not shadow the new checks.
-    _NS_RED_FLAGS = "financials_red_flags_v4"
+    # [v2.2.1.16] ITEM 5 — bumped v4 → v5: the conditional
+    # ``currency_note`` (a foreign-currency filer's "não verificável"
+    # rows explain themselves; the pre-bump row would serve the
+    # silently-BRL-assumed reads).
+    _NS_RED_FLAGS = "financials_red_flags_v5"
 
     # [WebUI v2.2.1.4] PERF — SINGLE-FLIGHT. The overview build is the
     # heaviest payload in the app; the user's reload-while-pending
@@ -409,10 +418,22 @@ class FinancialsService:
     # a background thread (one per namespace+ticker — see _SWR_INFLIGHT)
     # under the SAME single-flight lock a synchronous build rides.
     def _swr_serve(self, ns: str, tk: str, view: str,
-                   fp: str) -> dict[str, Any] | None:
+                   fp: str, *, key: str | None = None,
+                   lock_key: str | None = None, fp_fn=None,
+                   build=None) -> dict[str, Any] | None:
+        """[v2.2.1.16] ITEM 4 — GENERALIZED: ``key`` is the payload-cache
+        key (today it was always tk — the statements cache keys are
+        {tk}|{period}|{n}, the red-flags key is tk) and the background
+        rebuild rides fp_fn/build (the kick's own dispatch — overview
+        keeps its defaults). All defaults reproduce the overview path
+        byte-for-byte; the statements/red-flags views ride the same
+        stale-serve + bg-rebuild the overview does (a reload-while-pending
+        used to fire 2+ concurrent FULL builds on THEM too).
+        """
+        key = tk if key is None else key
         try:
             from data_sources import _cache as _dc
-            row = _dc.get_webui_payload_stale(ns, tk)
+            row = _dc.get_webui_payload_stale(ns, key)
         except Exception:
             row = None
         if row is None:
@@ -448,7 +469,8 @@ class FinancialsService:
               f"miss (fp moved) — serving stale + rebuilding in "
               f"background\n  stored:    {stored_fp}\n"
               f"  expected:  {fp}", file=sys.stderr)
-        kick_ok = self._swr_kick(ns, tk, view, fp)
+        kick_ok = self._swr_kick(ns, tk, view, fp, key=key,
+                                 lock_key=lock_key, fp_fn=fp_fn, build=build)
         payload = row.get("payload") or {}
         # [v2.2.1.8] review — _cached_at pops UNCONDITIONALLY (the
         # fresh-hit path does the same; a leaked underscore key in the
@@ -518,9 +540,10 @@ class FinancialsService:
             del payload["_cached_at"]
         return ts
 
-    def _swr_kick(self, ns: str, tk: str, view: str,
-                  fp: str) -> bool:
-        """The background rebuild — ONE per (ns, ticker) at a time.
+    def _swr_kick(self, ns: str, tk: str, view: str, fp: str, *,
+                  key: str | None = None, lock_key: str | None = None,
+                  fp_fn=None, build=None) -> bool:
+        """The background rebuild — ONE per (ns, key) at a time.
 
         The rebuild re-checks the payload cache under the lock first:
         a synchronous builder (or an earlier background run) may have
@@ -551,9 +574,21 @@ class FinancialsService:
         existed. The kick now records the start failure in
         _SWR_FAILED (the very next poll surfaces the honest _error)
         AND answers False so the caller can answer _error immediately.
+
+        [v2.2.1.16] ITEM 4 — GENERALIZED: ``key`` (the payload-cache key
+        — was always tk), ``lock_key`` (the single-flight lock key —
+        was tk+":"+view), ``fp_fn`` (the fingerprint rule — was
+        _resolve_fp(tk, view)) and ``build`` (the builder — was
+        _build_overview(tk, view)) let statements()/red_flags_view ride
+        the SAME background rebuild the overview does (overview's
+        defaults reproduce its path exactly).
         """
         import time as _time
-        guard_key = f"{ns}|{tk}"
+        key = tk if key is None else key
+        lock_key = (tk + ":" + view) if lock_key is None else lock_key
+        fp_fn = (lambda: self._resolve_fp(tk, view)) if fp_fn is None else fp_fn
+        build = build or (lambda: self._build_overview(tk, view=view))
+        guard_key = f"{ns}|{key}"
         with self._SWR_INFLIGHT_GUARD:
             if guard_key in self._SWR_INFLIGHT:
                 return True   # a worker already owns this build
@@ -569,20 +604,20 @@ class FinancialsService:
 
         def _bg() -> None:
             try:
-                with self._build_lock(tk + ":" + view):
+                with self._build_lock(lock_key):
                     # re-resolve NOW (under the lock) — a sync that
                     # landed mid-flight moved the fingerprint
-                    fp_now = self._resolve_fp(tk, view)
+                    fp_now = fp_fn()
                     if fp_now:
                         try:
                             from data_sources import _cache as _dc
-                            fresh = _dc.get_webui_payload(ns, tk, fp_now)
+                            fresh = _dc.get_webui_payload(ns, key, fp_now)
                         except Exception:
                             fresh = None
                         if fresh is not None:
                             return    # landed while we waited
-                    result = self._build_overview(tk, view=view)
-                    if "_error" in result:
+                    result = build()
+                    if isinstance(result, dict) and "_error" in result:
                         _fail(str(result.get("_error") or
                                   "build errored"))
                         return
@@ -593,7 +628,7 @@ class FinancialsService:
                     # moved while the walk ran (a mid-build sync mixes
                     # generations); a moved fp SKIPS the store (a
                     # mixed payload must not shadow a clean rebuild).
-                    fp_after = self._resolve_fp(tk, view)
+                    fp_after = fp_fn()
                     if fp_after != fp_now:
                         # NOT a failure marker: the poller's NEXT kick
                         # rebuilds clean under the new fp automatically
@@ -606,7 +641,7 @@ class FinancialsService:
                         return
                     try:
                         from data_sources import _cache as _dc
-                        _dc.set_webui_payload(ns, tk, fp_now, result)
+                        _dc.set_webui_payload(ns, key, fp_now, result)
                     except Exception:
                         pass
             except Exception as e:
@@ -626,7 +661,7 @@ class FinancialsService:
         # failure is recorded (the next poll surfaces _error) and the
         # kick answers False so THIS call answers _error now.
         try:
-            threading.Thread(target=_bg, name=f"swr-{ns}-{tk}",
+            threading.Thread(target=_bg, name=f"swr-{ns}-{key}",
                              daemon=True).start()
             return True
         except Exception as e:
@@ -856,6 +891,20 @@ class FinancialsService:
         return result
 
     def _build_overview(self, tk: str, view: str = "full") -> dict[str, Any]:
+        """The build — see _build_overview_body for the sections.
+
+        [v2.2.1.16] ITEM 3 — ONE engine_cache_scope for the WHOLE build:
+        the TTM engines, the ratios walk and the single-metric reads now
+        share ONE in-memory cache (the per-section scopes below become
+        re-entrant no-ops) AND one write-behind flush at exit (ITEM 1 —
+        one set_cached_batch for every engine row the build computed
+        instead of one connect+commit per miss).
+        """
+        from skills._base import engine_cache_scope
+        with engine_cache_scope():
+            return self._build_overview_body(tk, view=view)
+
+    def _build_overview_body(self, tk: str, view: str = "full") -> dict[str, Any]:
         result: dict[str, Any] = {"ticker": tk}
 
         # [v2.2.1.5] the view's own section set — a section not in the
@@ -887,6 +936,65 @@ class FinancialsService:
         else:
             quarterly_periods = _QUARTERLY_PERIODS
 
+        # ── 0. [v2.2.1.16] ITEM 3 — THE SINGLE DFP PASS + THE SHARED
+        # QUARTERLY FETCH. The build used to read the same DFP rows 4-5×
+        # per payload (the annual summary's own pass, the red-flags'
+        # _fetch_all_statements_annual, the DVA mode's
+        # _fetch_complete_annual — and the TTM mode's internal
+        # quarterly() ON TOP of the quarterly section's own). ONE
+        # _fetch_all_statements_annual at the max depth any consumer
+        # needs now feeds them all: (a) the annual summary section rides
+        # _annual_summary_from_all_data (the reshape of its accounts into
+        # what _extract_metrics consumes); (b) _red_flags takes the pass
+        # as prefetched data (no second fetch); (c) _dva_payout takes the
+        # DVA accounts from the same pass; (d) the TTM section and the
+        # quarterly section share ONE quarterly() call (the TTM mode's
+        # own fetch — trimmed to each consumer's depth).
+        # The pass fetches the UNION code set (KEY_CODES_BY_GRUPO +
+        # SUMMARY_CODES' extras — 2.08/7.11.04/6.01.04/6.02.01.02) so the
+        # reshape's metrics read exactly what _build_annual_summary's own
+        # query returned.
+        all_data: dict | None = None
+        if sec["annual"] or sec["red_flags"] or sec["dva"]:
+            try:
+                # [v2.2.1.16] SUMMARY_CODES rides the FETCHERS import (the
+                # skill's own data layer re-exports it — the spin-off
+                # boundary inventory pins fetchers as THIS service's seam,
+                # and a second skills module would need a new INVENTORY
+                # row for one constant).
+                from skills.cvm.financials.fetchers import (
+                    SUMMARY_CODES,
+                    _fetch_all_statements_annual,
+                )
+                dfp_need = max(
+                    annual_periods,
+                    5 if sec["red_flags"] else 0,
+                    10 if sec["dva"] else 0,
+                )
+                all_data = _fetch_all_statements_annual(
+                    tk, 1, dfp_need, extra_codes=SUMMARY_CODES)
+            except Exception as e:
+                all_data = None
+                print(f"[webui] financials.overview({tk},{view}) single "
+                      f"DFP pass failed: {e}", file=sys.stderr)
+
+        qrt_data: dict | None = None
+        if sec["ttm"] or sec["quarterly"]:
+            try:
+                from skills.cvm.financials.modes.quarterly import quarterly
+                # the TTM mode's own fetch needs periods+3 quarters (the
+                # year-ago window's snapshot average); the quarterly
+                # section's depth can be shallower (main: 1) or deeper
+                # (trajetória: 20) — ONE call at the max, trimmed per read
+                n_q = max(quarterly_periods,
+                           _TTM_PERIODS + 3 if sec["ttm"] else 0)
+                qrt_data = quarterly(company=tk, periods=n_q,
+                                     include_ttm=False)
+            except Exception as e:
+                qrt_data = None
+                print(f"[webui] financials.overview({tk},{view}) shared "
+                      f"quarterly fetch failed: {e}", file=sys.stderr)
+
         # ── 1. Latest TTM (real trailing twelve months) ──
         # The ttm mode returns periods OLDEST-FIRST; the last entry is the
         # latest TTM window (ending at the most recent quarter). We keep the
@@ -896,13 +1004,15 @@ class FinancialsService:
         # periods[-1] (the latest); ``windows="ends"`` computes exactly
         # those two (the 3 middle 8-engine chains were computed and
         # thrown away on every build — 5 windows → 2).
+        # [v2.2.1.16] ITEM 3 — the SHARED quarterly fetch rides in via
+        # ``quarterly_data`` (the mode's own call is skipped when the
+        # shared data is present).
         if sec["ttm"]:
             try:
-                from skills._base import engine_cache_scope
                 from skills.cvm.financials.modes.ttm import ttm as ttm_mode
-                with engine_cache_scope():
-                    ttm_data = ttm_mode(company=tk, periods=_TTM_PERIODS,
-                                        windows="ends")
+                ttm_data = ttm_mode(company=tk, periods=_TTM_PERIODS,
+                                    windows="ends",
+                                    quarterly_data=qrt_data)
                 if ttm_data.get("status") == "ok" and ttm_data.get("periods"):
                     periods = ttm_data["periods"]
                     latest = periods[-1]
@@ -925,28 +1035,48 @@ class FinancialsService:
                 result["ttm_error"] = str(e)
 
         # ── 2. Annual summary (10 years — Trajetória from 2016) ──
+        # [v2.2.1.16] ITEM 3 — derived from the SINGLE DFP pass (the
+        # reshape), falling back to the annual mode's own pass only when
+        # the pass failed (payload shape identical).
         if sec["annual"]:
             try:
-                from skills.cvm.financials.modes.annual import annual
-                annual_data = annual(company=tk, periods=annual_periods)
+                if all_data is not None:
+                    from skills.cvm.financials.fetchers import (
+                        _annual_summary_from_all_data,
+                    )
+                    annual_data = _annual_summary_from_all_data(
+                        all_data, annual_periods)
+                else:
+                    from skills.cvm.financials.modes.annual import annual
+                    annual_data = annual(company=tk, periods=annual_periods)
                 result["annual"] = annual_data if annual_data.get("status") == "ok" else None
             except Exception as e:
                 result["annual"] = None
                 result["annual_error"] = str(e)
 
         # ── 3. Quarterly summary (8 quarters — trend table) ──
+        # [v2.2.1.16] ITEM 3 — the SHARED quarterly fetch (the same call
+        # the TTM section rode), trimmed to THIS section's depth (main's
+        # single latest quarter; the payload content is byte-identical
+        # to the section's own fetch).
         if sec["quarterly"]:
             try:
-                from skills.cvm.financials.modes.quarterly import quarterly
-                # [v2.2.1.7] include_ttm=False — the WebUI reads only
-                # ``periods`` from this response (its own ttm section
-                # rides the TTM mode above); the response's own 8-
-                # engine ttm chain was computed and discarded on every
-                # build (PERF-B's fix 2 — the same skip the TTM mode
-                # itself and the comparison keeps opting out of).
-                quarterly_data = quarterly(
-                    company=tk, periods=quarterly_periods,
-                    include_ttm=False)
+                if qrt_data is not None and qrt_data.get("status") == "ok":
+                    pds = list(qrt_data.get("periods") or [])
+                    if len(pds) > quarterly_periods:
+                        pds = pds[-quarterly_periods:]
+                    quarterly_data = {**qrt_data, "periods": pds}
+                else:
+                    from skills.cvm.financials.modes.quarterly import quarterly
+                    # [v2.2.1.7] include_ttm=False — the WebUI reads only
+                    # ``periods`` from this response (its own ttm section
+                    # rides the TTM mode above; the response's own 8-
+                    # engine ttm chain was computed and discarded on every
+                    # build (PERF-B's fix 2 — the same skip the TTM mode
+                    # itself and the comparison keeps opting out of).
+                    quarterly_data = quarterly(
+                        company=tk, periods=quarterly_periods,
+                        include_ttm=False)
                 result["quarterly"] = quarterly_data if quarterly_data.get("status") == "ok" else None
             except Exception as e:
                 result["quarterly"] = None
@@ -1058,16 +1188,24 @@ class FinancialsService:
             result["year_end_prices"] = self._year_end_prices(tk, result.get("annual"))
 
         # ── 6. Red Flags (server-side accounting consistency checks) ──
+        # [v2.2.1.16] ITEM 3 — the checks read the SINGLE DFP pass
+        # (prefetched ``all_data`` — no second _fetch_all_statements_
+        # annual).
         if sec["red_flags"]:
-            result["red_flags"] = self._red_flags(tk, result.get("annual"))
+            result["red_flags"] = self._red_flags(
+                tk, result.get("annual"), all_data=all_data)
 
         # ── 7. [v2.1.7] the DVA per-exercício payout table (the v2.1.1
         # review's still-open pick): JCP × Dividendos × Lucros Retidos per
         # year + the payout against each year's lucro líquido (the
         # Sustentabilidade's own numbers, per exercise).
+        # [v2.2.1.16] ITEM 3 — the DVA accounts ride the SAME single DFP
+        # pass (the dva mode's own _fetch_complete_annual is skipped when
+        # the pass is present).
         if sec["dva"]:
+            dva_periods = self._dva_periods_from_all_data(all_data)
             result["dva_payout"] = self._dva_payout(
-                tk, result.get("annual") or {})
+                tk, result.get("annual") or {}, dva_periods=dva_periods)
 
         # ── 8. [v2.1.7] the WACC what-if pre-fill (the v2.1.2 review's
         # ~60% pick): the LAST wacc_history row's components — the card's
@@ -1102,16 +1240,23 @@ class FinancialsService:
     # (JCP 7.08.04.01 · Dividendos 7.08.04.02 · Lucros Retidos
     # 7.08.04.03 — the 7.10.04.x twins for the new CVM chart), each
     # year's lucro líquido and the payout the pair produces.
+    # [v2.2.1.16] ITEM 3 — ``dva_periods``: the DVA accounts from the
+    # build's SINGLE DFP pass (see _dva_periods_from_all_data) — the dva
+    # mode's own _fetch_complete_annual runs only when absent.
     @staticmethod
-    def _dva_payout(ticker: str, annual: dict | None) -> dict[str, Any]:
-        try:
-            from skills.cvm.financials.modes.dva import dva as dva_mode
-            data = dva_mode(company=ticker, periods=10)
-            periods = data.get("periods") or [] \
-                if isinstance(data, dict) and data.get("status") == "ok" \
-                else []
-        except Exception:
-            periods = []
+    def _dva_payout(ticker: str, annual: dict | None,
+                    dva_periods: list | None = None) -> dict[str, Any]:
+        if dva_periods is not None:
+            periods = dva_periods
+        else:
+            try:
+                from skills.cvm.financials.modes.dva import dva as dva_mode
+                data = dva_mode(company=ticker, periods=10)
+                periods = data.get("periods") or [] \
+                    if isinstance(data, dict) and data.get("status") == "ok" \
+                    else []
+            except Exception:
+                periods = []
         lucro_by_year: dict[str, float | None] = {}
         for p in (annual or {}).get("periods") or []:
             try:
@@ -1162,6 +1307,29 @@ class FinancialsService:
         # newest first — the table reads latest-exercise-at-top.
         rows.sort(key=lambda r: r["year"], reverse=True)
         return {"rows": rows} if rows else {"rows": []}
+
+    # [v2.2.1.16] ITEM 3 — the DVA slice of the SINGLE DFP pass reshaped
+    # into the dva mode's keyed-accounts shape ({codigo: {valor_brl}} —
+    # what _dva_payout reads), newest-first like the mode's periods.
+    # None when the pass is absent/has no DVA (the mode's own fetch runs).
+    @staticmethod
+    def _dva_periods_from_all_data(all_data: dict | None) -> list | None:
+        if not isinstance(all_data, dict):
+            return None
+        dva = all_data.get("DVA")
+        if not isinstance(dva, dict) or dva.get("status") != "ok":
+            return None
+        out: list[dict] = []
+        for p in dva.get("periods") or []:
+            keyed = {a.get("codigo"): {"valor_brl": a.get("valor_brl")}
+                    for a in p.get("accounts") or [] if a.get("codigo")}
+            out.append({
+                "year": p.get("year"),
+                "period": p.get("period"),
+                "data_fim_exerc": p.get("data_fim_exerc"),
+                "accounts": keyed,
+            })
+        return out or None
 
     # ── [v2.1.7] the WACC what-if pre-fill — the latest wacc_history row
     # (COE, Kd, weights, and the effective tax rate the registry used).
@@ -1353,7 +1521,8 @@ class FinancialsService:
 
     @staticmethod
     def _red_flags(ticker: str, annual_result: dict | None,
-                    full_detail: bool = False) -> dict | None:
+                    full_detail: bool = False,
+                    all_data: dict | None = None) -> dict | None:
         """Accounting red flags via build_red_flags_section.
 
         [WebUI v1.5] Returns {"error": …} on failure (distinct from None =
@@ -1374,12 +1543,24 @@ class FinancialsService:
         Fetches the 5 statements in ONE SQL pass (annual, 5 years), reshapes
         them to the dict-keyed accounts shape validate_statement_consistency
         expects, and extracts the check rows for the UI.
+
+        [v2.2.1.16] ITEM 3 — ``all_data``: the overview build's SINGLE DFP
+        pass, prefetched (no second _fetch_all_statements_annual — the
+        pass was already fetched for the annual summary/DVA); when absent
+        the checks fetch their own exactly as before.
+
+        [v2.2.1.16] ITEM 5 — the MOEDA disclosure: a foreign currency
+        anywhere in the pass surfaces the note (the guarded accounts
+        read None → the checks' "não verificável" rows + the note explain
+        WHY — a silent all-"—" would read like a broken sync).
         """
         try:
-            from skills.cvm.financials.fetchers import _fetch_all_statements_annual
             from skills.cvm.financials.report.analysis import build_red_flags_section
 
-            all_data = _fetch_all_statements_annual(ticker, 1, 5)
+            if all_data is None:
+                from skills.cvm.financials.fetchers import \
+                    _fetch_all_statements_annual
+                all_data = _fetch_all_statements_annual(ticker, 1, 5)
             if not isinstance(all_data, dict) or "BPA" not in all_data:
                 return None
 
@@ -1424,11 +1605,40 @@ class FinancialsService:
             # payload) into the overview's cache row for nothing.
             if full_detail:
                 out["keyed"] = keyed
+            # [v2.2.1.16] ITEM 5 — the foreign-currency disclosure (only
+            # when one actually appears — every REAL-only payload stays
+            # byte-identical).
+            currencies = FinancialsService._foreign_currencies(all_data)
+            if currencies:
+                out["currency_note"] = (
+                    "Demonstração em moeda estrangeira ("
+                    + ", ".join(sorted(currencies))
+                    + ") — sem conversão disponível; os valores lidos "
+                      "aparecem como “—”.")
             return out
         except Exception as e:
             print(f"[webui] red_flags({ticker}) failed: {e}\n"
                   f"{traceback.format_exc()}", file=sys.stderr)
             return {"error": "verificação indisponível"}
+
+    # [v2.2.1.16] ITEM 5 — the foreign-currency codes a statements pass
+    # carries (the fetchers attach "moeda" ONLY on non-REAL rows — see
+    # skills/cvm/financials/fetchers.py). One pass over the accounts;
+    # the codes feed the disclosure notes (statements + red-flags).
+    @staticmethod
+    def _foreign_currencies(all_data: dict | None) -> set[str]:
+        out: set[str] = set()
+        if not isinstance(all_data, dict):
+            return out
+        for _g, gres in all_data.items():
+            if not isinstance(gres, dict):
+                continue
+            for p in gres.get("periods") or []:
+                for a in p.get("accounts") or []:
+                    cur = a.get("moeda")
+                    if cur and cur != "BRL":
+                        out.add(str(cur))
+        return out
 
     # ── [v2.0.14] the Red Flags SUBTAB (the user's ask: split the Red
     # Flags Contábeis table out of the Visão Geral + "explain eventual
@@ -1554,6 +1764,20 @@ class FinancialsService:
 
         FLAT contract payload (kpis + sections) rendered by the generic
         renderer — the same shape every other subtab rides.
+
+        [v2.2.1.16] ITEM 4 — SINGLE-FLIGHT + SWR (overview()'s recipe,
+        ported): the payload cache had NO single-flight — a
+        reload-while-pending fired 2+ concurrent full builds of this
+        subtab (the checks' DFP pass + the analysis builders each time).
+        Now: one per-(ticker) lock (``tk:``redflags``) with the in-lock
+        cache re-check (the late arrival rides the first caller's row),
+        and a fingerprint change serves the STALE row immediately with
+        the rebuild in the background (_swr_serve — the statements-only
+        fp rides its own fp_fn). The COLD miss builds synchronously —
+        the subtab is one DFP pass + consistency checks (seconds, not
+        the overview's minutes); the client has no building-state UI
+        for it, and an immediate {building: true} contract would need a
+        poller the route never had. Documented choice.
         """
         tk = ticker.upper()
 
@@ -1578,14 +1802,49 @@ class FinancialsService:
                 if note:
                     cached["cache_note"] = note
                 return cached
+            # [v2.2.1.16] ITEM 4 — the SWR serve (stale row answers NOW,
+            # the rebuild lands for the NEXT load).
+            stale = self._swr_serve(
+                self._NS_RED_FLAGS, tk, "redflags", fp,
+                fp_fn=lambda: self._fingerprint_statements(tk),
+                build=lambda: self._build_red_flags_view(tk))
+            if stale is not None:
+                return stale
 
-        result = self._build_red_flags_view(tk)
-        if fp and "_error" not in result:
-            try:
-                from data_sources import _cache as _dc
-                _dc.set_webui_payload(self._NS_RED_FLAGS, tk, fp, result)
-            except Exception:
-                pass
+        # [v2.2.1.16] ITEM 4 — single-flight (the in-lock re-check rides
+        # the same registry overview uses; the build runs under
+        # ``tk:``redflags`` — different tickers/subtabs never serialize
+        # each other).
+        with self._build_lock(tk + ":redflags"):
+            if fp:
+                try:
+                    from data_sources import _cache as _dc
+                    cached = _dc.get_webui_payload(self._NS_RED_FLAGS, tk, fp)
+                except Exception:
+                    cached = None
+                if cached is not None:
+                    note = self._cache_note(
+                        self._strip_cached_at(cached))
+                    if note:
+                        cached["cache_note"] = note
+                    return cached
+            result = self._build_red_flags_view(tk)
+            # [v2.2.1.16] the post-build fp re-check (the synchronous
+            # twin of the overview path — a sync that landed DURING the
+            # build must not be shadowed by a mixed-generation row).
+            if fp and "_error" not in result:
+                fp_after = self._fingerprint_statements(tk)
+                if fp_after == fp:
+                    try:
+                        from data_sources import _cache as _dc
+                        _dc.set_webui_payload(self._NS_RED_FLAGS, tk, fp,
+                                              result)
+                    except Exception:
+                        pass
+                else:
+                    print(f"[webui] financials.red_flags_view({tk}) build "
+                          f"NOT stored (fp moved during the build — the "
+                          f"next visit rebuilds clean)", file=sys.stderr)
         return result
 
     # ── [v2.0.15] the Divergência ANALYSIS builders ────────────────────────
@@ -1899,14 +2158,31 @@ class FinancialsService:
     def _build_red_flags_view(self, tk: str) -> dict[str, Any]:
         # The annual metrics feed the ROE/FCO checks (the same fetch the
         # overview's checks ride — one SQL pass, no second source).
+        # [v2.2.1.16] ITEM 3 — ONE DFP pass for the WHOLE view: the annual
+        # metrics (the ROE/FCO checks) and the statements the checks read
+        # were TWO DFP passes (annual()'s own + _red_flags'
+        # _fetch_all_statements_annual); both now ride the ONE single-fetch
+        # pass (the annual summary via _annual_summary_from_all_data's
+        # reshape; the statements prefetched into _red_flags — no second
+        # query).
+        all_data: dict | None = None
         try:
-            from skills.cvm.financials.modes.annual import annual
-            annual_data = annual(company=tk, periods=5)
+            # [v2.2.1.16] SUMMARY_CODES rides the FETCHERS import (the
+            # allowed seam — see the overview's own note).
+            from skills.cvm.financials.fetchers import (
+                SUMMARY_CODES,
+                _fetch_all_statements_annual,
+                _annual_summary_from_all_data,
+            )
+            all_data = _fetch_all_statements_annual(
+                tk, 1, 5, extra_codes=SUMMARY_CODES)
+            annual_data = _annual_summary_from_all_data(all_data, 5)
             annual_ok = annual_data if annual_data.get("status") == "ok" else None
         except Exception:
             annual_ok = None
 
-        rf = self._red_flags(tk, annual_ok, full_detail=True)
+        rf = self._red_flags(tk, annual_ok, full_detail=True,
+                             all_data=all_data)
 
         if rf is None or rf.get("error"):
             return {"status": "ok", "kpis": [], "sections": [{
@@ -2052,6 +2328,19 @@ class FinancialsService:
         DFP/ITR filings). No cache_note on hits — the Demonstrações
         subtab has no provenance line, the data just arrives fast.
 
+        [v2.2.1.16] ITEM 4 — SINGLE-FLIGHT + SWR (overview()'s recipe,
+        ported): the payload cache had NO single-flight — a
+        reload-while-pending fired 2+ concurrent full builds (each a
+        DFP or ITR+DFP pass + the columnar reshape). Now: one
+        per-(cache_key) lock (``tk:stmt:{cache_key}``) with the in-lock
+        cache re-check, and a fingerprint change serves the STALE row
+        immediately with the rebuild in the background (_swr_serve —
+        keyed by the cache_key so different period/depth rows never
+        serialize each other). The COLD miss builds synchronously —
+        the build is ONE SQL pass + a reshape (seconds, not the
+        overview's minutes) and the Demonstrações tables have no
+        building-state UI to poll. Documented choice.
+
         [v1.3 fix 1] Replaces the per-statement mode calls (bpa/bpp/dre/dfc/dva —
         5 SQL passes, cumulative quarterly values) with the single-fetch
         helpers used by the static dashboard's financials mode:
@@ -2107,15 +2396,50 @@ class FinancialsService:
                 # copy-on-read contract the overview reads ride).
                 self._strip_cached_at(cached)
                 return cached
+            # [v2.2.1.16] ITEM 4 — the SWR serve (stale row answers NOW,
+            # the rebuild lands for the NEXT load — keyed by the
+            # cache_key, the lock by tk:stmt:{cache_key}).
+            stale = self._swr_serve(
+                self._NS_STATEMENTS, tk, f"stmt:{cache_key}", fp,
+                key=cache_key, lock_key=f"{tk}:stmt:{cache_key}",
+                fp_fn=lambda: self._fingerprint_statements(tk),
+                build=lambda: self._build_statements(tk, period, n))
+            if stale is not None:
+                return stale
 
-        result = self._build_statements(tk, period, n)
+        # [v2.2.1.16] ITEM 4 — single-flight (the in-lock re-check + the
+        # post-build fp re-check — overview()'s recipe; the lock key
+        # carries the cache_key so a (period, n) build never serializes
+        # another row's).
+        with self._build_lock(f"{tk}:stmt:{cache_key}"):
+            if fp:
+                try:
+                    from data_sources import _cache as _dc
+                    cached = _dc.get_webui_payload(self._NS_STATEMENTS,
+                                                   cache_key, fp)
+                except Exception:
+                    cached = None
+                if cached is not None:
+                    self._strip_cached_at(cached)
+                    return cached
+            result = self._build_statements(tk, period, n)
 
-        if fp and isinstance(result, dict) and result.get("status") == "ok":
-            try:
-                from data_sources import _cache as _dc
-                _dc.set_webui_payload(self._NS_STATEMENTS, cache_key, fp, result)
-            except Exception:
-                pass
+            if fp and isinstance(result, dict) and result.get("status") == "ok":
+                # [v2.2.1.16] the post-build fp re-check (the synchronous
+                # twin of the overview path — a mid-build sync must not
+                # be shadowed by a mixed-generation row).
+                fp_after = self._fingerprint_statements(tk)
+                if fp_after == fp:
+                    try:
+                        from data_sources import _cache as _dc
+                        _dc.set_webui_payload(self._NS_STATEMENTS, cache_key,
+                                              fp, result)
+                    except Exception:
+                        pass
+                else:
+                    print(f"[webui] statements({cache_key}) build NOT "
+                          f"stored (fp moved during the build — the next "
+                          f"visit rebuilds clean)", file=sys.stderr)
         return result
 
     def _build_statements(self, tk: str, period: str,
@@ -2232,7 +2556,7 @@ class FinancialsService:
             "DVA": {"rows": _rows("DVA", dva_section_for)},
         }
 
-        return {
+        out = {
             "ticker": tk,
             "status": "ok",
             "period_type": period,
@@ -2240,3 +2564,15 @@ class FinancialsService:
             "dates": dates,
             "statements": statements,
         }
+        # [v2.2.1.16] ITEM 5 — the MOEDA disclosure: a foreign currency
+        # anywhere in the pass (the fetchers attach "moeda" ONLY on
+        # non-REAL rows) explains the "—" columns; every REAL-only
+        # payload stays byte-identical (no key).
+        currencies = self._foreign_currencies(data)
+        if currencies:
+            out["currency_note"] = (
+                "Demonstração em moeda estrangeira ("
+                + ", ".join(sorted(currencies))
+                + ") — sem conversão disponível; os valores lidos "
+                  "aparecem como “—”.")
+        return out

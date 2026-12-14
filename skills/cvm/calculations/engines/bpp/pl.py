@@ -58,7 +58,7 @@ Usage:
 
 from __future__ import annotations
 
-from core.br_validator import parse_escala
+from core.br_validator import parse_escala, moeda_is_brl
 from data_sources.cvm._db import connect_dfp, connect_itr
 from data_sources.cvm._bridge import resolve_company
 from skills._base import engine_cached  # [v1.8 F7]
@@ -139,6 +139,12 @@ def _pick_pl_value(candidates: list[dict]) -> tuple[float | None, str | None]:
     val_208: float | None = None
 
     for c in candidates:
+        # [v2.2.1.16] ITEM 5 (dados) — the MOEDA guard: a non-REAL row is
+        # DROPPED before the trap's arithmetic (no FX source — a foreign
+        # amount must never enter the PL read as BRL; the date then falls
+        # to whatever REAL candidate remains, or none → the honest None).
+        if not moeda_is_brl(c.get("moeda")):
+            continue
         codigo = c.get("codigo")
         # valor may be None (DB NULL) or 0 (data error) — both are "zero"
         # for the purpose of the trap.  ``float(None or 0)`` = 0.0, which
@@ -186,8 +192,9 @@ def _pick_pl_value(candidates: list[dict]) -> tuple[float | None, str | None]:
 def _group_rows_by_date(rows) -> dict[str, list[dict]]:
     """Group query rows (sqlite3.Row) by data_fim_exerc into plain dicts.
 
-    Each group is a list of ``{codigo, valor, escala, descricao}`` dicts
-    ready for ``_pick_pl_value()``.
+    Each group is a list of ``{codigo, valor, escala, moeda, descricao}``
+    dicts ready for ``_pick_pl_value()`` (``moeda`` rides the candidates
+    so its guard can drop foreign rows — [v2.2.1.16] ITEM 5).
     """
     by_date: dict[str, list[dict]] = {}
     for r in rows:
@@ -196,6 +203,7 @@ def _group_rows_by_date(rows) -> dict[str, list[dict]]:
             "codigo": r["codigo"],
             "valor": r["valor"],
             "escala": r["escala"],
+            "moeda": r["moeda"],
             "descricao": r["descricao"],
         })
     return by_date
@@ -216,7 +224,7 @@ def _get_dfp_pl(company: str) -> dict[str, dict]:
             return {}
         emp_ph = ",".join("?" * len(empresa_ids))
         rows = conn.execute(
-            f"""SELECT c.codigo, c.valor, c.escala, c.descricao,
+            f"""SELECT c.codigo, c.valor, c.escala, c.moeda, c.descricao,
                       c.data_fim_exerc, e.ano
                FROM contas c JOIN empresas e ON c.id_empresa = e.id
                WHERE c.id_empresa IN ({emp_ph})
@@ -235,6 +243,10 @@ def _get_dfp_pl(company: str) -> dict[str, dict]:
             result = {}
             for r in desc_snapshots(conn, empresa_ids, "2.",
                                     _PL_DESC_STEMS, (12,)):
+                # [v2.2.1.16] ITEM 5 — the MOEDA guard (desc_snapshots
+                # pre-filters, this is the same drop rule, defensively).
+                if not moeda_is_brl(r["moeda"]):
+                    continue
                 escala = parse_escala(r["escala"])
                 valor = float(r["valor"] or 0) * escala
                 if valor:
@@ -282,7 +294,7 @@ def _get_itr_pl(company: str) -> dict[str, dict]:
             return {}
         emp_ph = ",".join("?" * len(empresa_ids))
         rows = conn.execute(
-            f"""SELECT c.codigo, c.valor, c.escala, c.descricao,
+            f"""SELECT c.codigo, c.valor, c.escala, c.moeda, c.descricao,
                       c.data_fim_exerc, c.meses, e.ano
                FROM contas c JOIN empresas e ON c.id_empresa = e.id
                WHERE c.id_empresa IN ({emp_ph})
@@ -301,6 +313,9 @@ def _get_itr_pl(company: str) -> dict[str, dict]:
             result = {}
             for r in desc_snapshots(conn, empresa_ids, "2.",
                                     _PL_DESC_STEMS, (3, 6, 9)):
+                # [v2.2.1.16] ITEM 5 — the MOEDA guard (same drop rule).
+                if not moeda_is_brl(r["moeda"]):
+                    continue
                 escala = parse_escala(r["escala"])
                 valor = float(r["valor"] or 0) * escala
                 if valor:

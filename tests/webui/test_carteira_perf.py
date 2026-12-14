@@ -2693,6 +2693,146 @@ class TestV2115IntradayDiario:
         assert ds["Carteira (ganho do dia)"][-1] == pytest.approx(40.0)
 
 
+# ══════════════════════════════════════════════════════════════════════════
+# [v2.2.1.16] THE DIÁRIO WALK'S DIVIDEND CREDITS (the caixa roadmap item)
+# — a pay-date DURING the session steps the walk once.
+# ══════════════════════════════════════════════════════════════════════════
+
+class TestV2216IntradayDividendCredit:
+    """A provento whose PAGAMENTO equals the session's own date lands
+    as the day's net credit (the 💰 Caixa entitlement walk reused
+    verbatim — ex-date ladder × net rate), and the curve steps ONCE at
+    the LAST slot (the B3 payout settles at fechamento)."""
+
+    def _seed_book(self, svc):
+        _, aid = _seed(svc)
+        _tx(svc, aid, ticker="PETR4", quantity=100, price=10.0,
+            date="2026-01-05")
+        _tx(svc, aid, ticker="VALE3", quantity=50, price=20.0,
+            date="2026-01-06")
+        svc._test_quotes.update({"PETR4": 10.0, "VALE3": 20.0})
+        for tk in ("PETR4", "VALE3"):
+            svc._test_refdates[tk] = "2026-11-21"
+        svc._quotes = None
+        svc._quotes_seen = set()
+        import webui.services.portfolio as pfmod
+        return pfmod
+
+    @staticmethod
+    def _series():
+        """PETR4 10.0→10.4 · VALE3 20.0→20.2 · IBOV +1% · S&P +0.2% —
+        three 15-minute bars on the same grid (session 2026-12-07)."""
+        def _mk(closes, prev):
+            return {"date": "2026-12-07", "prev_close": prev,
+                    "times": ["10:00", "10:15", "10:30"],
+                    "closes": closes}
+        return {
+            "PETR4.SA": _mk([10.0, 10.4, 10.4], 10.0),
+            "VALE3.SA": _mk([20.0, 20.0, 20.2], 20.0),
+            "^BVSP": _mk([100000.0, 101000.0, 101000.0], 100000.0),
+            "^GSPC": _mk([5000.0, 5010.0, 5010.0], 5000.0),
+        }
+
+    def _report(self, svc, monkeypatch, events=None):
+        from tests.webui.conftest import _fake_events
+        pfmod = self._seed_book(svc)
+        monkeypatch.setattr(pfmod, "_portfolio_service", svc)
+        monkeypatch.setattr(
+            "data_sources.quotes.live.intraday_series",
+            lambda syms, interval="15m": {"status": "ok",
+                                          "series": self._series(),
+                                          "missing": []})
+        if events is not None:
+            _fake_events(monkeypatch, events)
+        from webui.services.portfolio_perf import intraday_report
+        return intraday_report("all")
+
+    def test_the_credit_steps_the_last_slot_once(self, svc, monkeypatch):
+        """A dividend paid ON the session date: the last slot of the
+        walk gains the day's net credit (100 × 1,00 = R$ 100,00), the
+        earlier slots stay pure price, and the note names the number."""
+        rep = self._report(svc, monkeypatch, {"PETR4": [{
+            "ex_date": "2026-12-01", "pay_date": "2026-12-07",
+            "event_date": "2026-12-01", "type": "Dividendo",
+            "type_key": "div", "rate": 1.0, "future": False,
+            "source": "b3"}]})
+        assert rep["ok"]
+        assert rep["session_date"] == "2026-12-07"
+        ds = {d["label"]: d["data"]
+              for d in rep["chart"]["datasets"]}
+        profit = ds["Carteira (ganho do dia)"]
+        # the pure-price slots are untouched: 10:15 = +40
+        assert profit[1] == pytest.approx(40.0)
+        # the LAST slot steps once: 2.050 + 100 − 2.000 = +150
+        assert profit[-1] == pytest.approx(150.0)
+        # the twins NEVER carry the credit (the index estimate is a
+        # price read): IBOV 10:30 stays +20
+        assert ds["IBOV"][-1] == pytest.approx(20.0)
+        # the day's read owns the credit: 2.150 and +150
+        valor = next(k for k in rep["kpis"]
+                     if k["label"] == "Valor agora")
+        assert valor["value"] == "R$ 2.150,00"
+        var_rs = next(k for k in rep["kpis"]
+                      if k["label"] == "Variação (R$)")
+        assert var_rs["value"] == "+R$ 150,00"
+        # the disclosure note names the credit
+        assert any("Proventos creditados hoje: +R$ 100,00" in n
+                   and "curva do dia inclui o crédito" in n
+                   for n in rep["notes"])
+
+    def test_a_jcp_credit_lands_net_of_the_irrf(self, svc, monkeypatch):
+        """The credit rides the 💰 Caixa entitlement walk VERBATIM — a
+        JCP payment nets the 15% IRRF (100 × 1,00 × 0,85 = R$ 85,00),
+        the same net rate the ledger's own lanes read."""
+        rep = self._report(svc, monkeypatch, {"PETR4": [{
+            "ex_date": "2026-12-01", "pay_date": "2026-12-07",
+            "event_date": "2026-12-01", "type": "JCP",
+            "type_key": "jcp", "rate": 1.0, "future": False,
+            "source": "b3"}]})
+        assert rep["ok"]
+        ds = {d["label"]: d["data"]
+              for d in rep["chart"]["datasets"]}
+        profit = ds["Carteira (ganho do dia)"]
+        # the last slot: 2.050 + 85 − 2.000 = +135
+        assert profit[-1] == pytest.approx(135.0)
+        assert any("Proventos creditados hoje: +R$ 85,00" in n
+                   for n in rep["notes"])
+
+    def test_a_payment_on_another_day_never_steps(self, svc,
+                                                  monkeypatch):
+        """A provento paid on a DIFFERENT date (before or after the
+        session) never joins the day's curve — only the pagamento ==
+        book_date credits ride."""
+        rep = self._report(svc, monkeypatch, {"PETR4": [{
+            "ex_date": "2026-12-01", "pay_date": "2026-12-08",
+            "event_date": "2026-12-01", "type": "Dividendo",
+            "type_key": "div", "rate": 1.0, "future": False,
+            "source": "b3"}]})
+        assert rep["ok"]
+        ds = {d["label"]: d["data"]
+              for d in rep["chart"]["datasets"]}
+        profit = ds["Carteira (ganho do dia)"]
+        assert profit == [0.0, 40.0, 50.0]
+        assert not any("Proventos creditados hoje" in n
+                       for n in rep["notes"])
+
+    def test_no_events_keeps_the_walk_the_regression(self, svc,
+                                                     monkeypatch):
+        """The regression pin: with no provento events the walk answers
+        exactly the v2.1.15 numbers (the last slot +50, no 💰 note) —
+        the credit read changed nothing on the eventless book."""
+        rep = self._report(svc, monkeypatch, events={})
+        assert rep["ok"]
+        ds = {d["label"]: d["data"]
+              for d in rep["chart"]["datasets"]}
+        assert ds["Carteira (ganho do dia)"] == [0.0, 40.0, 50.0]
+        assert not any("Proventos creditados hoje" in n
+                       for n in rep["notes"])
+        var_rs = next(k for k in rep["kpis"]
+                      if k["label"] == "Variação (R$)")
+        assert var_rs["value"] == "+R$ 50,00"
+
+
 
 # ══════════════════════════════════════════════════════════════════════════
 # [v2.1.15.4] THE 🔴 LIVE TAB — Anual / Mensal (the user's ask: "rename
@@ -4142,3 +4282,117 @@ class TestTheV2215CaixaAudit:
         # the rows sort newest-first (date, then account)
         assert 'implicit_rows.sort(key=lambda r: (r["date"], r["account_id"]),' \
             in src
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# [v2.2.1.16] THE REVIEW-FIX ROUND — openai 2 + deepseek 1 on v2.2.1.15
+# ══════════════════════════════════════════════════════════════════════════
+
+def test_a_future_only_book_answers_the_not_started_empty(
+        svc, monkeypatch):
+    """[v2.2.1.16] openai 2 — a book with NOTHING SETTLED (no
+    transactions, one aporte dated next week — the book-import path)
+    owns NO performance window: the old gate let the scheduled aporte
+    through, first_date/perf_start landed in the FUTURE, price_days and
+    total_days read NEGATIVE and the monthly grid's ``perf_start <= g
+    <= today`` filter emptied every point. The honest answer is the
+    not-yet-started empty — the Caixa tab still shows the scheduled
+    row (the funds table never filtered it)."""
+    import webui.services.portfolio_perf as pp
+    from webui.services.portfolio_perf import _brazil_today
+    _, aid = _seed(svc)
+    future = (_brazil_today() + timedelta(days=7)).isoformat()
+    with svc._lock:
+        svc._store["funds"].append({
+            "id": "fut1", "seq": 900, "account_id": aid,
+            "kind": "deposit", "date": future, "amount": 5000.0,
+            "note": "aporte agendado", "created_at": "2026-01-01T00:00:00"})
+        svc._save()
+    rep = pp.performance_report("all")
+    assert rep["ok"] is True
+    assert rep["empty"] == "no_txs"
+    # the scheduled row stays VISIBLE in the Caixa view's own payload
+    # (the funds table never filtered it — the movements list carries
+    # the future aporte)
+    funds = pp.funds_report("all")
+    assert funds["ok"] is True
+    dates = sorted(f["date"] for f in funds["movements"])
+    assert dates == [future]
+
+
+def test_the_window_ignores_the_scheduled_funds(svc, monkeypatch):
+    """[v2.2.1.16] openai 2 — a SETTLED book with a scheduled aporte
+    keeps its measurement window EXACTLY where the settled book owns
+    it: the scheduled date never widens perf_start into the future
+    (the days counters and the monthly grid ride the settled dates
+    only)."""
+    import webui.services.portfolio_perf as pp
+    from tests.webui.conftest import _fake_events
+    from webui.services.portfolio_perf import _brazil_today
+    _, aid = _seed(svc)
+    _tx(svc, aid, quantity=100, price=10.0, date="2026-01-05")
+    _fake_prices(monkeypatch, {"PETR4": [
+        ("2026-01-05", 10.0), ("2026-11-01", 11.0)]})
+    _fake_events(monkeypatch, {"PETR4": [{
+        "ex_date": "2026-06-01", "pay_date": "2026-06-30",
+        "event_date": "2026-06-01", "type": "Dividendo",
+        "rate": 1.0, "future": False, "source": "b3"}]})
+    monkeypatch.setattr(pp, "_cdi_daily",
+                        lambda f, t: ([], {"source": "sgs-diária",
+                                           "coverage": 0.0}))
+    before = pp.performance_report("all")
+    future = (_brazil_today() + timedelta(days=7)).isoformat()
+    with svc._lock:
+        svc._store["funds"].append({
+            "id": "fut1", "seq": 900, "account_id": aid,
+            "kind": "deposit", "date": future, "amount": 5000.0,
+            "note": "aporte agendado", "created_at": "2026-01-01T00:00:00"})
+        svc._save()
+    after = pp.performance_report("all")
+    # the window rides the SETTLED book — the scheduled aporte moves
+    # nothing the page measures (the "from" IS perf_start; the curve
+    # labels ride the monthly grid the future perf_start used to empty)
+    assert after["from"] == before["from"] == "2026-01-05"
+    assert after["days"] == before["days"]
+    assert after["curve"]["labels"] == before["curve"]["labels"]
+
+
+def test_the_ledger_events_are_settled_only(svc, monkeypatch):
+    """[v2.2.1.16] deepseek 1 — the caixa ledger's audit trail books
+    ONLY settled lines: the old unconditional block appended the
+    future leg with a future-inclusive running "balance" (a
+    settled-looking line for money that never happened). The curve
+    still extends past today (balance_at owns the projection layer's
+    read), first_date answers the first SETTLED movement, and the
+    future row stays in movements + future_movs."""
+    import webui.services.portfolio_perf as pp
+    from webui.services.portfolio_perf import _brazil_today
+    _, aid = _seed(svc)
+    assert svc.create_fund({"account_id": aid, "kind": "deposit",
+                            "date": "2026-01-02", "amount": 1000.0})["ok"]
+    _tx(svc, aid, quantity=10, price=10.0, date="2026-01-05")
+    future = (_brazil_today() + timedelta(days=7)).isoformat()
+    with svc._lock:
+        svc._store["funds"].append({
+            "id": "fut1", "seq": 900, "account_id": aid,
+            "kind": "deposit", "date": future, "amount": 5000.0,
+            "note": "aporte agendado", "created_at": "2026-01-01T00:00:00"})
+        svc._save()
+    led = pp.cash_ledger("all")
+    # the audit trail carries ONLY the settled lines — never the
+    # future aporte dressed with a running balance
+    ev_dates = sorted({e["date"] for e in led["events"]})
+    assert future not in ev_dates
+    assert ev_dates == ["2026-01-02", "2026-01-05"]
+    # the last settled line's balance IS today's balance (the running
+    # saldo never counted the scheduled money)
+    last = led["events"][-1]
+    assert last["balance"] == led["balance_today"] == 900.0
+    # the curve still extends past today — balance_at's bisect owns
+    # every "as of" read (the projection layer's walk)
+    assert led["balance_at"](future) == pytest.approx(5900.0)
+    # the scheduled row stays visible in the funds table + the count
+    assert led["future_movs"] == 1
+    assert future in [f["date"] for f in led["movements"]]
+    # first_date answers the book's first SETTLED movement
+    assert led["first_date"] == "2026-01-02"

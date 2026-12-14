@@ -46,7 +46,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from core.br_validator import parse_escala
+from core.br_validator import parse_escala, moeda_is_brl
 from data_sources.cvm._db import connect_dfp, connect_itr
 from data_sources.cvm._bridge import resolve_company
 from skills._base import engine_cached  # [v1.8 F7]
@@ -118,7 +118,7 @@ def _get_dfp_earnings_by_code(company: str, code: str) -> dict[str, dict]:
             return {}
         emp_ph = ",".join("?" * len(empresa_ids))
         rows = conn.execute(
-            f"""SELECT c.valor, c.escala, c.data_fim_exerc, e.ano
+            f"""SELECT c.valor, c.escala, c.moeda, c.data_fim_exerc, e.ano
                FROM contas c JOIN empresas e ON c.id_empresa = e.id
                WHERE c.id_empresa IN ({emp_ph})
                  AND c.consolidado = 1
@@ -130,6 +130,12 @@ def _get_dfp_earnings_by_code(company: str, code: str) -> dict[str, dict]:
 
         result = {}
         for r in rows:
+            # [v2.2.1.16] ITEM 5 (dados) — the MOEDA guard: a non-REAL row
+            # is DROPPED (no local FX source exists — a foreign amount
+            # must never enter the engine's TTM/snapshot math as BRL;
+            # the metric reads None → "—" downstream).
+            if not moeda_is_brl(r["moeda"]):
+                continue
             escala = parse_escala(r["escala"])
             valor = float(r["valor"] or 0) * escala
             result[str(r["ano"])] = {
@@ -189,7 +195,7 @@ def _get_itr_earnings_by_code(company: str, code: str) -> dict[str, dict]:
             return {}
         emp_ph = ",".join("?" * len(empresa_ids))
         rows = conn.execute(
-            f"""SELECT c.valor, c.escala, c.data_fim_exerc, c.meses, e.ano
+            f"""SELECT c.valor, c.escala, c.moeda, c.data_fim_exerc, c.meses, e.ano
                FROM contas c JOIN empresas e ON c.id_empresa = e.id
                WHERE c.id_empresa IN ({emp_ph})
                  AND c.consolidado = 1
@@ -201,6 +207,12 @@ def _get_itr_earnings_by_code(company: str, code: str) -> dict[str, dict]:
 
         result = {}
         for r in rows:
+            # [v2.2.1.16] ITEM 5 (dados) — the MOEDA guard: a non-REAL row
+            # is DROPPED (no local FX source exists — a foreign amount
+            # must never enter the engine's TTM/snapshot math as BRL;
+            # the metric reads None → "—" downstream).
+            if not moeda_is_brl(r["moeda"]):
+                continue
             escala = parse_escala(r["escala"])
             valor = float(r["valor"] or 0) * escala
             result[r["data_fim_exerc"]] = {

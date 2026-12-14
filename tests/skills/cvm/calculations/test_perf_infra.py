@@ -636,3 +636,231 @@ class TestRouteSyncGuard:
             f"Expected 1 ensure_fresh call, got {len(ensure_fresh_calls)}. "
             "Re-entrancy guard is not working — inner route() triggered sync."
         )
+
+
+# ── [v2.2.1.16] ITEM 1 — write-behind per scope ─────────────────────────────
+
+class TestWriteBehindScopeFlush:
+    """[v2.2.1.16] ITEM 1 (dados) — the scope's write-behind: a miss
+    inside an engine_cache_scope COLLECTS its (engine, company, date,
+    value) row on the scope dict and the OWNER flushes ALL of them in ONE
+    set_cached_batch at exit. Standalone no-scope calls keep the direct
+    per-row write (today's behavior)."""
+
+    def _fake_engine(self):
+        """An at_fn whose misses always compute (fresh value per call)."""
+        state = {"n": 0}
+
+        @engine_cached
+        def fake_at(company, date):
+            state["n"] += 1
+            return float(state["n"])
+
+        return fake_at, state
+
+    def test_scope_collects_then_flushes_once(self, monkeypatch):
+        """N distinct misses → ONE set_cached_batch carrying N rows; the
+        per-row set_cached is NEVER called inside a scope."""
+        import data_sources._cache as _dc
+
+        batches: list[list] = []
+        direct: list[list] = []
+
+        def fake_batch(rows):
+            batches.append(list(rows))
+
+        def fake_set(engine, company, date, value):
+            direct.append((engine, company, date, value))
+
+        monkeypatch.setattr(_dc, "set_cached_batch", fake_batch)
+        monkeypatch.setattr(_dc, "set_cached", fake_set)
+
+        fake_at, _ = self._fake_engine()
+        with engine_cache_scope():
+            # 3 DISTINCT (company, date) keys → 3 misses → 3 rows collected
+            for d in ("2024-06-30", "2023-06-30", "2022-06-30"):
+                fake_at("PETR4", d)
+            # a repeat of an existing key is an in-memory HIT — no row
+            fake_at("PETR4", "2024-06-30")
+
+        assert len(batches) == 1, batches       # ONE flush at scope exit
+        assert len(batches[0]) == 3              # the 3 collected rows
+        assert {r[0] for r in batches[0]} == {"fake_at"}
+        assert {r[1] for r in batches[0]} == {"PETR4"}
+        assert sorted(r[2] for r in batches[0]) == [
+            "2022-06-30", "2023-06-30", "2024-06-30"]
+        assert direct == []                      # no per-row write in-scope
+
+    def test_none_values_not_collected(self, monkeypatch):
+        """A None result never rides the buffer (set_cached's never-store
+        contract, applied at collect time)."""
+        import data_sources._cache as _dc
+        batches: list[list] = []
+        monkeypatch.setattr(_dc, "set_cached_batch",
+                            lambda rows: batches.append(list(rows)))
+
+        @engine_cached
+        def none_at(company, date):
+            return None
+
+        with engine_cache_scope():
+            none_at("PETR4", "2024-06-30")
+
+        assert batches == [[]] or batches == []  # flush of an EMPTY buffer
+        if batches:
+            assert batches[0] == []
+
+    def test_standalone_call_keeps_direct_write(self, monkeypatch):
+        """No scope → the wrapper writes set_cached directly (one call per
+        miss — the pre-ITEM-1 behavior)."""
+        import data_sources._cache as _dc
+        direct: list[list] = []
+        batches: list[list] = []
+        monkeypatch.setattr(_dc, "set_cached",
+                            lambda e, c, d, v: direct.append((e, c, d, v)))
+        monkeypatch.setattr(_dc, "set_cached_batch",
+                            lambda rows: batches.append(list(rows)))
+
+        fake_at, _ = self._fake_engine()
+        fake_at("PETR4", "2024-06-30")           # no scope around it
+        assert len(direct) == 1
+        assert direct[0][0] == "fake_at"
+        assert batches == []                     # never batched
+
+    def test_nested_scope_owner_flushes_once(self, monkeypatch):
+        """Re-entrancy: the INNER scope adds no second flush — the rows it
+        collected ride the OUTER owner's single batch."""
+        import data_sources._cache as _dc
+        batches: list[list] = []
+        monkeypatch.setattr(_dc, "set_cached_batch",
+                            lambda rows: batches.append(list(rows)))
+
+        fake_at, _ = self._fake_engine()
+        with engine_cache_scope():
+            fake_at("PETR4", "2024-06-30")
+            with engine_cache_scope():
+                fake_at("VALE3", "2024-06-30")
+                fake_at("PETR4", "2023-06-30")
+
+        assert len(batches) == 1               # ONE flush — the owner's
+        assert len(batches[0]) == 3            # every collected row rode it
+
+    def test_periods_collected_and_flushed(self, monkeypatch):
+        """periods_fn misses collect into _pending_periods and flush via
+        set_cached_periods_batch (one call per scope)."""
+        import data_sources._cache as _dc
+        pbatches: list[list] = []
+        monkeypatch.setattr(_dc, "set_cached_periods_batch",
+                            lambda rows: pbatches.append(list(rows)))
+
+        @engine_cached
+        def fake_periods(company):
+            return [{"date": "2024-12-31", "v": 1.0}]
+
+        with engine_cache_scope():
+            fake_periods("PETR4")
+
+        assert len(pbatches) == 1
+        assert pbatches[0] == [
+            ("fake_periods", "PETR4", "",
+             [{"date": "2024-12-31", "v": 1.0}])]
+
+
+# ── [v2.2.1.16] ITEM 5 — the engines' MOEDA guard ────────────────────────────
+
+class TestMoedaGuardEngines:
+    """[v2.2.1.16] ITEM 5 (dados) — the engine fetch loops SELECT moeda and
+    DROP non-REAL rows: a foreign amount must never enter the TTM/snapshot
+    math as BRL (no FX source) — the engine reads None → "—" downstream.
+    REAL/unmarked rows keep the scale-normalized values (today's behavior)."""
+
+    @staticmethod
+    def _make_dbs(tmp_path, moeda: str | None):
+        """A synthetic DFP (one 3.01 annual row, the given moeda) + an empty
+        ITR (resolve returns no ids → {}), over _db's own path hooks."""
+        import sqlite3
+        from data_sources.cvm._db import _ensure_schema
+        dfp = tmp_path / "dfp.db"
+        conn = sqlite3.connect(str(dfp))
+        conn.row_factory = sqlite3.Row
+        _ensure_schema(conn)
+        conn.execute(
+            "INSERT INTO empresas (id, cnpj, nome, ano, cd_cvm) VALUES "
+            "(1, '33000167000101', 'PETROLEO BRASILEIRO S.A.', 2023, '9512')")
+        conn.execute(
+            "INSERT INTO contas (id_empresa, codigo, descricao, grupo, "
+            "consolidado, data_ini_exerc, data_fim_exerc, meses, ordem_exerc, "
+            "versao, valor, escala, moeda) VALUES "
+            "(1, '3.01', 'Receita de Venda de Bens e Serviços', 'DRE', 1, "
+            "'2023-01-01', '2023-12-31', 12, 'ÚLTIMO', 1, "
+            "50000000, 'MIL', ?)", (moeda,))
+        conn.commit()
+        conn.close()
+        itr = tmp_path / "itr.db"
+        conn = sqlite3.connect(str(itr))
+        conn.row_factory = sqlite3.Row
+        _ensure_schema(conn)
+        conn.commit()
+        conn.close()
+        return dfp, itr
+
+    def _revenue_at(self, tmp_path, monkeypatch, moeda):
+        dfp, itr = self._make_dbs(tmp_path, moeda)
+        monkeypatch.setattr("data_sources.cvm._db.dfp_db_path", lambda: dfp)
+        monkeypatch.setattr("data_sources.cvm._db.itr_db_path", lambda: itr)
+        from skills.cvm.calculations.engines.dre.revenue import revenue_at
+        return revenue_at("33000167000101", "2023-12-31")
+
+    def test_real_row_reads_scaled_value(self, tmp_path, monkeypatch):
+        """REAL: the engine's DFP read keeps the scale-normalized value."""
+        assert self._revenue_at(tmp_path, monkeypatch, "REAL") == 50_000_000_000.0
+
+    def test_unmarked_row_reads_scaled_value(self, tmp_path, monkeypatch):
+        """NULL moeda (the historical default) behaved as REAL — kept."""
+        assert self._revenue_at(tmp_path, monkeypatch, None) == 50_000_000_000.0
+
+    def test_foreign_row_dropped_engine_reads_none(self, tmp_path, monkeypatch):
+        """USD: the row is DROPPED at the fetch loop — the engine answers
+        None (never the foreign amount presented as BRL)."""
+        assert self._revenue_at(tmp_path, monkeypatch, "USD") is None
+
+    def test_pl_picker_drops_foreign_candidate(self):
+        """bpp/pl's _pick_pl_value: a USD 2.03 candidate is skipped; the
+        REAL one wins; only-foreign → the honest (None, None)."""
+        from skills.cvm.calculations.engines.bpp.pl import _pick_pl_value
+        real = {"codigo": "2.03", "valor": 40_000_000, "escala": "MIL",
+                "moeda": "REAL", "descricao": "Patrimônio Líquido"}
+        foreign = {"codigo": "2.08", "valor": 90_000_000, "escala": "MIL",
+                   "moeda": "USD", "descricao": "Patrimônio Líquido"}
+        assert _pick_pl_value([real, foreign]) == (40_000_000_000.0, "2.03")
+        assert _pick_pl_value([foreign]) == (None, None)
+
+    def test_desc_snapshots_skips_foreign_rows(self, tmp_path):
+        """_desc_match.desc_snapshots (the fallback query path): non-REAL
+        rows never win a period either."""
+        import sqlite3
+        from data_sources.cvm._db import _ensure_schema
+        from skills.cvm.calculations.engines._desc_match import desc_snapshots
+        db = tmp_path / "dfp.db"
+        conn = sqlite3.connect(str(db))
+        conn.row_factory = sqlite3.Row
+        _ensure_schema(conn)
+        conn.execute(
+            "INSERT INTO empresas (id, cnpj, nome, ano, cd_cvm) VALUES "
+            "(1, '33000167000101', 'PETROLEO BRASILEIRO S.A.', 2023, '9512')")
+        for i, moeda in enumerate(("REAL", "USD")):
+            conn.execute(
+                "INSERT INTO contas (id_empresa, codigo, descricao, grupo, "
+                "consolidado, data_ini_exerc, data_fim_exerc, meses, "
+                "ordem_exerc, versao, valor, escala, moeda) VALUES "
+                f"(1, '1.01.0{i+1}', 'Caixa e Equivalentes de Caixa', 'BPA', "
+                f"1, '', '2023-12-31', 12, 'ÚLTIMO', 1, 1000, 'UNIDADE', ?)",
+                (moeda,))
+        conn.commit()
+        try:
+            rows = desc_snapshots(conn, [1], "1.",
+                                  ("Caixa e Equivalentes de Caixa",), (12,))
+            codes = [r["codigo"] for r in rows]
+            assert codes == ["1.01.01"]      # the USD row never rides
+        finally:
+            conn.close()

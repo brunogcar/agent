@@ -619,16 +619,23 @@ class TickersService:
             # covers the steady state only). The five buckets now ride
             # ONE scan as COUNT(DISTINCT CASE WHEN <bucket predicate>
             # THEN <null-safe composite key> END): CASE's implicit ELSE
-            # NULL drops the non-matching rows (COUNT skips NULLs), and
-            # the COALESCE(char(1)) composite keeps SELECT DISTINCT's
-            # own NULL semantics (a control char cannot collide with a
-            # real SgmtNm/MktNm — a NULL composite stays its own key,
-            # never the '' composite's twin). The count still equals
-            # the number of distinct composites whose rows satisfy the
-            # predicate — the badge == the table BY CONSTRUCTION, the
-            # v2.2.1.12/13/14 contracts unchanged.
+            # NULL drops the non-matching rows (COUNT skips NULLs).
+            # [v2.2.1.16] openai 7 — THE COMPOSITE IS INJECTIVE now: the
+            # v2.2.1.15 COALESCE(char(1)) || '|' || … encoding collapsed
+            # two different tuples whenever a real value carried the
+            # '|' separator, and a real char(1) value was indistinguishable
+            # from the NULL sentinel (impossible in today's B3 vocabulary,
+            # but the schema never promised it). Each field now rides a
+            # TAG + ESCAPE encoding — 'N' for a NULL, 'S' + the value with
+            # every '|' doubled — joined by single '|': the decoder is
+            # deterministic (a '|' inside a value always arrives doubled;
+            # a lone '|' is always the delimiter), so DISTINCT counts
+            # exactly the distinct tuples and the badge == the table BY
+            # CONSTRUCTION holds for EVERY vocabulary, B3's or not.
             ns_key = " || '|' || ".join(
-                f"COALESCE({c}, char(1))" for c in grp_cols)
+                f"CASE WHEN {c} IS NULL THEN 'N' "
+                f"ELSE 'S' || REPLACE({c}, '|', '||') END"
+                for c in grp_cols)
             exprs: list[str] = []
             params: list[str] = []
             for k in counts:

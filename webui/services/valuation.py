@@ -56,6 +56,25 @@ class ValuationService:
 
     # ── shared: ratios dict from the valuation ratios mode ──────────────────
 
+    # [v2.2.1.16] the mode's price-less error rides the skills layer in
+    # English ("Price unavailable for PETR4 (b3 trades + cotahist
+    # failed)" — the skills contracts pin the prefix); the WEBUI's house
+    # rule is PT-BR user-facing strings, so both ratios surfaces
+    # (ValuationService._ratios + CompanyService.ratios) translate the
+    # prefix HERE — never at the mode (the skills tests pin the English).
+    @staticmethod
+    def _pt_price_error(err: str | None) -> str | None:
+        """Translate the mode's English price-chain error prefix to the
+        PT-BR house form ("Preço indisponível — <rest>")."""
+        if not (isinstance(err, str) and err.startswith("Price unavailable")):
+            return err
+        rest = err[len("Price unavailable"):].lstrip(":").strip()
+        # "for PETR4 (…)" -> "PETR4 (…)" — the PT-BR form carries the
+        # ticker straight after the dash.
+        if rest.lower().startswith("for "):
+            rest = rest[4:]
+        return f"Preço indisponível — {rest}" if rest else "Preço indisponível"
+
     def _ratios(self, ticker: str) -> dict[str, Any]:
         """Full ratios dict via the valuation ratios mode (NO cache scope —
         callers wrap the whole method in engine_cache_scope so the engine
@@ -73,9 +92,10 @@ class ValuationService:
             # Error/partial path inside ratios (e.g. price unavailable).
             note = (r.get("note") or r.get("error")) if isinstance(r, dict) else None
             err = note or "preço ou fundamentos indisponíveis"
-            if isinstance(err, str) and err.startswith("Price unavailable:"):
-                # [v1.4 fix1] PT-BR for the price-chain error prefix.
-                err = "Preço indisponível — " + err[len("Price unavailable:"):].strip()
+            # [v1.4 fix1] PT-BR for the price-chain error prefix (the
+            # [v2.2.1.16] prefix match widened: the mode's snapshot-based
+            # shape is "Price unavailable for <tk> (…)", no colon).
+            err = self._pt_price_error(err)
             return {"_error": err}
         return r
 
@@ -826,6 +846,20 @@ class ValuationService:
         "dividend_yield": ("alias", "dpa"),
         "divida_liquida_ebitda": ("alias", "net_debt_ebitda"),
     }
+
+    # [v2.2.1.16] THE DPA/DY BASIS LABEL (the roadmap's gross-vs-net JCP
+    # ask): the tooltip the dpa/dividend_yield rows wear — the ONE basis
+    # the unified dividends engine documents (its module docstring is the
+    # single source): a data-com-anchored 12-month window, income-only,
+    # split-adjusted — with JCP counted at its GROSS per-share value (the
+    # net discounts the 15% IRRF on the nota; the Proventos tab's 12M
+    # card and the Carteira's credit read the SAME basis).
+    _BASIS_TOOLTIPS = {
+        "dpa": ("DPA TTM: janela de 12 meses ancorada na data-ex (data com), "
+                "só renda (exclui Restituição de Capital), ajustado por "
+                "desdobramentos/grupamentos. JCP pelo valor BRUTO por ação "
+                "— o líquido desconta o IRRF de 15% na nota da corretora."),
+    }
     _GROUP_ORDER = [
         "Mercado", "Resultado (TTM)", "Balanço", "Valuation",
         "Rentabilidade", "Crescimento", "Liquidez", "Alavancagem",
@@ -953,19 +987,31 @@ class ValuationService:
             return None
 
     def _tooltip_for(self, key: str, spec: Any = None) -> str:
-        """Tooltip for a ratio key: shared registry → manual map → "".
+        """Tooltip for a ratio key: basis overrides → shared registry →
+        manual map → "".
 
-        Registry keys resolve via get_tooltip(key, spec) (curated dict first,
-        then the MetricSpec.tooltip set at registration). Manual keys use
+        [v2.2.1.16] the BASIS overrides answer FIRST (the dpa/dividend_
+        yield rows wear the unified DPA basis note — bruto JCP + the
+        documented window — ahead of the generic shared formula). Registry
+        keys resolve via get_tooltip(key, spec) (curated dict first, then
+        the MetricSpec.tooltip set at registration). Manual keys use
         _MANUAL_TOOLTIPS; ("alias", k) tuples redirect to the shared entry
         that holds the matching formula (p_l → lpa's P/L tooltip).
         """
+        basis = self._BASIS_TOOLTIPS.get(key)
+        if basis:
+            return basis
         from skills.cvm._shared_report.tooltips import get_tooltip as _gt
         tip = _gt(key, spec)
         if tip:
             return tip
         manual = self._MANUAL_TOOLTIPS.get(key)
         if isinstance(manual, tuple) and manual and manual[0] == "alias":
+            # [v2.2.1.16] an alias into a basis-carrying key keeps the
+            # basis note too (dividend_yield → the dpa basis).
+            basis = self._BASIS_TOOLTIPS.get(manual[1])
+            if basis:
+                return basis
             return _gt(manual[1])
         return manual or ""
 

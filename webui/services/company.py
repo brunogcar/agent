@@ -6,9 +6,12 @@ calculations engines. Routes call this, not the engines directly.
 Reuses build_company_header() directly (it already fetches FCA/CAD/
 COTAHIST/B3-instruments + computes market cap + total shares).
 
-For the valuation tab, imports compute_all_ratios directly (bypasses
-the MCP skill() dispatcher — 10-100x faster, type-safe, no JSON
-serialization overhead).
+For the valuation tab, the ratios ride the SAME valuation ratios mode the
+Valuation tab's service reads ([v2.2.1.16] — skills.cvm.valuation.modes.
+ratios.ratios, the canonical-snapshot basis; the old direct
+compute_all_ratios bypass answered a different basis) — bypasses the
+MCP skill() dispatcher — 10-100x faster, type-safe, no JSON
+serialization overhead.
 
 [WebUI v1.5] HARDENING:
   - search(): LIKE wildcards in user input are escaped (a literal "%" or
@@ -155,17 +158,48 @@ class CompanyService:
             return []
 
     def ratios(self, ticker: str) -> dict[str, Any]:
-        """Valuation ratios via direct compute_all_ratios import.
+        """Valuation ratios via the SAME ratios mode the Valuation tab rides.
 
-        Bypasses the MCP skill() dispatcher — direct Python call.
-        Uses the existing engine_cache_scope for caching.
+        [v2.2.1.16] CompanyService.ratios × ValuationService._ratios
+        UNIFICATION (the roadmap's item 3): this method used to call RAW
+        compute_all_ratios — a DIFFERENT basis from the Valuation tab (no
+        snapshot price/date, no market-cap/EV lane, the per-share
+        overwrite quirks the ratios mode exists to fix). It now routes
+        through skills.cvm.valuation.modes.ratios.ratios — the SAME mode
+        (and thus the SAME canonical snapshot + the SAME unified DPA
+        basis) ValuationService._ratios reads; the engine cache scope
+        wraps it exactly like the valuation service does. Still no live
+        caller (the raw JSON route was never wired) — now it answers the
+        same numbers the Valuation tab would.
         """
         try:
             from skills._base import engine_cache_scope
-            from skills.cvm.calculations._registry import compute_all_ratios
-            today = date.today().isoformat()
+            from skills.cvm.valuation.modes.ratios import ratios as _ratios_mode
+            tk = (ticker or "").strip().upper()
             with engine_cache_scope():
-                return compute_all_ratios(ticker, today)
+                out = _ratios_mode(tk)
+            if isinstance(out, dict) and out.get("status") == "ok":
+                r = out.get("ratios")
+                if isinstance(r, dict) and "status" not in r:
+                    return r
+                # the mode's inner error/partial path (price/fundamentals
+                # missing) — surface its note the PT-BR way, same shape
+                # ValuationService._ratios answers.
+                note = ((r.get("note") or r.get("error"))
+                        if isinstance(r, dict) else None)
+                # [v2.2.1.16] the mode's price-less error ships English
+                # ("Price unavailable for <tk> (…)" — the skills-layer
+                # contracts pin the prefix); the WEBUI house rule is
+                # PT-BR user-facing strings — ValuationService._pt_price_error
+                # owns the ONE translation both surfaces ride.
+                try:
+                    from webui.services.valuation import ValuationService
+                    note = ValuationService._pt_price_error(note)
+                except Exception:
+                    pass
+                return {"_error": note or "sem dados de valuation"}
+            err = (out.get("error") if isinstance(out, dict) else None)
+            return {"_error": err or "sem dados de valuation"}
         except Exception as e:
             # Log the real error server-side; UI gets a short PT-BR message
             # (raw exception text leaked English internals into the UI).

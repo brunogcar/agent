@@ -22,11 +22,17 @@
 
 Every entry answers the same three questions, always in this order:
 
-- **Status (v2.2.1.15)** — [v2.2.1.15] the ITEM-BY-ITEM read: every
-  item now opens with where it stands at this round — ✅ shipped (with
-  the rounds that built it), 🔕 open, 🔔 partial (the shipped half
-  named), 📖 documented/registered by design. The claims were read at
-  their named locations before the sweep (the v2.2.1.14 pattern).
+- **Status** — the ITEM-BY-ITEM read: every item opens with where it
+  stands — ✅ shipped (with the rounds that built it), 🔕 open, 🔔
+  partial (the shipped half named), 📖 documented/registered by
+  design. [v2.2.1.16] the round read every claim at its named location
+  and shipped SIXTEEN items whole (the DPA-cut + radar cards, the
+  Diário dividend credit, the canonical valuation snapshot, the
+  Proventos × DPA unification — THE P1 — with the ratios paths
+  unified, the stock-future/rights/receipts/warrants reads, and the
+  five [dados] pipeline items); those left THIS file for the CHANGELOG
+  (the house contract), the [tickers] ranking-cards item stays 🔔
+  (its reads shipped; the twin render is an app.js round).
 - **Where** — the exact surface it lands on (page → view → section),
   so you know where to look when it ships;
 - **What changes** — what gets built, backend and frontend, in one or
@@ -60,31 +66,7 @@ Every entry answers the same three questions, always in this order:
   - **Where**: the Painel's 🕰️ "O que mudou" digest (the box at the top that summarizes what changed since your last visit).
   - **What changes**: today the digest remembers the DAY you last visited, so anything that happened that same day shows again on your next visit — by design. Instead, it would remember the ID of each event it already showed you, so each event is announced exactly once.
   - **Result**: "since your last visit" is exactly that — nothing you already saw is re-announced later the same day.
-
-- [ ] **DPA-cut flag on held tickers** (mistral's proposal 3) `[painel]`
-  - **Status (v2.2.1.15)**: 🔕 OPEN — gated on the Proventos × DPA unification (the P1 below), by its own dependency line.
-
-  - **Where**: the Painel's ⚠️ Alertas de preço family (a new rule alongside the price alerts).
-  - **What changes**: an alert when a held ticker's latest dividend-per-share payment lands more than X% below its trailing 4-event average — "seu pagador cortou o dividendo". For an income investor a cut is THE event; today you only notice by seeing the value chip turn redder.
-  - **Result**: a dividend cut by any payer in your book shows up as an alert — visible the day it is announced, not when a chart drifts down.
-  - **Dependency**: build AFTER the split-adjusted DPA chain (the Proventos × DPA unification in `[mercado]`) — otherwise every stock split would fire a false "cut".
-
-- [ ] **Radar de resultados e surpresas** (openai's v2.1.7 review, ~80–85% reuse) `[painel]`
-  - **Status (v2.2.1.15)**: 🔕 OPEN — untouched since registration.
-
-  - **Where**: the Painel (an alert card) + the company page's Resultados section.
-  - **What changes**: each new ITR/DFP filing (quarterly/annual statement) auto-compared against the previous one: revenue and margin deltas, red flags triggered or resolved, dividend announcements that follow results.
-  - **Result**: a company publishing results moves the numbers across your whole book the day the filing lands — not when you happen to open that page.
-
 ## [renda] — income reads
-
-- [ ] **DPA-cut unit-composition residual** (deepseek 2 residual, v2.1.14) `[renda]`
-  - **Status (v2.2.1.15)**: 🔕 OPEN — rides the same Proventos × DPA unification.
-
-  - **Where**: the 📊 Renda projetada 12m card + proventos reads for UNIT tickers (…11).
-  - **What changes**: unit tickers (like TAEE11/KLBN11) combine an ON + a PN share. The projection today combines the two class rates assuming a 1+1 composition — units made of 1 ON + 2 PN still read about one PN-rate short, because the B3 table that says each unit's real composition is not synced.
-  - **Result**: the yield on unit tickers reads within one class-rate of the truth; syncing the composition source closes the rest.
-
 ## [performance] — returns, benchmarks, attribution
 
 - [ ] **Reinvestment (DRIP) what-if** (registered v2.1.15.9) `[performance]`
@@ -111,14 +93,6 @@ Every entry answers the same three questions, always in this order:
 ## [caixa] — cash, movements, transfers
 
 *(v2.2.1.5 closed this family's open items: the cash ledger's implicit-fill drill-down — data × conta × valor, one click deep — and the saldo sparkline beside the movements table. Both shipped.)*
-
-- [ ] **The Diário walk's dividend credits** (the intraday patrimônio is price-only — registered v2.2.0) `[caixa]`
-  - **Status (v2.2.1.15)**: 🔕 OPEN — untouched. (v2.2.1.15 shipped the caixa ledger's own settled/future seam — a movement dated after today no longer touches today's balance, lanes or TWR chain — openai 3; this intraday item is a different surface.)
-
-  - **Where**: Carteira → 📈 Evolução → LIVE → 📅 Diário (the intraday wealth curve).
-  - **What changes**: the intraday walk marks quantity × live price. A dividend whose pay-date falls inside the session doesn't land intraday (the day's credit rides the 💰 Caixa walk instead, not the patrimônio curve). Honest by omission today — a session pay-date would make the walk step once; the design deserves its own round.
-  - **Result**: a pay-date during market hours shows on the intraday wealth curve the moment it settles.
-
 ## [mercado] — market + company research
 
 - [ ] **% of capital by investor type** (deepseek F4 — CHECKED in v2.1.12 AND re-checked v2.2.0.1: the FRE does NOT carry it) `[mercado]`
@@ -134,35 +108,12 @@ Every entry answers the same three questions, always in this order:
   - **Where**: company → Financeiro → Red Flags (two more checks).
   - **What changes**: two classic governance red flags — auditor rotation/changes and related-party transactions. The v2.2.0.1 re-check confirmed the synced FRE database carries only documentos / posicao_acionaria / distribuicao_capital / remuneracao_orgao / capital_social; the auditor's name and mandate live in the FRE `geral` sub-table (needs a sync-engine extension with the CVM CSV's exact column names verified against a real ZIP first — guessing them repeats the v1.1 all-NULL bug), and related-party transactions exist only as attachment TEXT, not structured rows.
   - **Result**: the full governance red-flag set — honest to add only when the source data is actually in the cache.
-
-- [ ] **One canonical valuation snapshot** (REVIEW-6 + the v2.2.1.5 reviewers' #1-3) `[mercado]`
-  - **Status (v2.2.1.15)**: 🔕 OPEN — the REVIEW-6 unification queue's head item.
-
-  - **Where**: company pages — the header card, the Valuation tab's manual ratios and the metric registry (three separate price paths today; a dual-class header already reads ON/PN closes while the multiples still ride their own price × total shares).
-  - **What changes**: build ONE `{price, price_source, price_date, shares_date, market_cap, enterprise_value}` block per response (a snapshot resolver in `skills/cvm/calculations/`) and make the header, the manual ratios and the registry consume it; add the session stamp ("fechamento: 29/06/2026") on the company page's numbers. The sibling class prices fall back to the previous close (correct), but the two classes can carry different last-trade dates — the snapshot should expose that rather than implying one shared session.
-  - **Result**: the market cap, P/L, P/VPA and EV/EBITDA on one page are mutually consistent — same price, same date, same share count, visibly stamped.
-
 - [ ] **DCF — one model, not two** (REVIEW-6) `[mercado]`
   - **Status (v2.2.1.15)**: 🔕 OPEN.
 
   - **Where**: company → Valuation → Valor Intrínseco (the headline DCF card vs the sensitivity table's Base scenario).
   - **What changes**: make the normalized 5Y-median FCF model the canonical headline AND the sensitivity table's Base (one number), with the TTM-FCF read as a labeled fallback; today the two can legitimately disagree on the same card.
   - **Result**: the headline DCF and the table's Base column agree by construction; the label names which model the number rides.
-
-- [ ] **Proventos × DPA engine unification — THE P1** (REVIEW-6 + the v2.2.1.5 review's #4) `[mercado]`
-  - **Status (v2.2.1.15)**: 🔕 OPEN — the round queue's P1 gate (the DPA-cut items above depend on it).
-
-  - **Where**: the Proventos tab, the Valuation DPA/DY reads and the Carteira's proventos credit — three consumers of the same corporate-actions data, each with its own date semantics and class selection.
-  - **What changes**: one normalized event model in the dividends engine — separate DATA COM (`last_date_prior`), DATA EX (the next B3 session, calendar-resolved) and PAGAMENTO fields; split-adjusted DPA on a current-share basis; UNIT aggregation by the real ON+PN composition (not max()); gross-vs-net JCP labeled on both surfaces; the TTM basis documented once.
-  - **Result**: the company page, the Valuation yield and the Carteira credit read the SAME event the SAME way — a TAEE11 unit yield stops reading half, a split stops deflating history, the JCP tooltip says which of bruto/líquido it shows.
-
-- [ ] **CompanyService.ratios vs ValuationService._ratios** (REVIEW-6) `[mercado]`
-  - **Status (v2.2.1.15)**: 🔕 OPEN — rides the canonical snapshot.
-
-  - **Where**: the company header card vs the Valuation tab (two `compute_all_ratios` call paths with different inputs).
-  - **What changes**: route both through the registry's ratios mode (the same price/shares basis the canonical snapshot will carry).
-  - **Result**: the header's P/L and the Valuation tab's P/L are one number for one company on one day.
-
 - [ ] **Bank/FII/BDR valuation policies** (REVIEW-6 + the v2.2.1.5 review's #5/#6) `[mercado]`
   - **Status (v2.2.1.15)**: 🔕 OPEN.
 
@@ -185,32 +136,14 @@ Every entry answers the same three questions, always in this order:
   - **Result**: FX and options are reachable from the market-level home.
 
 ## [extra] — the 🧩 Extra tab's instrument families
-
-- [ ] **Stock Future — the market read beyond the catalog** (round 3) `[extra]`
-  - **Status (v2.2.1.15)**: 🔕 OPEN — untouched since registration.
-
-  - **Where**: company → 🧩 Extra → 📈 Stock Futures (and the 🏷️ Ticker Extra twin) — today the catalog + trades.db daily read answer; the position book does not.
-  - **What changes**: the roll calendar (maturity × Último), the volume/OI rankings (trades.db daily + the DerivativesOpenPosition table — FinInstrmQty/TradQty are traded, not open), and basis vs spot (future − spot, annualized; honest "—" when the spot close is missing).
-  - **Result**: the futures family answers trader questions — what rolls, what carries the book, what the basis is — not just what exists.
-
-- [ ] **Rights — the theoretical value** (round 3) `[extra]`
-  - **Status (v2.2.1.15)**: 🔕 OPEN.
-
-  - **Where**: company → 🧩 Extra → 🔖 Rights (the subscriptions read).
-  - **What changes**: TERP = (P + r·S)/(1+r) and V_right = (P − S)/(1+r) off the subscriptions table's own ratio/price (a REFERENCE read, labeled as such — the r× factor distinction), the deadline countdown (prazo final − hoje), and the arbitrage vs the underlying.
-  - **Result**: the rights family reads as a decision (subscribe, sell, ignore), not a listing.
-
-- [ ] **Receipts — the conversion read · Warrants — moneyness** (round 3) `[extra]`
-  - **Status (v2.2.1.15)**: 🔕 OPEN.
-
-  - **Where**: company → 🧩 Extra → the receipts and warrants subtabs.
-  - **What changes**: receipts read premium/desconto vs the underlying ONLY when a conversion ratio is confirmed (a missing ratio reads "—", never an assumed 1:1); warrants read spot − strike, intrinsic vs market, and the premium over intrinsic (the conversion/multiplier resolution first).
-  - **Result**: each instrument family's own economics, honestly gated on the data that exists.
-
 ## [tickers] — the 🏷️ Ticker page
 
 - [ ] **The Extra family's ranking cards** `[tickers]`
-  - **Status (v2.2.1.15)**: 🔕 OPEN — waits on the market reads above.
+  - **Status (v2.2.1.16)**: 🔔 PARTIAL — the market reads it waited
+    on shipped (the roll calendar / volume-OI / basis reads above,
+    the same _trades_latest probe the twin rides); the twin's own
+    render (the ranking cards in the 🏷️ Ticker Extra pane) needs an
+    app.js round — its fixed-column renderer is a client change.
 
   - **Where**: 🏷️ Ticker → Extra (the market-wide families).
   - **What changes**: the other families' own shape — próximos vencimentos, maior volume, maior OI — once the market reads land.
@@ -325,42 +258,6 @@ Every entry answers the same three questions, always in this order:
   - **Result**: the label and the data agree — the window named is the window served.
 
 ### The financials pipeline (the v2.2.1.4–1.8 perf line — the spinoff prep)
-
-- [ ] **Batched engine-cache writes per scope** (the v2.2.1.8 pipeline review's A4) `[dados]`
-  - **Status (v2.2.1.15)**: 🔕 OPEN — the fsync went at v2.2.1.8; the write-behind is open.
-
-  - **Where**: skills/_base/engine_cache.py + data_sources/_cache.py (the set_cached write path).
-  - **What changes**: a cold build issues O(10²) cache-DB ops (every engine miss writes once, each its own connect + journal + commit + close under one global lock). Give `engine_cache_scope()` a write-behind: collect the (engine, cnpj, date, value) rows in the scope and flush once at exit in a single transaction. v2.2.1.8 removed the fsync (PRAGMA synchronous=OFF) but not the open/commit/close churn.
-  - **Result**: seconds off every cold build; background SWR rebuilds stop serializing with foreground cache reads.
-
-- [ ] **Fingerprint memo per SOURCE, not per engine** (the pipeline review's A5) `[dados]`
-  - **Status (v2.2.1.15)**: 🔕 OPEN.
-
-  - **Where**: data_sources/_cache.py (`_get_cached_fingerprint` — keyed `(engine_name, company)`).
-  - **What changes**: ~30 distinct DFP-sourced engine fns each trigger their own DFP+ITR fingerprint refresh per company per 60s TTL window — ~120 connections for 4 queries' worth of information. Memoize on `(source, company)` instead.
-  - **Result**: 4 fingerprint queries per company per TTL instead of ~120 — a straight cut in per-build connection churn.
-
-- [ ] **One-pass statements for the heavy builds** (the pipeline review's A8) `[dados]`
-  - **Status (v2.2.1.15)**: 🔕 OPEN.
-
-  - **Where**: webui/services/financials.py `_build_overview` (the full/trajetoria views).
-  - **What changes**: the same DFP/ITR rows are fetched 4-5× per build today (annual summary, quarterly, TTM's own fetch, DVA payout, red-flags — each its own connection + resolve). Derive red-flags + DVA payout + annual metrics from ONE `_fetch_all_statements_annual` pass, and the main view's single quarter from the TTM fetch's window.
-  - **Result**: connections and full-table passes per build cut ~in half — the next structural cut of the first-build time.
-
-- [ ] **statements()/red_flags_view(): single-flight + SWR** (the pipeline review's A7) `[dados]`
-  - **Status (v2.2.1.15)**: 🔕 OPEN.
-
-  - **Where**: webui/services/financials.py — the two payload builds `overview()` doesn't guard.
-  - **What changes**: the reload-while-pending pattern fires 2+ concurrent full builds on these two (each a multi-connection SQL pass). Reuse the `_build_lock` + `_swr_serve` pattern overview() owns. (Their fingerprints already moved to the statements-only side — v2.2.1.8 review A1.)
-  - **Result**: the same single-flight/SWR protection the overview owns, on the two remaining financials payloads.
-
-- [ ] **The DFP `moeda` currency guard** (REVIEW-6) `[dados]`
-  - **Status (v2.2.1.15)**: 🔕 OPEN — uninterpreted (verified v2.2.1.14).
-
-  - **Where**: the financial calculation pipeline (`skills/cvm/financials/` fetchers + the shared normalization layer) — `ESCALA_MOEDA` is already applied, `MOEDA` is not interpreted.
-  - **What changes**: a normalized financial amount carrying `{raw_value, currency, scale, normalized_value}` — REAL applies the scale; a foreign currency converts under a documented FX policy (closing rate for BPA/BPP, period-average for DRE/DFC); an unknown currency or missing FX reads "—", never a silent BRL assumption.
-  - **Result**: a USD-denominated DFP never divides by a BRL close invisibly — the BDR fundamentals prerequisite.
-
 - [ ] **The cold-build PROGRESSIVE ANSWER beyond the building poll** (the next step of what v2.2.1.9 started) `[dados]`
   - **Status (v2.2.1.15)**: 🔔 PARTIAL — the building:true + poll shipped (v2.2.1.9); per-section streaming is open.
 
@@ -523,7 +420,7 @@ Every entry answers the same three questions, always in this order:
 ## Review-round registers (what shipped, what stays open)
 
 - **REVIEW-15 (v2.2.1.15)** — the openai+deepseek v2.2.1.14 review's seven confident findings shipped (the resumo's stale-quote gates + the no-cutoff baseline read + the Brasília year gate; the caixa ledger's settled/future seam with the TWR chain's today-stop; the digest's degraded_book note; recent_sessions' own error contract; the counts' ONE-SCAN form; the n<1 empty calendar — each with its regression test), plus the user's UI round (the 2× BraFin logo, the Trajetória do Saldo retirement, the resumo's three metric groups, the KPIs macro composite card, THE KPI GRID POSITION WRITEBACK — the packer's placements persist into the saved entries, the macro/mercado KPI labels' unified (mês)/(ano)/(12m) style, the hidden KPIs by category, the 💼 manage subtab merged into ⭐ Carteiras) and the roadmap's item-by-item Status sweep. Open: every item ABOVE that reads 🔕/🔔.
-
+- **REVIEW-16 (v2.2.1.16)** — THE WHOLE-ROUND REGISTER. The openai+deepseek v2.2.1.15 review's findings shipped as one surgical fix round (every fix at its named location, each with its regression test): the baseline read's BDI universe + the deterministic same-day tie-break (openai 1 — HIGH); recent_sessions' quote-universe scope + the guarded close (deepseek 2 + openai 8); the performance window's settled-only dates (openai 2); the caixa ledger's settled-only audit trail + first_date (deepseek 1); the KPI grid writeback's initiating-grid + live-width commit (openai 3); the pre-load mutations' writeback + save (openai 4); ONE cleanPainelLayout() owning every layout PUT (openai 6); the Extra badge's injective composite key (openai 7). Openai 5 (the composite fit marker) retired WITH the composite itself — the user's revert. THE USER'S UI ROUND (the revert + the asks): the 📈 KPIs macro composite RETIRED (the individual cards restored, the _mc/fit machinery and vocabulary gone); the 💼 resumo's flat six-cell grid RESTORED; the ⚠️Avisos family gained the 📊 Indicadores macro widget (the curated twelve — TR · Meta Selic · Selic mercado 12m + the IPCA/IGP-M/INPC families — 3 per row, the smaller fonts, one _kpis pass); the /webui/carteira + /webui/carteira/usuario cards gained the five result/caixa reads (📈 dia · 🗓️ mês · 📅 ano · 🎯 total · 💰 caixa + the trio's 💼📊📐 icons, the directory's own scope-locked resumo walk); the caixa subtab dropped the ⭐ observados box. THE SIXTEEN ROADMAP ITEMS (each with its tests): the DPA-cut ⚠️ card; the 📡 Radar de resultados; the Diário walk's dividend credit (the walk steps once at fechamento); the canonical valuation snapshot (skills/cvm/calculations/snapshot.py — the header, the ratios and CompanyService.ratios one basis, the "fechamento" stamp, the class prices exposed); THE P1 — the Proventos × DPA unification (the canonical event model: data_com · data_ex resolved to the next B3 session · pagamento · rate vs rate_adj · jcp_gross · the UNIT ON+PN combine with the pluggable composition; the TTM basis documented once); the ratios paths unified; the stock-future roll calendar + volume/OI rankings + basis; the rights TERP/V_right + prazo countdown + arbitragem; the receipts/warrants ratio-gated reads; the batched engine-cache writes; the per-source fingerprint memo; the one-pass statements; the statements/red_flags single-flight + SWR; the DFP moeda guard. 1.660 webui tests green under both TZ=UTC and TZ=America/Sao_Paulo.
 - **REVIEW-6 (v2.2.1.0)** — the calculation-integrity backlog: the option strikes read the FILE's own column (B6-F1); the SGS empty+malformed-nextLink partial precedence; the sector seen-CNPJ isolation + the real 2× oversampling; the F1/F2 sim-cadence re-arms; v2.2.1.4 shipped the class-aware market cap and the B3 share fallback. The big calculation unifications stay open ABOVE (the canonical snapshot, the DCF model, the Proventos × DPA unification, the ratios unification, the issuer policies, the currency guard).
 - **REVIEW-7 (v2.2.1.1)** — the instruments full-snapshot sync, the read-side dedup, the root-boundary fence, the fail-open Extra capability, the per-account sim store, the read-only Painel widget, the Op. icon + Preço palette, the subscriptions Classe column shipped; the Extra surfaces' next layer is open ABOVE.
 - **REVIEW-8 (v2.2.1.2–1.5)** — the December Z month code, the futures fence's exact-root remainder, the atomic full-snapshot replace, the scan-memo freshness, the composite GROUP key, the trades read in SQL + the block-lot via fallback, the subscriptions issuer-root fence + the ISIN fallback, the sim-store integrity set, the D/E strip, the same-day tie-breaks, the own-quote predicate, the ISIN issuer-identity fence, the class-aware market cap, the B3 shares fallback, the WACC candidate-union date axis, the Termo T-shape fence + (symbol × session) dedup, the shared name/mains map builders, the bounded build-lock registry and the evolution-chart honest empty states shipped. Open: the REVIEW-6 calculation unifications above.

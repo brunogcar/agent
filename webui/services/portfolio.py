@@ -5862,6 +5862,33 @@ class PortfolioService:
             txs_by_acc.setdefault(aid, []).append(t)
             tx_count[aid] = tx_count.get(aid, 0) + 1
 
+        def _resumo_items(scope: str) -> list[dict[str, Any]]:
+            """[v2.2.1.16] THE USER'S ASK — the five reads the usuario/
+            carteira cards carry on /webui/carteira + /webui/carteira/
+            usuario (📈 Resultado (dia) · 🗓️ (mês) · 📅 (ano) · 🎯
+            (total) · 💰 Caixa disponível): the SAME scope-locked walk
+            the 💼 resumo widget owns (resumo_report — its honest
+            completeness notes ride each item), sliced to the five the
+            ask named (Patrimônio already lives on the card). A failed
+            scoped read answers the EMPTY list — the card's classic
+            trio still renders, the missing cells simply don't (the
+            failure's own surface is the resumo widget/route, never a
+            half-dead directory)."""
+            try:
+                from webui.services.portfolio_perf import resumo_report
+                rep = resumo_report(scope)
+                # the user's own order — dia · mês · ano · total, the
+                # caixa cell closing the band (the ask's list, not the
+                # resumo grid's own patrimônio-first order)
+                _want = ("Resultado (dia)", "Resultado (mês)",
+                         "Resultado (ano)", "Resultado (total)",
+                         "Caixa disponível")
+                by_code = {it.get("code"): it
+                           for it in (rep.get("items") or [])}
+                return [by_code[c] for c in _want if c in by_code]
+            except Exception:
+                return []
+
         def _account_row(acc: dict) -> dict[str, Any]:
             txs = txs_by_acc.get(acc["id"], [])
             raw = self._replay_for(
@@ -5900,6 +5927,11 @@ class PortfolioService:
                     lucro / abs(cost) if lucro is not None
                     and abs(cost) > 1e-9 else None),
                 "realized": _signed_brl(realized),
+                # [v2.2.1.16] the five result/caixa reads (the user's
+                # ask — the account cards on the user page carry them
+                # too; each cell its own completeness note as tooltip).
+                "resumo_items": _resumo_items(
+                    f"account:{acc['id']}"),
             }
 
         users_out: list[dict[str, Any]] = []
@@ -5952,6 +5984,12 @@ class PortfolioService:
                     lucro / abs(u_cost) if lucro is not None
                     and abs(u_cost) > 1e-9 else None),
                 "realized": _signed_brl(u_realized),
+                # [v2.2.1.16] the five result/caixa reads (the user's
+                # ask — the 👤 cards on the users wall + the user page's
+                # KPI row carry them; each cell its own completeness
+                # note as its tooltip).
+                "resumo_items": _resumo_items(
+                    f"user:{user['id']}"),
                 "accounts": account_rows,
             })
 

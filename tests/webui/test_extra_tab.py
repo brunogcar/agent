@@ -8,6 +8,13 @@ PER-ACCOUNT SIM WIDGET, THE GRADIENT GOAL BARS, and the review fixes
 that rode the round (the strike repair, the SGS partial precedence, the
 sector peer isolation, the F1/F2 cadence re-arms).
 
+[v2.2.1.16] THE MARKET-READS-BEYOND-THE-CATALOG ROUND (the roadmap's
+three extra items): the stock-future roll calendar · volume/OI rankings
+· basis tests, the rights' TERP/V_right/prazo/arbitragem tests, the
+receipts' ratio-gated premium and the warrants' multiplier-gated
+moneyness — every honest-'—' contract pinned functionally (the
+TestTheV2216MarketReadsRound class at the tail).
+
 [v2.2.1.1] THE EXTRA-REAL-DATA ROUND (the user's report: "got you real
 exemples from tickers and companies … some of the data seems doubled,
 some data missing"): the instruments FULL-SNAPSHOT SYNC (the duplicate
@@ -79,8 +86,10 @@ class TestTheExtraTabBackend(unittest.TestCase):
         assert '"sgmt_like": "BLOCK"' in self.SVC
         assert "def capabilities(self, ticker: str)" in self.SVC
         assert '"any": False' in self.SVC
-        # RIGHTS + the B3 subscriptions history
-        assert "def _subscriptions_for(self, ticker: str)" in self.SVC
+        # RIGHTS + the B3 subscriptions history ([v2.2.1.16] the build
+        # gains the trades.db daily read for the arbitrage column)
+        assert "def _subscriptions_for(self, ticker: str," in self.SVC
+        assert "trades: dict[str, dict] | None = None" in self.SVC
 
 
 class TestTheHonestVisibilityRule(unittest.TestCase):
@@ -2430,15 +2439,22 @@ class TestTheV22112Round(unittest.TestCase):
                     'as _buckets', self.TK)
                 # [v2.2.1.15] deepseek 3 — the ONE-SCAN form: the five
                 # buckets ride COUNT(DISTINCT CASE WHEN … THEN
-                # <COALESCE(char(1)) composite> END) over ONE
-                # instruments scan (the v2.2.1.14 scalar-subquery form
-                # scanned the table once per bucket — five passes on
-                # the first load after every sync; the COALESCE keeps
-                # the NULL-safe semantics, the memo the steady state).
+                # <composite key> END) over ONE instruments scan (the
+                # v2.2.1.14 scalar-subquery form scanned the table once
+                # per bucket — five passes on the first load after every
+                # sync; the memo covers the steady state).
+                # [v2.2.1.16] openai 7 — the composite is INJECTIVE: the
+                # tag+escape encoding ('N' for NULL, 'S' + the value with
+                # every '|' doubled) never collapses two tuples a
+                # real-value '|' separator used to (the COALESCE(char(1))
+                # form was collision-prone for any vocabulary carrying
+                # the separator — impossible in B3's, never promised).
                 self.assertIn(
                     "COUNT(DISTINCT CASE WHEN ", self.TK)
                 self.assertIn(
-                    'f"COALESCE({c}, char(1))" for c in grp_cols', self.TK)
+                    "f\"CASE WHEN {c} IS NULL THEN 'N' \"\n"
+                    "                f\"ELSE 'S' || REPLACE({c}, '|', '||') END\"",
+                    self.TK)
                 self.assertIn(
                     '"SELECT " + ", ".join(exprs) + " FROM instruments",',
                     self.TK)
@@ -2488,6 +2504,46 @@ class TestTheV22112Round(unittest.TestCase):
                 self.assertEqual({r["ticker"] for r in out["rows"]},
                                  {"NULLR1"})
                 # … and the badge counts it (the badge == the table)
+                self.assertEqual(out["counts"]["rights"],
+                                 len(out["rows"]))
+            finally:
+                os.environ.pop("WEBUI_DATA_ROOT", None)
+
+    # ── 1c. the counts survive separator-carrying values ────────────
+    def test_the_counts_survive_separator_values(self):
+        """[v2.2.1.16] openai 7 — the v2.2.1.15 composite key
+        (COALESCE(c, char(1)) || '|' || …) collapsed two DIFFERENT
+        tuples whenever a real value carried the '|' separator:
+        ("PIPE1", "B|C") and ("PIPE1|B", "C") both encoded
+        "PIPE1|B|C" — one composite for two groups, a badge that
+        undercounts the table it opens. The tag+escape encoding is
+        injective: 'S' + the value with every '|' doubled, so the two
+        tuples encode differently and the badge == the table holds
+        for EVERY vocabulary, B3's or not."""
+        import os
+        import tempfile
+        from pathlib import Path
+        os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
+        from webui.services.tickers import TickersService
+        with tempfile.TemporaryDirectory() as td:
+            b3 = Path(td) / "b3"
+            b3.mkdir(parents=True)
+            self._instruments(b3, [
+                # two DISTINCT composites whose old '|' concatenation
+                # answered ONE key ("PIPE1|B|C")
+                ("PIPE1", "RIGHT", "PIPE S.A.", "PETR4", "",
+                 "BRPIPECNOR1", "B|C", "EQUITY", "", "", "", "",
+                 "2026-01-01", ""),
+                ("PIPE1|B", "RIGHT", "PIPE S.A.", "PETR4", "",
+                 "BRPIPECNOR2", "C", "EQUITY", "", "", "", "",
+                 "2026-01-01", ""),
+            ])
+            os.environ["WEBUI_DATA_ROOT"] = td
+            try:
+                out = TickersService().extra_section(sub="rights")
+                # the badge counts BOTH composites — the injective
+                # encoding never collapses them
+                self.assertEqual(out["counts"]["rights"], 2)
                 self.assertEqual(out["counts"]["rights"],
                                  len(out["rows"]))
             finally:
@@ -2592,3 +2648,703 @@ class TestTheV22112Round(unittest.TestCase):
         self.assertIn("_keep_ranked(best, sym,", self.TK)
         self.assertIn("_keep_ranked(\n                        ev, "
                       "(d2, sym2),", self.TK)
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# [v2.2.1.16] THE MARKET-READS-BEYOND-THE-CATALOG ROUND — the roadmap's
+# three extra items: the stock-future roll calendar + volume/OI rankings +
+# basis, the rights' TERP/V_right/prazo/arbitragem, the receipts' ratio-
+# gated premium and the warrants' multiplier-gated moneyness. Every cell
+# the honest '—' when its read is missing.
+# ══════════════════════════════════════════════════════════════════════════
+
+class TestTheV2216MarketReadsRound(unittest.TestCase):
+    """The round's contracts — functional (tmp DBs under
+    WEBUI_DATA_ROOT) + the source pins. The countdown expectations are
+    computed with the SAME date.today() the service reads, so both TZ
+    runs stay deterministic."""
+
+    def setUp(self):
+        self.EXTRA = _read("webui/services/extra.py")
+
+    # ── the fixtures (the TestTheV22111Round static builders' pattern) ─
+    @staticmethod
+    def _instruments(b3: Path, rows: list[tuple],
+                     extra_cols: list[str] | None = None) -> None:
+        import sqlite3
+        cols = ["TckrSymb", "SctyCtgyNm", "CrpnNm", "UndrlygTckrSymb1",
+                "Asst", "ISIN", "SgmtNm", "MktNm", "ExrcPric", "XprtnDt",
+                "OptnStyle", "OptnTp", "TradgStartDt", "TradgEndDt"]
+        if extra_cols:
+            cols = cols + extra_cols
+        c = sqlite3.connect(str(b3 / "instruments.db"))
+        c.execute("CREATE TABLE instruments (" + ",".join(cols) + ")")
+        c.executemany("INSERT INTO instruments VALUES (" +
+                      ",".join("?" * len(cols)) + ")", rows)
+        c.commit()
+        c.close()
+
+    @staticmethod
+    def _trades(b3: Path, cols: list[str], rows: list[tuple]) -> None:
+        import sqlite3
+        c = sqlite3.connect(str(b3 / "trades.db"))
+        c.execute("CREATE TABLE trades (" + ",".join(cols) + ")")
+        c.executemany("INSERT INTO trades VALUES (" +
+                      ",".join("?" * len(cols)) + ")", rows)
+        c.commit()
+        c.close()
+
+    @staticmethod
+    def _derivatives_oi(b3: Path, rows: list[tuple]) -> None:
+        import sqlite3
+        c = sqlite3.connect(str(b3 / "derivatives.db"))
+        c.execute("CREATE TABLE derivatives (TckrSymb TEXT, SgmtNm TEXT,"
+                  " RptDt TEXT, Asst TEXT, OpnIntrst TEXT)")
+        c.executemany("INSERT INTO derivatives VALUES (" +
+                      ",".join("?" * 5) + ")", rows)
+        c.commit()
+        c.close()
+
+    @staticmethod
+    def _cotahist(b3: Path, closes: list[tuple]) -> None:
+        import sqlite3
+        c = sqlite3.connect(str(b3 / "cotahist.db"))
+        c.execute("""CREATE TABLE cotahist (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, regtype TEXT,
+            refdate TEXT NOT NULL, symbol TEXT NOT NULL, bdi_code INTEGER,
+            market_type INTEGER, corp_name TEXT, spec_code TEXT,
+            days_settle INTEGER, currency TEXT, open REAL, high REAL,
+            low REAL, average REAL, close REAL, best_bid REAL,
+            best_ask REAL, trade_count INTEGER, contracts INTEGER,
+            volume REAL, strike REAL, strike_adj TEXT, maturity TEXT,
+            lot_size INTEGER, strike_pts REAL, isin TEXT, dist_id INTEGER,
+            _ingested_at TEXT)""")
+        for sym, d, close in closes:
+            c.execute(
+                "INSERT INTO cotahist (refdate, symbol, market_type,"
+                " close) VALUES (?,?,10,?)", (d, sym, close))
+        c.commit()
+        c.close()
+
+    @staticmethod
+    def _subscriptions(b3: Path, rows: list[tuple]) -> None:
+        import sqlite3
+        c = sqlite3.connect(str(b3 / "dividends.db"))
+        c.execute("""CREATE TABLE subscriptions (
+            ticker TEXT, label TEXT, isin_code TEXT, approved_on TEXT,
+            last_date_prior TEXT, percentage REAL, asset_issued TEXT,
+            price_unit REAL, subscription_date TEXT,
+            trading_period TEXT, remarks TEXT)""")
+        c.executemany("INSERT INTO subscriptions VALUES (" +
+                      ",".join("?" * 11) + ")", rows)
+        c.commit()
+        c.close()
+
+    # the shared futures fixture — two dated contracts + one whose
+    # XprtnDt is missing (the honest '—' rows) + the trades/derivatives
+    # legs. q: the maturity used for the annualized basis (far enough
+    # that every TZ run owns days > 0).
+    _Q = "2027-06-18"
+
+    def _build_futures_root(self, td: str, *, oi: bool = True,
+                            fin_col: bool = True) -> None:
+        b3 = Path(td) / "b3"
+        b3.mkdir(parents=True, exist_ok=True)
+        self._instruments(b3, [
+            ("PETR4", "SHARES", "PETROLEO BRASILEIRO S.A.", "", "",
+             "BRPETRACNPR4", "CASH", "EQUITY-CASH", "", "", "", "",
+             "2020-01-01", ""),
+            ("PETROQ27", "STOCK FUTURE", "", "", "PETR4",
+             "BRPETROQ27FUT", "FINANCIAL", "FUTURE", "", self._Q,
+             "", "", "2026-01-02", self._Q),
+            ("PETRZ27", "STOCK FUTURE", "", "", "PETR4",
+             "BRPETRZ27FUT", "FINANCIAL", "FUTURE", "", "2027-12-17",
+             "", "", "2026-01-02", "2027-12-17"),
+            # a contract with NO maturity and NO trade — every calendar
+            # cell but the ticker reads the honest '—'
+            ("PETRN00", "STOCK FUTURE", "", "", "PETR4",
+             "BRPETRN00FUT", "FINANCIAL", "FUTURE", "", "", "",
+             "", "2026-01-02", ""),
+        ])
+        cols = ["TckrSymb", "RptDt", "LastPric", "OscnPctg", "NtlFinVol",
+                "TradQty"] + (["FinInstrmQty"] if fin_col else [])
+        rows = [("PETROQ27", "2026-12-10", "39,10", "1,00",
+                 "150000000,00", "40000", "51000"),
+                ("PETRZ27", "2026-12-10", "40,20", "1,00",
+                 "80000000,00", "20000", "20000")]
+        if fin_col:
+            self._trades(b3, cols, rows)
+        else:
+            # the vintage WITHOUT FinInstrmQty (the probed read's own
+            # honest path — the traded quantity reads '—')
+            self._trades(b3, cols, [r[:6] for r in rows])
+        if oi:
+            # OpnIntrst rides PT-BR strings; a same-(sym,date) tie and
+            # an older session both answered — the LATEST wins
+            self._derivatives_oi(b3, [
+                ("PETROQ27", "FINANCIAL", "2026-12-09", "PETR", "100500"),
+                ("PETROQ27", "FINANCIAL", "2026-12-10", "PETR", "446700"),
+                ("PETRZ27", "FINANCIAL", "2026-12-10", "PETR", "91000"),
+                # the options segment never answers the FINANCIAL OI
+                ("PETROQ27", "EQUITY CALL", "2026-12-10", "PETR4", "9999"),
+            ])
+        self._cotahist(b3, [("PETR4", "2026-12-10", 38.50)])
+
+    # ── 1. the roll calendar ─────────────────────────────────────────
+    def test_the_roll_calendar_sorted_and_the_countdown(self):
+        """The roadmap's (a) — the futures rows sorted by MATURITY
+        (XprtnDt ascending), one row per contract: Vencimento · Último
+        (trades last) · Dias restantes (XprtnDt − hoje); a missing
+        maturity reads the honest '—' (never a fabricated date)."""
+        import datetime as _dt
+        import os
+        import tempfile
+        os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
+        from webui.services.extra import ExtraService
+        with tempfile.TemporaryDirectory() as td:
+            self._build_futures_root(td)
+            os.environ["WEBUI_DATA_ROOT"] = td
+            try:
+                out = ExtraService()._subtab("PETR4", "stock_futures")
+                titles = [s["title"] for s in out["sections"]]
+                self.assertIn("Calendário de rolagem", titles)
+                cal = [s for s in out["sections"]
+                       if s["title"] == "Calendário de rolagem"][0]
+                self.assertEqual(
+                    cal["columns"],
+                    ["Ticker", "Vencimento", "Último", "Dias restantes"])
+                rows = cal["rows"]
+                self.assertEqual([r[0]["text"] for r in rows],
+                                 ["PETROQ27", "PETRZ27", "PETRN00"])
+                # the MATURITY order (XprtnDt ascending; the no-date
+                # contract rides LAST)
+                self.assertEqual(rows[0][1]["text"], "18/06/2027")
+                self.assertEqual(rows[1][1]["text"], "17/12/2027")
+                self.assertEqual(rows[2][1]["text"], "—")
+                # the countdown — the SAME clock the service reads
+                exp_days = (_dt.date(2027, 6, 18) - _dt.date.today()).days
+                self.assertEqual(rows[0][3]["text"], str(exp_days))
+                self.assertEqual(rows[2][3], "—")
+                # Último rides the trades daily read; the contract with
+                # no negócio reads the honest '—'
+                self.assertEqual(rows[0][2]["text"], "39,10")
+                self.assertEqual(rows[2][2], "—")
+                # the code pins — the maturity-sort helpers
+                self.assertIn("def _fut_contracts(", self.EXTRA)
+                self.assertIn("def _days_until(iso: Any)", self.EXTRA)
+            finally:
+                os.environ.pop("WEBUI_DATA_ROOT", None)
+
+    # ── 2. the volume/OI rankings ────────────────────────────────────
+    def test_the_volume_oi_ranking_present_parsed(self):
+        """The roadmap's (b) — per contract: Vol. R$ (NtlFinVol), the
+        TRADED quantity (FinInstrmQty preferred over TradQty — labeled
+        traded, never the OI) and the OI (derivatives.db OpnIntrst,
+        SgmtNm 'FINANCIAL', the LATEST RptDt row); a RANKING is sorted
+        DESCENDING by the volume column."""
+        import os
+        import tempfile
+        os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
+        from webui.services.extra import ExtraService
+        with tempfile.TemporaryDirectory() as td:
+            self._build_futures_root(td)
+            os.environ["WEBUI_DATA_ROOT"] = td
+            try:
+                out = ExtraService()._subtab("PETR4", "stock_futures")
+                rank = [s for s in out["sections"]
+                        if s["title"] == "Volume e OI (último pregão)"][0]
+                self.assertEqual(
+                    rank["columns"],
+                    ["Ticker", "Vol. (R$)", "Qtd. negociada",
+                     "OI (contratos)"])
+                rows = rank["rows"]
+                # the RANKING — descending by the volume column
+                self.assertEqual([r[0]["text"] for r in rows],
+                                 ["PETROQ27", "PETRZ27", "PETRN00"])
+                self.assertEqual(rows[0][1]["text"], "150.000.000")
+                # FinInstrmQty (51000) wins over TradQty (40000) — the
+                # TRADED quantity, labeled as such
+                self.assertEqual(rows[0][2]["text"], "51.000")
+                self.assertIn("NEGOCIADA", rows[0][2]["tooltip"])
+                self.assertIn("NÃO o interesse aberto",
+                              rows[0][2]["tooltip"])
+                # the OI — the LATEST session's OpnIntrst (446700, not
+                # the 100500 of 09/12), the FINANCIAL segment only
+                self.assertEqual(rows[0][3]["text"], "446.700")
+                self.assertEqual(rows[1][3]["text"], "91.000")
+                # the contract with no derivatives row reads '—'
+                self.assertEqual(rows[2][3], "—")
+                self.assertEqual(rows[2][1], "—")
+            finally:
+                os.environ.pop("WEBUI_DATA_ROOT", None)
+
+    def test_the_volume_oi_ranking_columns_absent_honest(self):
+        """The probed-columns contract — a vintage trades.db WITHOUT
+        FinInstrmQty/TradQty keeps answering the columns it owns (the
+        Último/Vol ride on — the probed read never sinks with an absent
+        column); the traded-quantity column reads the honest '—', and a
+        missing derivatives.db leaves the OI '—' (a missing source is
+        never a zero). A DB owning TradQty but not FinInstrmQty keeps
+        answering the TradQty (the requirement's FinInstrmQty/TradQty
+        fallback chain)."""
+        import os
+        import tempfile
+        os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
+        from webui.services.extra import ExtraService
+        with tempfile.TemporaryDirectory() as td:
+            b3 = Path(td) / "b3"
+            b3.mkdir(parents=True, exist_ok=True)
+            # PHASE 1 — a trades table with NEITHER quantity column (a
+            # vintage lacking FinInstrmQty AND TradQty) and no
+            # derivatives.db at all
+            self._instruments(b3, [
+                ("PETR4", "SHARES", "PETROLEO BRASILEIRO S.A.", "", "",
+                 "BRPETRACNPR4", "CASH", "EQUITY-CASH", "", "", "", "",
+                 "2020-01-01", ""),
+                ("PETROQ27", "STOCK FUTURE", "", "", "PETR4",
+                 "BRPETROQ27FUT", "FINANCIAL", "FUTURE", "", self._Q,
+                 "", "", "2026-01-02", self._Q),
+            ])
+            self._trades(b3, ["TckrSymb", "RptDt", "LastPric",
+                              "OscnPctg", "NtlFinVol"],
+                         [("PETROQ27", "2026-12-10", "39,10", "1,00",
+                           "150000000,00")])
+            os.environ["WEBUI_DATA_ROOT"] = td
+            try:
+                out = ExtraService()._subtab("PETR4", "stock_futures")
+                rank = [s for s in out["sections"]
+                        if s["title"] == "Volume e OI (último pregão)"][0]
+                rows = rank["rows"]
+                # the volume still answers (the probed read owns it);
+                # the traded quantity reads '—'
+                self.assertEqual(rows[0][1]["text"], "150.000.000")
+                self.assertEqual(rows[0][2], "—")
+                # no derivatives.db — the OI reads '—', never a zero
+                self.assertEqual(rows[0][3], "—")
+            finally:
+                os.environ.pop("WEBUI_DATA_ROOT", None)
+
+        # PHASE 2 — a trades table owning TradQty but NOT FinInstrmQty:
+        # the traded quantity falls back to the TradQty (the honest
+        # FinInstrmQty/TradQty chain, never a '—' when a column owns it)
+        with tempfile.TemporaryDirectory() as td:
+            b3 = Path(td) / "b3"
+            b3.mkdir(parents=True, exist_ok=True)
+            self._instruments(b3, [
+                ("PETR4", "SHARES", "PETROLEO BRASILEIRO S.A.", "", "",
+                 "BRPETRACNPR4", "CASH", "EQUITY-CASH", "", "", "", "",
+                 "2020-01-01", ""),
+                ("PETROQ27", "STOCK FUTURE", "", "", "PETR4",
+                 "BRPETROQ27FUT", "FINANCIAL", "FUTURE", "", self._Q,
+                 "", "", "2026-01-02", self._Q),
+            ])
+            self._trades(b3, ["TckrSymb", "RptDt", "LastPric",
+                              "OscnPctg", "NtlFinVol", "TradQty"],
+                         [("PETROQ27", "2026-12-10", "39,10", "1,00",
+                           "150000000,00", "40000")])
+            os.environ["WEBUI_DATA_ROOT"] = td
+            try:
+                out = ExtraService()._subtab("PETR4", "stock_futures")
+                rank = [s for s in out["sections"]
+                        if s["title"] == "Volume e OI (último pregão)"][0]
+                rows = rank["rows"]
+                self.assertEqual(rows[0][2]["text"], "40.000")
+                # the code pins — the probed column set
+                self.assertIn("_TRADE_COLS = (\"LastPric\", \"OscnPctg\","
+                              " \"NtlFinVol\", \"TradQty\",", self.EXTRA)
+                self.assertIn('if "FinInstrmQty" in vals:', self.EXTRA)
+            finally:
+                os.environ.pop("WEBUI_DATA_ROOT", None)
+
+    # ── 3. the basis read ────────────────────────────────────────────
+    def test_the_basis_honest_dash_and_annualized(self):
+        """The roadmap's (c) — basis = future Último − the underlying's
+        à-vista close (the spot resolution rides the underlying first,
+        then the issuer's own ON/PN/UNIT classes); the ANNUALIZED basis
+        = basis ÷ spot × (252 ÷ dias restantes) when spot > 0 and the
+        countdown answers; the honest '—' when either leg is missing
+        (no Último · no spot · no maturity)."""
+        import datetime as _dt
+        import os
+        import tempfile
+        from webui.services._fmt import fmt_num as _fmt
+        os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
+        from webui.services.extra import ExtraService
+        with tempfile.TemporaryDirectory() as td:
+            self._build_futures_root(td)
+            os.environ["WEBUI_DATA_ROOT"] = td
+            try:
+                out = ExtraService()._subtab("PETR4", "stock_futures")
+                basis = [s for s in out["sections"]
+                         if s["title"] == "Basis vs spot (fechamento)"][0]
+                self.assertEqual(
+                    basis["columns"],
+                    ["Ticker", "Último (futuro)", "Spot (fech.)",
+                     "Basis (R$)", "Basis anualizado"])
+                rows = basis["rows"]
+                # PETROQ27 — 39,10 against the PETR4 close 38,50
+                self.assertEqual(rows[0][1]["text"], "39,10")
+                self.assertEqual(rows[0][2]["text"], "38,50")
+                self.assertEqual(rows[0][3]["text"], "0,60")
+                days = (_dt.date(2027, 6, 18) - _dt.date.today()).days
+                exp = 0.60 / 38.50 * (252.0 / days) * 100.0
+                self.assertEqual(rows[0][4]["text"],
+                                 _fmt(exp, decimals=2) + "%")
+                # PETRZ27 — a different Último, the SAME spot leg
+                self.assertEqual(rows[1][3]["text"], "1,70")
+                # PETRN00 — no Último: the derived cells read '—' (the
+                # spot leg itself still answers — it is the underlying's
+                # own read, not the contract's)
+                self.assertEqual(rows[2][1], "—")
+                self.assertEqual(rows[2][3], "—")
+                self.assertEqual(rows[2][4], "—")
+                # the EOD label rides the read
+                self.assertIn("fechamento", basis["note"])
+            finally:
+                os.environ.pop("WEBUI_DATA_ROOT", None)
+
+        # PHASE 2 — no cotahist at all: the spot leg reads '—' and the
+        # basis with it (the honest '—', never a fabricated spot)
+        with tempfile.TemporaryDirectory() as td:
+            b3 = Path(td) / "b3"
+            self._build_futures_root(td)
+            (b3 / "cotahist.db").unlink()
+            os.environ["WEBUI_DATA_ROOT"] = td
+            try:
+                out = ExtraService()._subtab("PETR4", "stock_futures")
+                basis = [s for s in out["sections"]
+                         if s["title"] == "Basis vs spot (fechamento)"][0]
+                for row in basis["rows"]:
+                    self.assertEqual(row[2], "—")
+                    self.assertEqual(row[3], "—")
+                    self.assertEqual(row[4], "—")
+            finally:
+                os.environ.pop("WEBUI_DATA_ROOT", None)
+
+    # ── 4. the rights' TERP/V_right/prazo/arbitragem ────────────────
+    def test_the_terp_v_right_exact_and_the_missing_spot(self):
+        """The roadmap's rights item — TERP = (P + r·S)/(1+r) and
+        V_right = (P − S)/(1+r) off the subscriptions row's own
+        percentage/price_unit with P = the class's cotahist à-vista
+        close (a REFERENCE read — fechamento EOD, labeled as such); the
+        exact value when the spot answers, the honest '—' when it
+        does not; the prazo countdown (the 9999 sentinel → '—', a
+        past deadline → 'encerrado'); the arbitrage = the direito's
+        market Último vs the theoretical."""
+        import datetime as _dt
+        import os
+        import tempfile
+        from webui.services._fmt import fmt_num as _fmt
+        os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
+        from webui.services.extra import ExtraService
+        with tempfile.TemporaryDirectory() as td:
+            b3 = Path(td) / "b3"
+            b3.mkdir(parents=True, exist_ok=True)
+            self._subscriptions(b3, [
+                # P = 50 (the seeded close), r = 0.20, S = 38:
+                # TERP = (50 + 7.6)/1.2 = 48.00 · V_right = 12/1.2 = 10
+                ("PETR4", "ESUB", "BRPETRACNOR9", "2026-07-29",
+                 "2026-08-04", 20.0, "BRPETRACNOR9", 38.0,
+                 "2027-03-01", "2027-01-10 a 2027-02-20", ""),
+                # the 9999 sentinel prazo + a class the cotahist never
+                # answered (PETR11) — TERP/Teórico read '—' honestly
+                ("PETR11", "ESUB", "BRPETRACNOR9", "2026-07-29",
+                 "2026-08-04", 20.0, "BRPETRACNOR9", 38.0,
+                 "9999-12-31", "2027-01-10 a 2027-02-20", ""),
+                # a past deadline — 'encerrado'
+                ("PETR3", "ESUB", "BRPETRACNOR3", "2026-07-29",
+                 "2026-08-04", 20.0, "BRPETRACNOR3", 38.0,
+                 "2026-01-10", "2026-01-05 a 2026-01-09", ""),
+            ])
+            self._cotahist(b3, [("PETR4", "2026-12-10", 50.0)])
+            # the direito's own market Último (PETR4D — the class + 'D'
+            # the house's own direito vocabulary): 12.00 against the
+            # theoretical 10.00 → +20,00%
+            self._trades(b3, ["TckrSymb", "RptDt", "LastPric", "OscnPctg",
+                              "NtlFinVol", "TradQty"],
+                         [("PETR4D", "2026-12-10", "12,00", "1,00",
+                           "1000,00", "500")])
+            os.environ["WEBUI_DATA_ROOT"] = td
+            try:
+                xs = ExtraService()
+                subs = xs._subscriptions_for("PETR4")
+                self.assertEqual(len(subs), 3)
+                # the column contract — the four new cells APPENDED
+                # after ISIN emitido (the historical indices keep)
+                self.assertEqual(len(subs[0]), 13)
+                # the rows key by their Classe (the SQL orders by the
+                # approved date then the ticker — PETR11 · PETR3 · PETR4)
+                by_cls = {r[0]["text"]: r for r in subs}
+                self.assertEqual(set(by_cls), {"PETR4", "PETR11", "PETR3"})
+                # TERP/Teórico — the exact values (P=50, r=0.2, S=38)
+                self.assertEqual(by_cls["PETR4"][9]["text"],
+                                 _fmt(48.0, decimals=2))
+                self.assertEqual(by_cls["PETR4"][10]["text"],
+                                 _fmt(10.0, decimals=2))
+                self.assertIn("(P + r·S)/(1+r)", by_cls["PETR4"][9]["tooltip"])
+                self.assertIn("FECHAMENTO", by_cls["PETR4"][9]["tooltip"])
+                # the prazo countdown — the SAME clock the service reads
+                exp = (_dt.date(2027, 3, 1) - _dt.date.today()).days
+                self.assertEqual(by_cls["PETR4"][11]["text"], str(exp))
+                # the arbitrage — the direito's Último (12) vs the
+                # theoretical (10) → +20%
+                self.assertEqual(by_cls["PETR4"][12]["text"], "20,00%")
+                # the sentinel prazo + the class without a close
+                self.assertEqual(by_cls["PETR11"][9], "—")
+                self.assertEqual(by_cls["PETR11"][10], "—")
+                self.assertEqual(by_cls["PETR11"][11]["text"], "—")
+                self.assertEqual(by_cls["PETR11"][12]["text"], "—")
+                # the past deadline — 'encerrado'
+                self.assertEqual(by_cls["PETR3"][11]["text"], "encerrado")
+            finally:
+                os.environ.pop("WEBUI_DATA_ROOT", None)
+
+        # PHASE 2 — no cotahist: every TERP/Teórico/Arbitragem reads
+        # the honest '—' (the prazo still answers — it needs no spot)
+        with tempfile.TemporaryDirectory() as td:
+            b3 = Path(td) / "b3"
+            b3.mkdir(parents=True, exist_ok=True)
+            self._subscriptions(b3, [
+                ("PETR4", "ESUB", "BRPETRACNOR9", "2026-07-29",
+                 "2026-08-04", 20.0, "BRPETRACNOR9", 38.0,
+                 "2027-03-01", "2027-01-10 a 2027-02-20", "")])
+            os.environ["WEBUI_DATA_ROOT"] = td
+            try:
+                subs = ExtraService()._subscriptions_for("PETR4")
+                self.assertEqual(subs[0][9], "—")
+                self.assertEqual(subs[0][10], "—")
+                self.assertEqual(subs[0][12]["text"], "—")
+            finally:
+                os.environ.pop("WEBUI_DATA_ROOT", None)
+
+    def test_the_rights_subtab_carries_the_new_columns(self):
+        """The rights _subtab wiring — the subscriptions table carries
+        the four new columns (TERP (ref.) · Teórico (ref.) · Prazo ·
+        Arbitragem) and the note labels the reads referência
+        (fechamento) — never live."""
+        import os
+        import tempfile
+        os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
+        from webui.services.extra import ExtraService
+        with tempfile.TemporaryDirectory() as td:
+            b3 = Path(td) / "b3"
+            b3.mkdir(parents=True, exist_ok=True)
+            self._instruments(b3, [
+                ("PETR4", "SHARES", "PETROLEO BRASILEIRO S.A.", "", "",
+                 "BRPETRACNPR4", "CASH", "EQUITY-CASH", "", "", "", "",
+                 "2020-01-01", ""),
+                ("PETR4D", "RIGHTS", "PETROLEO BRASILEIRO S.A.",
+                 "PETR4", "", "BRPETRACNOR1", "CASH", "EQUITY-CASH", "",
+                 "2027-03-01", "", "", "2027-01-10", "2027-03-01"),
+            ])
+            self._subscriptions(b3, [
+                ("PETR4", "ESUB", "BRPETRACNOR9", "2026-07-29",
+                 "2026-08-04", 20.0, "BRPETRACNOR9", 38.0,
+                 "2027-03-01", "2027-01-10 a 2027-02-20", "")])
+            os.environ["WEBUI_DATA_ROOT"] = td
+            try:
+                out = ExtraService()._subtab("PETR4", "rights")
+                hist = [s for s in out["sections"]
+                        if s["title"] == "Histórico de subscrições (B3)"][0]
+                self.assertEqual(
+                    hist["columns"][-4:],
+                    ["TERP (ref.)", "Teórico (ref.)", "Prazo",
+                     "Arbitragem"])
+                self.assertIn("referência, EOD", hist["note"])
+                # the row itself renders — 13 cells
+                self.assertEqual(len(hist["rows"][0]), 13)
+            finally:
+                os.environ.pop("WEBUI_DATA_ROOT", None)
+
+    # ── 5. the receipts' ratio-gated premium ─────────────────────────
+    def test_the_receipts_premium_unconfirmed_ratio(self):
+        """The roadmap's receipts item — the premium/desconto reads '—'
+        with the 'razão de conversão não confirmada' note when the
+        instruments catalog carries NO ratio column (the PRAGMA probe
+        answers nothing): NEVER an assumed 1:1."""
+        import os
+        import tempfile
+        os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
+        from webui.services.extra import ExtraService
+        with tempfile.TemporaryDirectory() as td:
+            b3 = Path(td) / "b3"
+            b3.mkdir(parents=True, exist_ok=True)
+            self._instruments(b3, [
+                ("PETR4", "SHARES", "PETROLEO BRASILEIRO S.A.", "", "",
+                 "BRPETRACNPR4", "CASH", "EQUITY-CASH", "", "", "", "",
+                 "2020-01-01", ""),
+                ("PETR34", "RECEIPT", "PETROLEO BRASILEIRO S.A.", "AAPL",
+                 "", "BRPETRACNPR4", "CASH", "EQUITY-CASH", "", "", "",
+                 "", "2020-01-01", ""),
+            ])
+            self._trades(b3, ["TckrSymb", "RptDt", "LastPric", "OscnPctg",
+                              "NtlFinVol", "TradQty"],
+                         [("PETR34", "2026-12-10", "510,00", "1,00",
+                           "1000,00", "10")])
+            self._cotahist(b3, [("PETR4", "2026-12-10", 38.50)])
+            os.environ["WEBUI_DATA_ROOT"] = td
+            try:
+                out = ExtraService()._subtab("PETR4", "receipts")
+                prem = [s for s in out["sections"]
+                        if s["title"] == "Prêmio vs subjacente (conversão)"][0]
+                self.assertEqual(
+                    prem["columns"],
+                    ["Ticker", "Último (mercado)", "Subjacente (fech.)",
+                     "Razão de conversão", "Paridade (R$)",
+                     "Prêmio/desconto"])
+                row = prem["rows"][0]
+                self.assertEqual(row[1]["text"], "510,00")
+                self.assertEqual(row[2]["text"], "38,50")
+                # the unconfirmed ratio — '—' with the note, NEVER a
+                # 1:1 (the parity and the premium read '—' with it)
+                self.assertEqual(row[3]["text"], "—")
+                self.assertIn("não confirmada", row[3]["tooltip"])
+                self.assertEqual(row[4], "—")
+                self.assertEqual(row[5], "—")
+                self.assertIn("razão de conversão não confirmada",
+                              prem["note"])
+                self.assertIn("NUNCA um 1:1 assumido", prem["note"])
+            finally:
+                os.environ.pop("WEBUI_DATA_ROOT", None)
+
+    def test_the_receipts_premium_confirmed_ratio(self):
+        """With a probed ratio column (CnvrsnFact) answering, the
+        premium rides the ACTUAL ratio — paridade = spot × razão and
+        prêmio = (Último − paridade) ÷ paridade."""
+        import os
+        import tempfile
+        from webui.services._fmt import fmt_num as _fmt
+        os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
+        from webui.services.extra import ExtraService
+        with tempfile.TemporaryDirectory() as td:
+            b3 = Path(td) / "b3"
+            b3.mkdir(parents=True, exist_ok=True)
+            self._instruments(b3, [
+                ("PETR4", "SHARES", "PETROLEO BRASILEIRO S.A.", "", "",
+                 "BRPETRACNPR4", "CASH", "EQUITY-CASH", "", "", "", "",
+                 "2020-01-01", "", "0.5"),
+                ("PETR34", "RECEIPT", "PETROLEO BRASILEIRO S.A.", "AAPL",
+                 "", "BRPETRACNPR4", "CASH", "EQUITY-CASH", "", "", "",
+                 "", "2020-01-01", "", "0.5"),
+            ], extra_cols=["CnvrsnFact"])
+            self._trades(b3, ["TckrSymb", "RptDt", "LastPric", "OscnPctg",
+                              "NtlFinVol", "TradQty"],
+                         [("PETR34", "2026-12-10", "20,00", "1,00",
+                           "1000,00", "10")])
+            self._cotahist(b3, [("PETR4", "2026-12-10", 38.50)])
+            os.environ["WEBUI_DATA_ROOT"] = td
+            try:
+                out = ExtraService()._subtab("PETR4", "receipts")
+                prem = [s for s in out["sections"]
+                        if s["title"] == "Prêmio vs subjacente (conversão)"][0]
+                row = prem["rows"][0]
+                # razão 0,5 · spot 38,50 → paridade 19,25
+                self.assertEqual(row[3]["text"], _fmt(0.5, decimals=2))
+                self.assertEqual(row[4]["text"], _fmt(19.25, decimals=2))
+                # prêmio = (20 − 19,25)/19,25 = +3,90%
+                self.assertEqual(
+                    row[5]["text"],
+                    _fmt((20.0 - 19.25) / 19.25 * 100.0, decimals=2) + "%")
+                self.assertIn("CnvrsnFact", row[3]["tooltip"])
+                # the code pin — the probed candidates + the resolver
+                self.assertIn('_RATIO_COLS = ("CnvrsnFact", "ConvFact",',
+                              self.EXTRA)
+                self.assertIn("def _ratio_of_row(r: dict[str, Any])",
+                              self.EXTRA)
+            finally:
+                os.environ.pop("WEBUI_DATA_ROOT", None)
+
+    # ── 6. the warrants' multiplier-gated moneyness ──────────────────
+    def test_the_warrants_moneyness_unconfirmed_multiplier(self):
+        """The roadmap's warrants item — strike (ExrcPric, the
+        thousands-rule parse) against the underlying's à-vista close;
+        the moneyness/intrinsic/premium read '—' when the multiplier is
+        UNCONFIRMED (no ratio column in the catalog — never an assumed
+        1); the raw legs (strike · spot · Último) still answer."""
+        import os
+        import tempfile
+        os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
+        from webui.services.extra import ExtraService
+        with tempfile.TemporaryDirectory() as td:
+            b3 = Path(td) / "b3"
+            b3.mkdir(parents=True, exist_ok=True)
+            self._instruments(b3, [
+                ("PETR4", "SHARES", "PETROLEO BRASILEIRO S.A.", "", "",
+                 "BRPETRACNPR4", "CASH", "EQUITY-CASH", "", "", "", "",
+                 "2020-01-01", ""),
+                ("PETR12", "WARRANT", "PETROLEO BRASILEIRO S.A.",
+                 "PETR4", "", "BRPETRACNOR2", "CASH", "EQUITY-CASH",
+                 "26,00", "2027-06-18", "", "", "2026-11-01",
+                 "2027-06-18"),
+            ])
+            self._trades(b3, ["TckrSymb", "RptDt", "LastPric", "OscnPctg",
+                              "NtlFinVol", "TradQty"],
+                         [("PETR12", "2026-12-10", "30,00", "1,00",
+                           "1000,00", "10")])
+            self._cotahist(b3, [("PETR4", "2026-12-10", 38.50)])
+            os.environ["WEBUI_DATA_ROOT"] = td
+            try:
+                out = ExtraService()._subtab("PETR4", "warrants")
+                mny = [s for s in out["sections"]
+                       if s["title"] == "Moneyness vs subjacente"][0]
+                self.assertEqual(
+                    mny["columns"],
+                    ["Ticker", "Strike", "Spot (fech.)", "Spot − strike",
+                     "Intrínseco", "Último (mercado)",
+                     "Prêmio s/ intrínseco"])
+                row = mny["rows"][0]
+                # the raw legs — the strike (the comma-PT-BR string,
+                # the [v2.2.1.2] currency rule) and the spot close
+                self.assertEqual(row[1]["text"], "26,00")
+                self.assertEqual(row[2]["text"], "38,50")
+                self.assertEqual(row[5]["text"], "30,00")
+                # the multiplier is UNCONFIRMED — the moneyness, the
+                # intrinsic and the premium all read '—' (never an
+                # assumed 1)
+                self.assertEqual(row[3], "—")
+                self.assertEqual(row[4]["text"], "—")
+                self.assertEqual(row[6], "—")
+                self.assertIn("nunca um 1 assumido",
+                              row[4]["tooltip"])
+                self.assertIn("nunca um 1 assumido", mny["note"])
+            finally:
+                os.environ.pop("WEBUI_DATA_ROOT", None)
+
+    def test_the_warrants_moneyness_confirmed_multiplier(self):
+        """With the probed multiplier answering (CnvrsnFact = 2): spot −
+        strike = 12,50 · intrinsic = máx(12,50, 0) × 2 = 25,00 · the
+        premium over the intrinsic = (30 − 25)/25 = +20%."""
+        import os
+        import tempfile
+        from webui.services._fmt import fmt_num as _fmt
+        os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
+        from webui.services.extra import ExtraService
+        with tempfile.TemporaryDirectory() as td:
+            b3 = Path(td) / "b3"
+            b3.mkdir(parents=True, exist_ok=True)
+            self._instruments(b3, [
+                ("PETR4", "SHARES", "PETROLEO BRASILEIRO S.A.", "", "",
+                 "BRPETRACNPR4", "CASH", "EQUITY-CASH", "", "", "", "",
+                 "2020-01-01", "", "2"),
+                ("PETR12", "WARRANT", "PETROLEO BRASILEIRO S.A.",
+                 "PETR4", "", "BRPETRACNOR2", "CASH", "EQUITY-CASH",
+                 "26,00", "2027-06-18", "", "", "2026-11-01",
+                 "2027-06-18", "2"),
+            ], extra_cols=["CnvrsnFact"])
+            self._trades(b3, ["TckrSymb", "RptDt", "LastPric", "OscnPctg",
+                              "NtlFinVol", "TradQty"],
+                         [("PETR12", "2026-12-10", "30,00", "1,00",
+                           "1000,00", "10")])
+            self._cotahist(b3, [("PETR4", "2026-12-10", 38.50)])
+            os.environ["WEBUI_DATA_ROOT"] = td
+            try:
+                out = ExtraService()._subtab("PETR4", "warrants")
+                mny = [s for s in out["sections"]
+                       if s["title"] == "Moneyness vs subjacente"][0]
+                row = mny["rows"][0]
+                self.assertEqual(row[3]["text"], _fmt(12.50, decimals=2))
+                self.assertEqual(row[4]["text"], _fmt(25.00, decimals=2))
+                self.assertEqual(row[6]["text"],
+                                 _fmt(20.0, decimals=2) + "%")
+            finally:
+                os.environ.pop("WEBUI_DATA_ROOT", None)

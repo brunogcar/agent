@@ -5,6 +5,7 @@ Uses mocked engines (price, dividends, earnings, shares) — no database needed.
 from __future__ import annotations
 
 import pytest
+import sqlite3
 from skills.cvm.calculations.metrics import dpa as dpa_metric
 from skills.cvm.calculations.engines import dividends as dividends_engine
 
@@ -256,18 +257,185 @@ class TestDividendsEngine:
         monkeypatch.setattr(dividends_engine, "_get_all_event_dates", lambda t: [])
         assert dividends_engine.dividends_periods("PETR4") == []
 
-    def test_dividends_at_uses_coalesce_date_fallback(self, monkeypatch):
-        """v1.3.1: dividends_at should use COALESCE(payment_date, last_date_prior, approved_on).
-        This test verifies the SQL expression is used (not just payment_date).
-        We mock _sum_dividends_in_window to verify it's called with the right parameters.
+    def test_dividends_at_uses_documented_ttm_basis(self, seeded_root):
+        """[v2.2.1.16] THE UNIFIED TTM BASIS (the roadmap's P1 — replaces
+        the old COALESCE(payment_date, last_date_prior, approved_on) pin):
+        the window is DATA-COM-anchored (an event whose payment lands
+        inside the window but whose data com sits OUTSIDE never enters),
+        INCOME-ONLY (restituição out) and SPLIT-ADJUSTED bounded at the
+        query date (a split between the data com and the query deflates
+        the rate — the current-share basis of that date).
         """
-        # The COALESCE fix is inside _sum_dividends_in_window's SQL.
-        # We can't test the SQL directly without a DB, but we can verify
-        # the function exists and is callable.
-        assert hasattr(dividends_engine, "_sum_dividends_in_window")
-        assert hasattr(dividends_engine, "_get_all_event_dates")
-        assert hasattr(dividends_engine, "_EVENT_DATE_EXPR")
-        assert "COALESCE" in dividends_engine._EVENT_DATE_EXPR
+        from skills.cvm.calculations.engines.dividends import dividends_at
+        # window [2023-12-31, 2024-12-31]: E1 (data com 2024-01-10, rate
+        # 2.00) deflated by the 2:1 split of 2024-06-01 → 1.00 + the JCP
+        # (data com 2024-01-11, rate 0.40 gross — income — deflated → 0.20)
+        # = 1.20; E2 (data com 2025-06-10) outside; E3 restituição OUT
+        # (income only); E4 (NO data com, payment 2024-04-01) has no
+        # anchor to enter the window on — the old payment-anchored basis
+        # counted all of it (2.00 + 5.00 + 7.00 = 14.00 RAW).
+        assert dividends_at("SPLT4", "2024-12-31") == pytest.approx(1.20)
+        # window [2024-06-30, 2025-06-30]: E2 (data com 2025-06-10, rate
+        # 1.00) — the split sits BEFORE its data com → empty chain → 1.00
+        assert dividends_at("SPLT4", "2025-06-30") == pytest.approx(1.00)
+
+    def test_canonical_event_model_date_trio(self, seeded_root):
+        """[v2.2.1.16] THE MODEL: data_com / data_ex / pagamento are
+        SEPARATE — the DATA EX resolves to the NEXT B3 session after the
+        data com (cotahist's own calendar), jcp_gross rides the JCP
+        event, and rate_adj is the split-adjusted current-share basis.
+        """
+        from skills.cvm.calculations.engines.dividends import (
+            build_canonical_events,
+        )
+        events = build_canonical_events("SPLT4")
+        by_type = {(e["type_key"], e["data_com"]): e for e in events}
+        div = by_type[("div", "2024-01-10")]
+        assert div["data_com"] == "2024-01-10"      # the B3 data com
+        assert div["data_ex"] == "2024-01-11"      # next session (Thu)
+        assert div["pagamento"] == "2024-03-01"    # the payment, separate
+        assert div["approved_on"] == "2024-01-05"
+        # the raw rate stays raw; the adjusted twin halves (2:1 split on
+        # 2024-06-01, between the data com and today)
+        assert div["rate"] == pytest.approx(2.00)
+        assert div["rate_adj"] == pytest.approx(1.00)
+        # the surface anchor (the entitlement field every window reads)
+        assert div["ex_date"] == "2024-01-10"
+        assert div["source"] == "b3"
+        # the JCP event labels its GROSS basis on the model itself
+        jcp = by_type[("jcp", "2024-01-11")]
+        assert jcp["jcp_gross"] is True
+        assert jcp["data_ex"] == "2024-01-12"      # Fri session after Thu com
+        # the restituição keeps its type (income-only reads skip it)
+        assert by_type[("rest", "2024-06-10")]["type_key"] == "rest"
+        # the anchor-less row (no last_date_prior): data_ex None — the
+        # honest "—" the surfaces read, never an invented session
+        no_anchor = [e for e in events if e["type_key"] == "outros"]
+        assert no_anchor and no_anchor[0]["data_ex"] is None
+        assert no_anchor[0]["data_com"] == ""
+
+    def test_unit_combine_on_the_engine_path(self, seeded_root):
+        """[v2.2.1.16] THE UNIT ON+PN COMBINE on the canonical builder:
+        a ...11 group with the two CLASS rows reads rate_on + rate_pn
+        (the standard unit receives BOTH shares' proventos) with the
+        unit_composed flag — the old engine's max() fallback is retired.
+        """
+        from skills.cvm.calculations.engines.dividends import (
+            build_canonical_events,
+        )
+        events = build_canonical_events("UNT11")
+        assert len(events) == 1
+        ev = events[0]
+        assert ev["rate"] == pytest.approx(3.00)      # 1.00 ON + 2.00 PN
+        assert ev["unit_composed"] is True
+        assert ev["share_class"] is None               # a unit has no class
+        assert "1 ON + 1 PN" in ev["remarks"]          # the honest note
+        # a REAL unit row (the UN marker) still wins — B3's own truth
+        events_un = build_canonical_events("UNTR11")
+        assert len(events_un) == 1
+        assert events_un[0]["rate"] == pytest.approx(2.50)
+        assert events_un[0]["unit_composed"] is False
+
+    def test_engine_and_tab_share_one_pipeline(self, seeded_root):
+        """[v2.2.1.16] THE UNIFICATION: the ENGINE's events and the
+        Proventos tab's _fetch_events are the SAME build (the roadmap's
+        "read the SAME event the SAME way" — one normalizer, the webui
+        layer only adds its chips)."""
+        from skills.cvm.calculations.engines import dividends as _div
+        from webui.services.proventos import ProventosService
+        engine_events = _div.build_canonical_events("SPLT4")
+        tab_events = ProventosService()._fetch_events("SPLT4")
+        strip = lambda evs: [{k: v for k, v in e.items()
+                              if k not in ("rate_color", "yield_color",
+                                           "yield_ex")}
+                             for e in evs]
+        assert strip(engine_events) == strip(tab_events)
+        # the tab's chips ride ON TOP of the model (palette-free model);
+        # its injected price map is the only other difference (the
+        # engine's own read needs no yield enrichment)
+        assert tab_events[0]["rate_color"] is not None
+
+
+# ── [v2.2.1.16] the seeded canonical-pipeline fixture ───────────────────────
+
+@pytest.fixture()
+def seeded_root(tmp_path, monkeypatch):
+    """A tmp data root with b3-dividends + cotahist sessions + an empty
+    DDM, mirroring the webui suite's div_root pattern (the engine reads
+    the resolved root's own DBs — cfg.memory_root points here)."""
+    from core.config import cfg
+    monkeypatch.setattr(cfg, "memory_root", str(tmp_path), raising=False)
+    b3 = tmp_path / "b3"
+    ddm = tmp_path / "ddm"
+    b3.mkdir(parents=True, exist_ok=True)
+    ddm.mkdir(parents=True, exist_ok=True)
+
+    from data_sources.b3.dividends.catalog import SCHEMA_SQL as B3DIV_SCHEMA
+    from data_sources.b3.cotahist.catalog import SCHEMA_SQL as COT_SCHEMA
+    from data_sources.ddm.dividends.catalog import SCHEMA_SQL as DDM_SCHEMA
+
+    c = sqlite3.connect(str(b3 / "dividends.db"))
+    c.executescript(B3DIV_SCHEMA)
+    rows = [
+        # (ticker, label, isin, approved, data com, rate, related, payment)
+        ("SPLT4", "DIVIDENDO", "BRSPLTACNPR6", "2024-01-05", "2024-01-10",
+         2.00, "", "2024-03-01"),
+        ("SPLT4", "DIVIDENDO", "BRSPLTACNPR6", "2025-06-05", "2025-06-10",
+         1.00, "", "2025-09-01"),
+        ("SPLT4", "JRS CAP PROPRIO", "BRSPLTACNPR6", "2024-01-06",
+         "2024-01-11", 0.40, "", "2024-02-01"),
+        ("SPLT4", "REST CAP DIN", "BRSPLTACNPR6", "2024-06-05",
+         "2024-06-10", 5.00, "", "2024-06-20"),
+        # no data com at all (the old COALESCE counted it via payment)
+        ("SPLT4", "DIVIDENDO ESPECIAL", "BRSPLTACNPR6", "2024-03-20",
+         None, 7.00, "", "2024-04-01"),
+        # the UNIT combine: 1,00 ON + 2,00 PN under UNT11 (no UN row)
+        ("UNT11", "DIVIDENDO", "BRUNTTACNOR1", "2024-01-05", "2024-01-10",
+         1.00, "", "2024-03-01"),
+        ("UNT11", "DIVIDENDO", "BRUNTTACNPR1", "2024-01-05", "2024-01-10",
+         2.00, "", "2024-03-01"),
+        # the UN row wins over any combine
+        ("UNTR11", "DIVIDENDO", "BRUNTRACNUN1", "2024-01-05", "2024-01-10",
+         2.50, "", "2024-03-01"),
+    ]
+    c.executemany(
+        "INSERT INTO cash_dividends (ticker, label, isin_code, approved_on, "
+        "last_date_prior, rate, related_to, payment_date) "
+        "VALUES (?,?,?,?,?,?,?,?)", rows)
+    # the 2:1 split (percent form: factor 100) effective 2024-06-01
+    c.execute(
+        "INSERT INTO stock_dividends (ticker, label, isin_code, approved_on, "
+        "last_date_prior, factor) VALUES (?,?,?,?,?,?)",
+        ("SPLT4", "DESDOBRAMENTO", "BRSPLTACNPR6", "2024-05-01",
+         "2024-06-01", 100.0))
+    c.commit()
+    c.close()
+
+    # cotahist: the session calendar (the data-ex resolution's own truth)
+    # — Wed 2024-01-10, Thu 2024-01-11, Fri 2024-01-12 + the SPLT4 isin
+    k = sqlite3.connect(str(b3 / "cotahist.db"))
+    k.executescript(COT_SCHEMA.replace(
+        "DROP TABLE IF EXISTS cotahist;\n", ""))
+    sessions = ["2024-01-10", "2024-01-11", "2024-01-12"]
+    for d in sessions:
+        k.execute(
+            "INSERT INTO cotahist (symbol, isin, refdate, market_type, "
+            "bdi_code, close) VALUES (?,?,?,?,?,?)",
+            ("SPLT4", "BRSPLTACNPR6", d, 10, 2, 10.0))
+    k.commit()
+    k.close()
+
+    # the DDM agenda exists (empty — the merge degrades gracefully)
+    d = sqlite3.connect(str(ddm / "dividends.db"))
+    d.executescript(DDM_SCHEMA)
+    d.commit()
+    d.close()
+
+    # fresh module-level caches (the 60s TTLs would cross-serve)
+    dividends_engine._events_memo.clear()
+    dividends_engine._SPLIT_FACTOR_CACHE.clear()
+    dividends_engine._NEXT_SESSION_CACHE.clear()
+    return tmp_path
 
 
 # ── Metric registry test ────────────────────────────────────────────────────

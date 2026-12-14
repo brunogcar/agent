@@ -42,6 +42,14 @@ _QUARTER_END_SUFFIX = {1: "03-31", 2: "06-30", 3: "09-30", 4: "12-31"}
                        "WebUI's main view reads just latest + year-ago — "
                        "the 3 middle windows were computed and thrown "
                        "away).",
+        "quarterly_data": "dict. [WebUI v2.2.1.16] A PREFETCHED quarterly() "
+                          "response (periods >= this mode's periods+3) — the "
+                          "caller that already fetched the quarterly series "
+                          "shares it here instead of this mode running its "
+                          "own DFP+ITR pass (the financials.py overview's "
+                          "single-fetch build). Trimmed to periods+3, the "
+                          "newest quarters — identical to what the internal "
+                          "call would have returned.",
     },
     include_in_all=False,
     examples=[
@@ -49,7 +57,7 @@ _QUARTER_END_SUFFIX = {1: "03-31", 2: "06-30", 3: "09-30", 4: "12-31"}
     ],
 )
 def ttm(company: str = "", periods: int = 8, consolidado: int = 1,
-        windows: str = "all") -> dict:
+        windows: str = "all", quarterly_data: dict | None = None) -> dict:
     """Rolling TTM (anualizado) time series.
 
     For each historical quarter-end date, computes TTM values:
@@ -79,6 +87,12 @@ def ttm(company: str = "", periods: int = 8, consolidado: int = 1,
             (``insufficient_data``) when the NEWEST window can't
             compute — an older window must never wear the 'latest'
             label.
+        quarterly_data: [WebUI v2.2.1.16] a PREFETCHED quarterly()
+            response carrying at least ``periods + 3`` periods — skips
+            the mode's own quarterly() call (the caller's shared fetch —
+            the ITEM 3 single-fetch overview build; the newest
+            ``periods + 3`` quarters are taken, exactly the window the
+            internal call would have fetched).
 
     Returns:
         Dict shaped as ``{"status": "ok", "company": ..., "periods": [...]}``
@@ -93,12 +107,23 @@ def ttm(company: str = "", periods: int = 8, consolidado: int = 1,
     # Fetch enough quarters to compute `periods` TTM data points.
     # Need `periods + 3` quarters (first 3 can't produce TTM).
     quarters_needed = periods + 3
-    # [WebUI v2.2.1.7] include_ttm=False — the TTM mode reads ONLY
-    # ``periods`` (it computes its own windows right below); the
-    # quarterly response's own ttm section was an 8-engine chain
-    # computed and thrown away on every call (PERF-B's fix 2).
-    qrt = quarterly(company=company, periods=quarters_needed,
-                    consolidado=consolidado, include_ttm=False)
+    # [v2.2.1.16] the shared/prefetched quarterly series — when the caller
+    # already ran quarterly() (the WebUI overview's single-fetch build:
+    # the quarterly section + this mode ride ONE call), its newest
+    # `periods + 3` quarters are exactly the window the internal fetch
+    # would have returned (newest-N, oldest-first ordering preserved).
+    if (isinstance(quarterly_data, dict)
+            and quarterly_data.get("status") == "ok"):
+        qrt = {**quarterly_data,
+               "periods": list(quarterly_data.get("periods") or [])
+               [-quarters_needed:]}
+    else:
+        # [WebUI v2.2.1.7] include_ttm=False — the TTM mode reads ONLY
+        # ``periods`` (it computes its own windows right below); the
+        # quarterly response's own ttm section was an 8-engine chain
+        # computed and thrown away on every call (PERF-B's fix 2).
+        qrt = quarterly(company=company, periods=quarters_needed,
+                        consolidado=consolidado, include_ttm=False)
     if qrt.get("status") != "ok":
         return qrt
 

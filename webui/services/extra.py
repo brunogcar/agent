@@ -1,5 +1,26 @@
 """webui/services/extra.py — the company page's Extra tab data service.
 
+[v2.2.1.16] THE STOCK-FUTURE/RIGHTS/RECEIPTS-WARRANTS MARKET ROUND (the
+roadmap's three extra items — the market read BEYOND the catalog):
+  · 📈 Stock Future gains the ROLL CALENDAR (maturity × Último × the
+    countdown), the VOLUME/OI RANKINGS (trades.db's daily NtlFinVol +
+    the DERIVATIVES-open-position OI — OpnIntrst owns the open
+    interest; FinInstrmQty/TradQty are TRADED quantities and never
+    present as OI) and the BASIS vs spot (future − spot, annualized
+    252/dias, the honest '—' when a leg is missing);
+  · ⚖️ Rights' subscriptions gain TERP = (P + r·S)/(1+r), the
+    theoretical V_right = (P − S)/(1+r) (P = the event class's own
+    cotahist à-vista close — a REFERENCE read, labeled referência
+    (fechamento), never live), the deadline countdown and the market
+    Último vs the theoretical arbitrage;
+  · 🧾 Receipts gain the premium/desconto over the underlying ONLY
+    with a CONFIRMED conversion ratio (the PRAGMA-probed CnvrsnFact-
+    style column — a missing ratio reads '—' with the note, NEVER an
+    assumed 1:1) and 🎟️ Warrants the moneyness read (strike × spot ×
+    the confirmed multiplier — missing multiplier reads '—').
+Every new cell owns the honest '—' contract (a missing DB/column/row/
+sentinel date answers '—', never a fabricated leg).
+
 [v2.2.1.13] The file's header dates its LAST round. The round's
 changes (openai 5 + deepseek 5 on v2.2.1.12): the COMPANY after-hours
 read normalizes every RptDt to its [:10] SESSION KEY at the source
@@ -174,6 +195,25 @@ _BUCKET_BY_ID = {b["id"]: b for b in _EXTRA_BUCKETS}
 _WANT_COLS = ("TckrSymb", "CrpnNm", "UndrlygTckrSymb1", "Asst", "ISIN",
               "SctyCtgyNm", "SgmtNm", "MktNm", "ExrcPric", "XprtnDt",
               "OptnStyle", "OptnTp", "TradgStartDt", "TradgEndDt")
+
+# [v2.2.1.16] THE CONVERSION-RATIO CANDIDATES — the receipts' premium
+# and the warrants' multiplier read a CONFIRMED ratio the instruments
+# catalog may or may not carry (B3's own column is CnvrsnFact-shaped;
+# the vintage here is a PARTIAL sync — the house PRAGMA rule, never
+# assume). The candidates join _WANT_COLS: a catalog that carries one
+# answers its per-row value, a catalog that carries none reads the
+# honest '—' with the "razão de conversão não confirmada" note — NEVER
+# an assumed 1:1.
+_RATIO_COLS = ("CnvrsnFact", "ConvFact", "ConversionFactor",
+               "ConversionFact", "ConvrsoRto", "ConversionRatio")
+_WANT_COLS = _WANT_COLS + _RATIO_COLS
+
+# [v2.2.1.16] the trades.db market columns the daily read may carry —
+# every entry PROBED (a vintage DB lacking FinInstrmQty/TradQty/
+# NtlFinVol keeps answering the columns it does own; the rankings'
+# traded-quantity column degrades to the honest '—').
+_TRADE_COLS = ("LastPric", "OscnPctg", "NtlFinVol", "TradQty",
+               "FinInstrmQty")
 
 # the stock-future ticker shape: ROOT + type-letter + MONTH-CODE + YY
 # (ABEVOQ26 · ABEVOU26 · ABEVOV26 — the user's real examples). The
@@ -406,7 +446,14 @@ def _trades_latest(tickers: list[str]) -> dict[str, dict[str, Any]]:
         ativo-objeto's price — never the lot's own negocio).
       · THE SESSION DATE RIDES THE ENTRY ("_d") — a stale trades.db
         must not read as today's session (the tooltip names the
-        pregão)."""
+        pregão).
+
+    [v2.2.1.16] THE PROBED MARKET COLUMNS — the SELECT asks only for
+    the _TRADE_COLS the table really owns (a vintage DB without
+    FinInstrmQty/TradQty/NtlFinVol answers the columns it has; the
+    absent ones read the honest '—', never a failing SQL sinking the
+    whole read). FinInstrmQty rides as "fin_qty" — a TRADED quantity
+    the volume/OI rankings label as such (never presented as OI)."""
     out: dict[str, dict[str, Any]] = {}
     tks = sorted({str(t).strip().upper() for t in tickers if t})
     if not tks:
@@ -415,6 +462,26 @@ def _trades_latest(tickers: list[str]) -> dict[str, dict[str, Any]]:
         from data_sources.b3.api.catalog import connect as _tr_connect
         conn = _tr_connect("trades", read_only=True)
     except Exception:
+        return out
+    # [v2.2.1.16] THE PROBED COLUMN SET — this vintage's trades.db can
+    # LACK FinInstrmQty/TradQty/NtlFinVol (the volume/OI rankings round's
+    # own probe): the SELECT asks ONLY for the market columns the table
+    # really owns (the same PRAGMA rule _rows_for_root rides), an absent
+    # column reading the honest None ('—' downstream) — never a failing
+    # SQL that would sink the WHOLE daily read with it. FinInstrmQty
+    # rides the entry as "fin_qty" (a TRADED quantity — never presented
+    # as open interest).
+    try:
+        _avail = {r[1] for r in conn.execute(
+            "PRAGMA table_info(trades)").fetchall()}
+    except Exception:
+        _avail = set()
+    reads = [c for c in _TRADE_COLS if c in _avail]
+    if not reads or "TckrSymb" not in _avail or "RptDt" not in _avail:
+        try:
+            conn.close()
+        except Exception:
+            pass
         return out
 
     def _read_chunk(chunk: list[str], via: bool) -> None:
@@ -425,40 +492,55 @@ def _trades_latest(tickers: list[str]) -> dict[str, dict[str, Any]]:
         # picked whichever SQLite returned first). The biggest financial
         # volume wins now — a documented business tie-break, one row per
         # (ticker, date), reproducible.
+        sel = "SELECT t.TckrSymb, t.RptDt" + \
+            "".join(f", t.{c}" for c in reads) + " FROM trades t"
+        # [v2.2.1.16] the tie-break clauses ride ONLY the columns the
+        # table owns (an absent column never joins the ORDER BY either).
+        order = " ORDER BY t.TckrSymb,"
+        if "NtlFinVol" in reads:
+            order += ("  (CASE WHEN t.NtlFinVol IS NULL OR t.NtlFinVol = ''"
+                      "   THEN NULL ELSE CAST(t.NtlFinVol AS REAL) END) DESC,")
+        # [v2.2.1.5] openai 5.4 — the STABLE SECONDARY ordering: two
+        # rows sharing (ticker, date, NtlFinVol) still answered
+        # arbitrarily (the source table has no primary key); the
+        # biggest price, then the biggest quantity, then the symbol
+        # itself make the pick reproducible.
+        if "LastPric" in reads:
+            order += ("  (CASE WHEN t.LastPric IS NULL OR t.LastPric = ''"
+                      "   THEN NULL ELSE CAST(t.LastPric AS REAL) END) DESC,")
+        if "TradQty" in reads:
+            order += ("  (CASE WHEN t.TradQty IS NULL OR t.TradQty = ''"
+                      "   THEN NULL ELSE CAST(t.TradQty AS REAL) END) DESC,")
+        order += "  t.TckrSymb ASC"
         rows = conn.execute(
-            "SELECT t.TckrSymb, t.RptDt, t.LastPric, t.OscnPctg,"
-            " t.NtlFinVol, t.TradQty FROM trades t"
-            " JOIN (SELECT TckrSymb, MAX(RptDt) mx FROM trades"
+            sel
+            + " JOIN (SELECT TckrSymb, MAX(RptDt) mx FROM trades"
             f"  WHERE TckrSymb IN ({ph}) GROUP BY TckrSymb) m"
             " ON t.TckrSymb = m.TckrSymb AND t.RptDt = m.mx"
             f" WHERE t.TckrSymb IN ({ph})"
-            " ORDER BY t.TckrSymb,"
-            "  (CASE WHEN t.NtlFinVol IS NULL OR t.NtlFinVol = ''"
-            "   THEN NULL ELSE CAST(t.NtlFinVol AS REAL) END) DESC,"
-            # [v2.2.1.5] openai 5.4 — the STABLE SECONDARY ordering: two
-            # rows sharing (ticker, date, NtlFinVol) still answered
-            # arbitrarily (the source table has no primary key); the
-            # biggest price, then the biggest quantity, then the symbol
-            # itself make the pick reproducible.
-            "  (CASE WHEN t.LastPric IS NULL OR t.LastPric = ''"
-            "   THEN NULL ELSE CAST(t.LastPric AS REAL) END) DESC,"
-            "  (CASE WHEN t.TradQty IS NULL OR t.TradQty = ''"
-            "   THEN NULL ELSE CAST(t.TradQty AS REAL) END) DESC,"
-            "  t.TckrSymb ASC",
+            + order,
             chunk + chunk).fetchall()
         for r in rows:
             tk = str(r[0] or "").strip().upper()
             if not tk or tk in out:
                 continue
             d = str(r[1] or "")
-            out[tk] = {
+            vals = dict(zip(reads, r[2:]))
+            ent: dict[str, Any] = {
                 "_d": d,
-                "last": _br_float(r[2]),
-                "osc": _br_float(r[3]),
-                "vol": _br_float(r[4]),
-                "qty": _br_float(r[5]),
+                "last": _br_float(vals.get("LastPric")),
+                "osc": _br_float(vals.get("OscnPctg")),
+                "vol": _br_float(vals.get("NtlFinVol")),
+                "qty": _br_float(vals.get("TradQty")),
                 "via": via,
             }
+            # [v2.2.1.16] FinInstrmQty (a TRADED financial quantity —
+            # the rankings' own probe) rides ONLY when the column
+            # exists; an absent column keeps the entry without the key
+            # (both read the honest '—').
+            if "FinInstrmQty" in vals:
+                ent["fin_qty"] = _br_float(vals.get("FinInstrmQty"))
+            out[tk] = ent
 
     try:
         for i in range(0, len(tks), 200):
@@ -511,6 +593,208 @@ def _trades_latest(tickers: list[str]) -> dict[str, dict[str, Any]]:
         except Exception:
             pass
     return out
+
+
+# ── [v2.2.1.16] THE MARKET READS BEYOND THE CATALOG ─────────────────────
+# (the roadmap's three extra items — the roll calendar · the volume/OI
+#  rankings · the basis/TERP/moneyness reads share FOUR helpers: the
+#  derivatives open-interest read, the cotahist spot read (the termo
+#  precedent's own pattern), the countdown and the ratio probe).
+
+def _days_until(iso: Any) -> int | None:
+    """[v2.2.1.16] THE COUNTDOWN READ — an ISO 'YYYY-MM-DD' minus HOJE
+    (XprtnDt − hoje on the roll calendar, subscription_date − hoje on
+    the rights' prazo). The honest None on a missing/malformed date or
+    the '9999-12-31' sentinel (the caller renders '—'); a negative
+    answer is an honest PAST date (the caller reads it 'encerrado' on
+    the subscriptions prazo)."""
+    s = str(iso or "").strip()[:10]
+    if len(s) == 10 and s[4] == "-" and s[7] == "-" \
+            and s not in ("9999-12-31", "1900-01-01"):
+        try:
+            d = _dt.date(int(s[:4]), int(s[5:7]), int(s[8:10]))
+        except ValueError:
+            return None
+        return (d - _dt.date.today()).days
+    return None
+
+
+def _fut_oi_for(tickers: list[str]) -> dict[str, float | None]:
+    """[v2.2.1.16] THE STOCK-FUTURE OPEN INTEREST — the
+    DerivativesOpenPosition read (derivatives.db, SgmtNm 'FINANCIAL'):
+    the LATEST RptDt row per contract, OpnIntrst parsed off its PT-BR
+    number string ('446.700' → 446700 — the _br_float numeric-first
+    rule). FinInstrmQty/TradQty are TRADED quantities and NEVER present
+    as OI; OpnIntrst owns the open interest. A missing/locked DB, an
+    absent column or a row-less contract answers nothing for that
+    ticker (the caller renders the honest '—')."""
+    out: dict[str, float | None] = {}
+    tks = sorted({str(t).strip().upper() for t in tickers if t})
+    if not tks:
+        return out
+    try:
+        from data_sources.b3.api.catalog import connect as _d_connect
+        conn = _d_connect("derivatives", read_only=True)
+    except Exception:
+        return out
+    try:
+        avail = {r[1] for r in conn.execute(
+            "PRAGMA table_info(derivatives)").fetchall()}
+        if not {"TckrSymb", "RptDt", "OpnIntrst", "SgmtNm"} <= avail:
+            return out
+        for i in range(0, len(tks), 200):
+            chunk = tks[i:i + 200]
+            ph = ",".join("?" * len(chunk))
+            # the LATEST normalized session per contract — the same
+            # substr(RptDt,1,10) key the termo/market reads ride (the
+            # derivatives source can carry full timestamps).
+            rows = conn.execute(
+                "SELECT d.TckrSymb, d.OpnIntrst FROM derivatives d"
+                " JOIN (SELECT TckrSymb, MAX(substr(RptDt, 1, 10)) mx"
+                "  FROM derivatives WHERE SgmtNm = 'FINANCIAL'"
+                f"  AND TckrSymb IN ({ph}) GROUP BY TckrSymb) m"
+                " ON d.TckrSymb = m.TckrSymb"
+                " AND substr(d.RptDt, 1, 10) = m.mx"
+                " WHERE d.SgmtNm = 'FINANCIAL'"
+                f" AND d.TckrSymb IN ({ph})"
+                " ORDER BY d.TckrSymb,"
+                "  (CASE WHEN d.OpnIntrst IS NULL OR d.OpnIntrst = ''"
+                "   THEN NULL ELSE CAST(d.OpnIntrst AS REAL) END) DESC,"
+                "  d.TckrSymb ASC",
+                chunk + chunk).fetchall()
+            for r in rows:
+                tk = str(r[0] or "").strip().upper()
+                if not tk or tk in out:
+                    continue
+                # a present-but-empty OpnIntrst rides None (the honest
+                # '—'), a parsed string rides the float.
+                out[tk] = _br_float(r[1])
+        return out
+    except Exception:
+        return out
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
+def _spot_closes(symbols: list[str]) -> dict[str, dict[str, float]]:
+    """[v2.2.1.16] THE SHARED SPOT READ — cotahist.db's à-vista closes
+    (market_type 10) for the given symbols, {symbol: {iso_date: close}}
+    — the termo Cotação precedent (one home now): the basis read (stock
+    futures), the TERP/V_right reference (rights) and the warrants
+    moneyness all ride it. A missing/locked DB answers {} (every
+    derived leg reads the honest '—')."""
+    syms = sorted({str(s).strip().upper() for s in symbols if s})
+    out: dict[str, dict[str, float]] = {}
+    if not syms:
+        return out
+    try:
+        from data_sources.b3.cotahist.catalog import connect as _cot_connect
+        cot = _cot_connect(read_only=True)
+    except Exception:
+        return out
+    try:
+        for i in range(0, len(syms), 200):
+            chunk = syms[i:i + 200]
+            ph = ",".join("?" * len(chunk))
+            for row in cot.execute(
+                "SELECT symbol, refdate, close FROM cotahist"
+                " WHERE market_type = 10 AND symbol IN (" + ph + ")",
+                chunk).fetchall():
+                d = str(row[1] or "")[:10]
+                if d and row[2] is not None:
+                    out.setdefault(str(row[0] or "").upper(), {})[d] = \
+                        float(row[2])
+        return out
+    except Exception:
+        return out
+    finally:
+        try:
+            cot.close()
+        except Exception:
+            pass
+
+
+def _spot_close(spot: dict[str, dict[str, float]], sym: str,
+                on_or_before: str = "") -> float | None:
+    """[v2.2.1.16] the last à-vista close for the symbol — ON-OR-BEFORE
+    the given pregão date when one is given (the termo precedent's own
+    fallback), else the LATEST close the source owns. The EOD reference
+    every derived read rides (basis · TERP · moneyness); None → the
+    caller's honest '—'."""
+    m = spot.get(str(sym or "").strip().upper()) or {}
+    if not m:
+        return None
+    d = str(on_or_before or "")[:10]
+    if d:
+        if d in m:
+            return m[d]
+        cands = [k for k in m if k <= d]
+        if cands:
+            return m[max(cands)]
+    return m[max(m)]
+
+
+def _spot_candidates(und: str, root: str) -> list[str]:
+    """[v2.2.1.16] the à-vista close CANDIDATES for a derivative's
+    underlying — the row's own underlying first (UndrlygTckrSymb1 with
+    the Asst fallback), then the issuer's own share classes (root + the
+    ON/PN/UNIT digits — 'the underlying root's ON/PN class close'); the
+    first candidate the cotahist owns wins, ordered and deduplicated."""
+    out: list[str] = []
+    for s in (str(und or "").strip().upper(), (root or "") + "3",
+              (root or "") + "4", (root or "") + "11"):
+        if s and s not in out:
+            out.append(s)
+    return out
+
+
+def _ratio_of_row(r: dict[str, Any]) -> tuple[float | None, str]:
+    """[v2.2.1.16] the row's CONFIRMED conversion ratio — the probed
+    ratio column's own value, parsed and strictly positive. A catalog
+    without any ratio column, or a present-but-empty/non-positive value,
+    answers (None, col) — the caller renders the honest '—' with the
+    'razão de conversão não confirmada' note, NEVER an assumed 1:1 (the
+    receipts' premium and the warrants' multiplier ride the same
+    resolution)."""
+    for c in _RATIO_COLS:
+        if c in r:
+            v = _br_float(r.get(c))
+            if v is not None and v > 0:
+                return v, c
+            return None, c
+    return None, ""
+
+
+def _fut_contracts(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """[v2.2.1.16] ONE row per CONTRACT ticker (a TckrSymb carrying two
+    listings keeps the NEWEST — the same TradgStartDt/XprtnDt rank the
+    classified scan's composite dedup rides), sorted by MATURITY
+    (XprtnDt ascending — the roll calendar's own order; a missing or
+    sentinel maturity rides LAST)."""
+    best: dict[str, dict[str, Any]] = {}
+    for r in rows:
+        tk = str(r.get("TckrSymb") or "").strip().upper()
+        if not tk:
+            continue
+        cur = best.get(tk)
+        rank = (str(r.get("TradgStartDt") or "").strip(),
+                str(r.get("XprtnDt") or "").strip())
+        if cur is None or rank > (str(cur.get("TradgStartDt") or "").strip(),
+                                  str(cur.get("XprtnDt") or "").strip()):
+            best[tk] = r
+
+    def _maturity_key(r: dict[str, Any]) -> tuple[str, str]:
+        x = str(r.get("XprtnDt") or "").strip()[:10]
+        # a missing/malformed/sentinel maturity rides LAST (never a
+        # fabricated date)
+        if not (len(x) == 10 and x[4] == "-" and x[7] == "-") \
+                or x == "9999-12-31":
+            x = "9999-12-31"
+        return (x, str(r.get("TckrSymb") or ""))
+    return sorted(best.values(), key=_maturity_key)
 
 
 # [v2.2.1.2] THE 9999/1900 SENTINELS — B3 records 'no date' as
@@ -896,8 +1180,17 @@ class ExtraService:
                    "Fim", "Último", "Osc.", "Vol. (R$)", "Empresa"]
         trows = []
         for r in rows:
-            tk = str(r.get("TckrSymb") or "—")
-            tr = trades.get(tk) or {}
+            # [v2.2.1.16] THE ROW-TICKER LOCAL (row_tk) — the loop used
+            # to REBIND the page's own ``tk`` (the last row's TckrSymb
+            # survived the loop), so the rights branch's subscriptions
+            # read and the Instrumentos note interpolated the LAST ROW's
+            # ticker instead of the page's — a page whose last rights
+            # row carries a D/F/M/Q suffix (PETR4D) silently lost the
+            # Histórico de subscrições entirely (the suffix rides the
+            # root fence: _root_of('PETR4D') is 'PETR4D', never 'PETR').
+            # The page's own ticker keeps its name now.
+            row_tk = str(r.get("TckrSymb") or "—")
+            tr = trades.get(row_tk) or {}
             # [v2.2.1.1] Ativo-objeto — UndrlygTckrSymb1 with the Asst
             # fallback (the futures carry their underlying on Asst)
             und = str(r.get("UndrlygTckrSymb1") or "").strip() or \
@@ -928,7 +1221,8 @@ class ExtraService:
                 # the receipts/rights/warrants/block paint the family
                 # hue — the F variant surpasses the odd-lot rule); the
                 # issuer root stays the fallback.
-                _pill(tk, _family_color(tk, bucket_id) or _root_color(tk),
+                _pill(row_tk, _family_color(row_tk, bucket_id)
+                      or _root_color(row_tk),
                       "A família do instrumento pinta a cor (a regra "
                       "própria da categoria — a rampa de meses nos "
                       "futures, a cor única da família no resto)."),
@@ -991,6 +1285,26 @@ class ExtraService:
                 "Instrumentos", columns, [], sortable=True,
                 note=b["empty"]))
 
+        # [v2.2.1.16] THE MARKET READS BEYOND THE CATALOG (the roadmap's
+        # three extra items) — the stock futures gain the ROLL CALENDAR ·
+        # the VOLUME/OI RANKINGS · the BASIS read, the receipts the
+        # premium/desconto over the underlying (a CONFIRMED conversion
+        # ratio only) and the warrants the moneyness read. Each family's
+        # own reader below owns the honest '—' contract; a bucket with
+        # no catalog rows keeps its single honest empty above (three
+        # more empty tables would be noise, not honesty).
+        if rows:
+            if bucket_id == "stock_futures":
+                sections.extend(self._fut_market_sections(tk, rows, trades))
+            elif bucket_id == "receipts":
+                sec = self._receipt_premium_section(tk, rows, trades)
+                if sec:
+                    sections.append(sec)
+            elif bucket_id == "warrants":
+                sec = self._warrant_moneyness_section(tk, rows, trades)
+                if sec:
+                    sections.append(sec)
+
         # [v2.2.1.0] RIGHTS carries the subscriptions events — the B3
         # dividends DB's own table (the richest per-event read: %, preço
         # de subscrição, períodos). The page's own Proventos tab reads
@@ -1002,14 +1316,24 @@ class ExtraService:
         # [v2.2.1.2] PERÍODO DE NEGOCIAÇÃO SPLIT INTO Início/Fim (the
         # user's ask) and the ISIN emitido wears the type palette (the
         # user's ask: "apply color scheme to ISIN").
+        # [v2.2.1.16] the trades.db daily read joins the build (the
+        # market Último vs the theoretical V_right arbitrage) and the
+        # row gains TERP · Teórico · Prazo · Arbitragem.
         if bucket_id == "rights":
-            sub_rows = self._subscriptions_for(tk)
+            sub_rows = self._subscriptions_for(tk, trades)
             if sub_rows:
                 sections.append(table_section(
                     "Histórico de subscrições (B3)",
                     ["Classe", "Aprovado em", "Data com", "Proporção",
                      "Preço/sub", "Prazo final", "Neg. início",
-                     "Neg. fim", "ISIN emitido"],
+                     "Neg. fim", "ISIN emitido",
+                     # [v2.2.1.16] THE THEORETICAL READ (the roadmap's
+                     # rights item): TERP · V_right · the prazo countdown
+                     # · the market-vs-theoretical arbitrage — every one
+                     # a REFERência (fechamento) read, labeled as such
+                     # (never live).
+                     "TERP (ref.)", "Teórico (ref.)", "Prazo",
+                     "Arbitragem"],
                     sub_rows,
                     sortable=True,
                     note="Eventos de subscrição da companhia — a tabela "
@@ -1017,7 +1341,14 @@ class ExtraService:
                          "Classe é o ativo-objeto do evento (ON/PN/UNIT) "
                          "e a proporção é o % do posicionamento que "
                          "subscreve (ex.: 20% = 1 direito a cada 5 "
-                         "ações)."))
+                         "ações). TERP = (P + r·S)/(1+r) e o Teórico = "
+                         "(P − S)/(1+r) com P = o fechamento à vista da "
+                         "classe (cotahist — referência, EOD, nunca "
+                         "tempo real), r = a proporção/100 e S = o preço "
+                         "de subscrição; o Prazo = prazo final − hoje "
+                         "(encerrado quando negativo); a Arbitragem = o "
+                         "Último do direito no mercado (trades.db) contra "
+                         "o teórico — '—' quando qualquer perna falta."))
                 kpis.append(kpi(
                     "Registros de subscrição", str(len(sub_rows)),
                     "A quantidade de REGISTROS POR CLASSE registrados para "
@@ -1037,6 +1368,395 @@ class ExtraService:
 
         return {"ticker": tk, "status": "ok", "kpis": kpis,
                 "sections": sections}
+
+    # ── [v2.2.1.16] THE MARKET READS BEYOND THE CATALOG ─────────────────
+    # (the three roadmap items' own section builders — every cell the
+    #  honest '—' when its read is missing: no DB, no column, no row, a
+    #  sentinel date)
+
+    def _fut_market_sections(self, tk: str, rows: list[dict],
+                             trades: dict[str, dict]) -> list[dict]:
+        """[v2.2.1.16] 📈 Stock Future's three reads BEYOND the catalog:
+        the ROLL CALENDAR (maturity × Último × the countdown), the
+        VOLUME/OI RANKINGS (trades.db's daily volume + the DerivativesOpen
+        Position OI — OpnIntrst owns the open interest; the traded
+        FinInstrmQty/TradQty are LABELLED traded, never OI) and the BASIS
+        vs the spot close (annualized on the days left; the EOD label).
+        The contract list is the bucket's own rows (ONE row per
+        contract, maturity-sorted); every market leg joins per contract
+        and reads '—' honestly when its source does not answer."""
+        root = _root_of(tk)
+        contracts = _fut_contracts(rows)
+        if not contracts:
+            return []
+        oi = _fut_oi_for([str(r.get("TckrSymb") or "") for r in contracts])
+        # the spot read — ONE cotahist pass over every contract's
+        # underlying candidates (the termo precedent's own pattern)
+        cands: list[str] = []
+        for r in contracts:
+            und = str(r.get("UndrlygTckrSymb1") or "").strip() or \
+                str(r.get("Asst") or "").strip()
+            cands.extend(_spot_candidates(und, root))
+        spot = _spot_closes(cands)
+
+        def _und_close(r: dict) -> float | None:
+            """the contract's own spot leg — the first candidate the
+            cotahist owns (on-or-before the trades session when the
+            contract owns one; '—' when nothing answers)."""
+            und = str(r.get("UndrlygTckrSymb1") or "").strip() or \
+                str(r.get("Asst") or "").strip()
+            tr = trades.get(str(r.get("TckrSymb") or "").strip().upper()) or {}
+            d = str(tr.get("_d") or "")[:10]
+            for s in _spot_candidates(und, root):
+                v = _spot_close(spot, s, d)
+                if v is not None:
+                    return v
+            return None
+
+        # (a) THE ROLL CALENDAR — one row per contract, maturity order
+        cal_rows: list[list[Any]] = []
+        for r in contracts:
+            ctk = str(r.get("TckrSymb") or "—")
+            tr = trades.get(ctk) or {}
+            last = tr.get("last")
+            days = _days_until(r.get("XprtnDt"))
+            vx = _iso2br(r.get("XprtnDt"))
+            cal_rows.append([
+                _pill(ctk, _family_color(ctk, "stock_futures")
+                      or _root_color(ctk),
+                      "O contrato (a família do future pinta a cor — a "
+                      "rampa de meses)."),
+                # a missing/sentinel maturity reads the honest '—'
+                {"text": "—" if (not vx or vx in _NO_DATE) else vx,
+                 "tooltip": "XprtnDt — o vencimento do contrato."},
+                ({"text": _fmt_num(last, decimals=2),
+                  "price": _price_pill(last),
+                  "tooltip": "O Último do último pregão sincronizado "
+                             "(trades.db) — '—' quando o contrato não "
+                             "negociou."}
+                 if last is not None else "—"),
+                ({"text": str(days),
+                  "tooltip": "XprtnDt − hoje — a contagem regressiva ao "
+                             "vencimento (a janela de rolagem)."}
+                 if days is not None else "—"),
+            ])
+        # (b) THE VOLUME/OI RANKINGS — sorted DESCENDING by the volume
+        rank_rows: list[tuple[tuple, list[Any]]] = []
+        for r in contracts:
+            ctk = str(r.get("TckrSymb") or "—")
+            tr = trades.get(ctk) or {}
+            vol = tr.get("vol")
+            # the TRADED quantity — FinInstrmQty first, TradQty second
+            # (both probed; a present-but-null reads '—'); never the OI
+            qty = tr.get("fin_qty") if tr.get("fin_qty") is not None \
+                else tr.get("qty")
+            c_oi = oi.get(str(ctk or "").strip().upper())
+            rank_rows.append((
+                ((vol is None), -(vol or 0.0), -(c_oi or 0.0), str(ctk)),
+                [
+                    _pill(ctk, _family_color(ctk, "stock_futures")
+                          or _root_color(ctk),
+                          "O contrato (a família do future pinta a cor)."),
+                    ({"text": _fmt_num(vol, decimals=0),
+                      "tooltip": "NtlFinVol — o volume financeiro do "
+                                 "último pregão (trades.db)."}
+                     if vol is not None else "—"),
+                    ({"text": _fmt_num(qty, decimals=0),
+                      "tooltip": "A quantidade NEGOCIADA no pregão "
+                                 "(FinInstrmQty/TradQty — negociada, "
+                                 "NÃO o interesse aberto; o OI é o "
+                                 "OpnIntrst)."}
+                     if qty is not None else "—"),
+                    ({"text": _fmt_num(c_oi, decimals=0),
+                      "tooltip": "OpnIntrst — o interesse aberto do "
+                                 "contrato (derivatives.db, "
+                                 "DerivativesOpenPosition, segmento "
+                                 "FINANCIAL); '—' quando a fonte não "
+                                 "responde."}
+                     if c_oi is not None else "—"),
+                ]))
+        rank_rows.sort(key=lambda p: p[0])
+        # (c) THE BASIS READ — future Último − the underlying's à-vista
+        # close (EOD, labeled as such); the annualized form when the
+        # countdown answers
+        basis_rows: list[list[Any]] = []
+        for r in contracts:
+            ctk = str(r.get("TckrSymb") or "—")
+            tr = trades.get(ctk) or {}
+            last = tr.get("last")
+            sc = _und_close(r)
+            days = _days_until(r.get("XprtnDt"))
+            basis = (last - sc) if (last is not None and sc is not None) \
+                else None
+            ann = None
+            if basis is not None and sc is not None and sc > 0 \
+                    and days is not None and days > 0:
+                ann = basis / sc * (252.0 / days) * 100.0
+            basis_rows.append([
+                _pill(ctk, _family_color(ctk, "stock_futures")
+                      or _root_color(ctk),
+                      "O contrato (a família do future pinta a cor)."),
+                ({"text": _fmt_num(last, decimals=2),
+                  "price": _price_pill(last),
+                  "tooltip": "O Último do futuro (trades.db — último "
+                             "pregão)."}
+                 if last is not None else "—"),
+                ({"text": _fmt_num(sc, decimals=2),
+                  "tooltip": "A cotação à vista do ativo-objeto (cotahist, "
+                             "mercado à vista — referência de FECHAMENTO, "
+                             "EOD, nunca tempo real)."}
+                 if sc is not None else "—"),
+                ({"text": _fmt_num(basis, decimals=2),
+                  "tooltip": "Basis = Último do futuro − o fechamento à "
+                             "vista do ativo-objeto — o prêmio (ou "
+                             "desconto) do future sobre a vista."}
+                 if basis is not None else "—"),
+                ({"text": _fmt_num(ann, decimals=2) + "%",
+                  "tooltip": "Basis anualizado = basis ÷ spot × (252 ÷ "
+                             "dias restantes) — o custo de carregamento "
+                             "embutido por ano; '—' quando o spot, o "
+                             "Último ou a contagem falta."}
+                 if ann is not None else "—"),
+            ])
+        return [
+            table_section(
+                "Calendário de rolagem",
+                ["Ticker", "Vencimento", "Último", "Dias restantes"],
+                cal_rows, sortable=True,
+                note="Os contratos da companhia ordenados pelo vencimento "
+                     "(XprtnDt) — a janela de rolagem; o Último vem do "
+                     "último pregão da fonte b3-api-trades (trades.db) e "
+                     "lê '—' quando o contrato não negociou; Dias "
+                     "restantes = XprtnDt − hoje ('—' sem vencimento)."),
+            table_section(
+                "Volume e OI (último pregão)",
+                ["Ticker", "Vol. (R$)", "Qtd. negociada",
+                 "OI (contratos)"],
+                [row for _k, row in rank_rows], sortable=True,
+                note="Ranking por volume financeiro (NtlFinVol, trades.db — "
+                     "último pregão). A Qtd. é a quantidade NEGOCIADA no "
+                     "pregão (FinInstrmQty/TradQty — negociada, NÃO o "
+                     "interesse aberto); o OI é o interesse aberto "
+                     "(OpnIntrst, derivatives.db — DerivativesOpenPosition, "
+                     "segmento FINANCIAL), '—' quando a fonte não responde "
+                     "(DB ausente, coluna ausente ou sem linha)."),
+            table_section(
+                "Basis vs spot (fechamento)",
+                ["Ticker", "Último (futuro)", "Spot (fech.)",
+                 "Basis (R$)", "Basis anualizado"],
+                basis_rows, sortable=True,
+                note="Basis = Último do futuro − a cotação à vista do "
+                     "ativo-objeto (cotahist, mercado à vista — "
+                     "REFERÊNCIA de fechamento, EOD, nunca tempo real); o "
+                     "basis anualizado = basis ÷ spot × (252 ÷ dias "
+                     "restantes) quando spot > 0 e há dias restantes — "
+                     "'—' quando qualquer perna falta."),
+        ]
+
+    def _receipt_premium_section(self, tk: str, rows: list[dict],
+                                 trades: dict[str, dict]) -> dict | None:
+        """[v2.2.1.16] 🧾 Receipts' premium/desconto over the underlying —
+        ONLY with a CONFIRMED conversion ratio (the PRAGMA-probed
+        ratio column's own value; a missing/unconfirmed ratio reads '—'
+        with the 'razão de conversão não confirmada' note, NEVER an
+        assumed 1:1). The parity = spot × ratio; the premium =
+        (Último − paridade) ÷ paridade."""
+        root = _root_of(tk)
+        contracts = _fut_contracts(rows)
+        if not contracts:
+            return None
+        cands: list[str] = []
+        for r in contracts:
+            und = str(r.get("UndrlygTckrSymb1") or "").strip() or \
+                str(r.get("Asst") or "").strip()
+            cands.extend(_spot_candidates(und, root))
+        spot = _spot_closes(cands)
+        # the probe's own verdict — any contract's row that carries a
+        # ratio column names the column (a catalog without any rides
+        # the unconfirmed note)
+        ratio_col = ""
+        for r in contracts:
+            _v, c = _ratio_of_row(r)
+            if c:
+                ratio_col = c
+                break
+        prem_rows: list[list[Any]] = []
+        for r in contracts:
+            ctk = str(r.get("TckrSymb") or "—")
+            tr = trades.get(ctk) or {}
+            last = tr.get("last")
+            ratio, rc = _ratio_of_row(r)
+            und = str(r.get("UndrlygTckrSymb1") or "").strip() or \
+                str(r.get("Asst") or "").strip()
+            sc = None
+            for s in _spot_candidates(und, root):
+                v = _spot_close(spot, s, str(tr.get("_d") or "")[:10])
+                if v is not None:
+                    sc = v
+                    break
+            parity = (sc * ratio) if (sc is not None
+                                      and ratio is not None) else None
+            prem = None
+            if parity is not None and parity > 0 and last is not None:
+                prem = (last - parity) / parity * 100.0
+            prem_rows.append([
+                _pill(ctk, _family_color(ctk, "receipts")
+                      or _root_color(ctk),
+                      "O recibo (a família dos receipts pinta a cor)."),
+                ({"text": _fmt_num(last, decimals=2),
+                  "price": _price_pill(last),
+                  "tooltip": "O Último do recibo no último pregão "
+                             "(trades.db)."}
+                 if last is not None else "—"),
+                ({"text": _fmt_num(sc, decimals=2),
+                  "tooltip": "O fechamento à vista do subjacente "
+                             "(cotahist — referência EOD; um subjacente "
+                             "estrangeiro fora do cotahist lê '—')."}
+                 if sc is not None else "—"),
+                ({"text": _fmt_num(ratio, decimals=2),
+                  "tooltip": "A razão de conversão CONFIRMADA (" + (rc or
+                             "—") + " do catálogo — leitura por PRAGMA); "
+                             "'—' = razão de conversão não confirmada "
+                             "(nunca um 1:1 assumido)."}
+                 if ratio is not None else
+                 {"text": "—",
+                  "tooltip": "Razão de conversão não confirmada — a "
+                             "coluna " + (ratio_col or "de conversão")
+                             + " não responde para este recibo; NUNCA um "
+                             "1:1 assumido."}),
+                ({"text": _fmt_num(parity, decimals=2),
+                  "tooltip": "Paridade = fechamento do subjacente × a "
+                             "razão de conversão."}
+                 if parity is not None else "—"),
+                ({"text": _fmt_num(prem, decimals=2) + "%",
+                  "cls": ("val-pos" if prem > 0 else
+                          "val-neg" if prem < 0 else ""),
+                  "tooltip": "Prêmio/desconto = (Último − paridade) ÷ "
+                             "paridade — o quanto o recibo cobra acima "
+                             "(+ ) ou abaixo (−) do subjacente convertido."}
+                 if prem is not None else "—"),
+            ])
+        note = ("O prêmio/desconto do recibo sobre o subjacente — SOMENTE "
+                "com a razão de conversão CONFIRMADA (" + (ratio_col or
+                "a coluna de conversão do catálogo")
+                + ", leitura por PRAGMA); razão de conversão não "
+                "confirmada lê '—' — NUNCA um 1:1 assumido. O Último é "
+                "do último pregão (trades.db) e o subjacente é o "
+                "fechamento à vista (cotahist — referência EOD).")
+        return table_section(
+            "Prêmio vs subjacente (conversão)",
+            ["Ticker", "Último (mercado)", "Subjacente (fech.)",
+             "Razão de conversão", "Paridade (R$)", "Prêmio/desconto"],
+            prem_rows, sortable=True, note=note)
+
+    def _warrant_moneyness_section(self, tk: str, rows: list[dict],
+                                   trades: dict[str, dict]) -> dict | None:
+        """[v2.2.1.16] 🎟️ Warrants' moneyness read — the strike (ExrcPric)
+        against the underlying's à-vista close (cotahist, EOD): spot −
+        strike, the intrinsic ((spot − strike) floored at 0 × the
+        CONFIRMED multiplier — the same PRAGMA-probed ratio resolution;
+        a missing multiplier reads '—', never an assumed 1) and the
+        market Último's premium over the intrinsic."""
+        root = _root_of(tk)
+        contracts = _fut_contracts(rows)
+        if not contracts:
+            return None
+        cands: list[str] = []
+        for r in contracts:
+            und = str(r.get("UndrlygTckrSymb1") or "").strip() or \
+                str(r.get("Asst") or "").strip()
+            cands.extend(_spot_candidates(und, root))
+        spot = _spot_closes(cands)
+        mult_col = ""
+        for r in contracts:
+            _v, c = _ratio_of_row(r)
+            if c:
+                mult_col = c
+                break
+        mny_rows: list[list[Any]] = []
+        for r in contracts:
+            ctk = str(r.get("TckrSymb") or "—")
+            tr = trades.get(ctk) or {}
+            last = tr.get("last")
+            # the strike — the [v2.2.1.2] CURRENCY thousands rule (a
+            # dot-decimal '26.00' reads 26, never 2600)
+            strike = _br_float(r.get("ExrcPric"), thousands=True)
+            mult, mc = _ratio_of_row(r)
+            und = str(r.get("UndrlygTckrSymb1") or "").strip() or \
+                str(r.get("Asst") or "").strip()
+            sc = None
+            for s in _spot_candidates(und, root):
+                v = _spot_close(spot, s, str(tr.get("_d") or "")[:10])
+                if v is not None:
+                    sc = v
+                    break
+            # the moneyness/intrinsic read — GATED on the confirmed
+            # multiplier (the conversion/multiplier resolution FIRST; a
+            # missing multiplier reads '—', never an assumed 1 — the
+            # roadmap's own contract: both the per-share moneyness and
+            # the intrinsic stay '—' unconfirmed)
+            diff = None
+            intr = None
+            prem = None
+            if mult is not None:
+                diff = (sc - strike) if (sc is not None
+                                         and strike is not None) else None
+                if diff is not None:
+                    intr = max(diff, 0.0) * mult
+                    if intr > 0 and last is not None:
+                        prem = (last - intr) / intr * 100.0
+            mny_rows.append([
+                _pill(ctk, _family_color(ctk, "warrants")
+                      or _root_color(ctk),
+                      "O warrant (a família pinta a cor)."),
+                ({"text": _fmt_num(strike, decimals=2),
+                  "tooltip": "ExrcPric — o strike do warrant (o preço de "
+                             "exercício)."}
+                 if strike is not None else "—"),
+                ({"text": _fmt_num(sc, decimals=2),
+                  "tooltip": "O fechamento à vista do ativo-objeto "
+                             "(cotahist — referência EOD)."}
+                 if sc is not None else "—"),
+                ({"text": _fmt_num(diff, decimals=2),
+                  "tooltip": "Spot − strike — o moneyness por ação (o "
+                             "vão entre o subjacente e o exercício)."}
+                 if diff is not None else "—"),
+                ({"text": _fmt_num(intr, decimals=2),
+                  "tooltip": "Intrínseco = máx(spot − strike, 0) × o "
+                             "multiplicador CONFIRMADO (" + (mc or "—") +
+                             " — leitura por PRAGMA); '—' quando o "
+                             "multiplicador não está confirmado (nunca "
+                             "um 1 assumido)."}
+                 if intr is not None else
+                 {"text": "—",
+                  "tooltip": "Multiplicador não confirmado (a coluna "
+                             + (mult_col or "de conversão") + " não "
+                             "responde) — o intrínseco lê '—', nunca um "
+                             "1 assumido."}),
+                ({"text": _fmt_num(last, decimals=2),
+                  "price": _price_pill(last),
+                  "tooltip": "O Último do warrant no último pregão "
+                             "(trades.db)."}
+                 if last is not None else "—"),
+                ({"text": _fmt_num(prem, decimals=2) + "%",
+                  "tooltip": "Prêmio sobre o intrínseco = (Último − "
+                             "intrínseco) ÷ intrínseco — o valor temporal "
+                             "que o mercado cobra além do valor interno."}
+                 if prem is not None else "—"),
+            ])
+        note = ("ExrcPric (o strike) contra o fechamento à vista do "
+                "ativo-objeto (cotahist — REFERÊNCIA de fechamento, EOD); "
+                "o intrínseco = máx(spot − strike, 0) × o multiplicador "
+                "CONFIRMADO (" + (mult_col or "a coluna de conversão do "
+                "catálogo") + ", leitura por PRAGMA) — multiplicador não "
+                "confirmado lê '—', nunca um 1 assumido; o prêmio = "
+                "(Último − intrínseco) ÷ intrínseco, '—' quando qualquer "
+                "perna falta.")
+        return table_section(
+            "Moneyness vs subjacente",
+            ["Ticker", "Strike", "Spot (fech.)", "Spot − strike",
+             "Intrínseco", "Último (mercado)", "Prêmio s/ intrínseco"],
+            mny_rows, sortable=True, note=note)
 
     # ── [WebUI v2.2.1.4] the per-session history read (trades.db) ──────
 
@@ -1194,7 +1914,9 @@ class ExtraService:
                 },
         }
 
-    def _subscriptions_for(self, ticker: str) -> list[list[Any]]:
+    def _subscriptions_for(self, ticker: str,
+                           trades: dict[str, dict] | None = None
+                           ) -> list[list[Any]]:
         """[v2.2.1.2] THE HARDENED READ (the user's report: BBDC4's
         Histórico vanished while AZEV4's shows — "this no longer shows
         at the company table for that company, but it shows in other
@@ -1211,7 +1933,20 @@ class ExtraService:
             longer hide the company's own history.
         Período de negociação ('04/05/2026 a 28/05/2026') splits into
         Início/Fim and the ISIN emitido wears the type palette; the
-        31/12/9999 sentinel reads the honest '—'."""
+        31/12/9999 sentinel reads the honest '—'.
+
+        [v2.2.1.16] THE THEORETICAL READ (the roadmap's rights item) —
+        every row gains FOUR columns: TERP = (P + r·S)/(1+r) and the
+        theoretical V_right = (P − S)/(1+r) with P = the event class's
+        own cotahist à-vista close (a REFERENCE read — fechamento EOD,
+        labeled as such, never live), r = percentage/100, S =
+        price_unit; the Prazo countdown (subscription_date − hoje; the
+        '9999-12-31' sentinel reads '—'; a negative answer reads
+        'encerrado'); and the Arbitragem — the right's own market
+        Último (trades.db, the class + 'D' direito symbol) against the
+        theoretical value, '—' when either leg is missing. The caller's
+        trades dict (the rights bucket's own daily read) rides in; the
+        direito tickers it misses get their own one-shot read."""
         root = _root_of(ticker)
         try:
             from data_sources.b3.dividends.catalog import connect as _div_connect
@@ -1342,6 +2077,21 @@ class ExtraService:
             conn.close()
         except Exception:
             pass
+        # [v2.2.1.16] THE THEORETICAL READ'S OWN LEGS — the class
+        # closes (cotahist à-vista, the EOD reference P) and the direito
+        # market Últimos (trades.db — the class + 'D' symbol the house's
+        # own D/E strip vocabulary names): both one-shot reads over the
+        # rows the dividends read already answered; every missing leg
+        # reads the honest '—' downstream (a missing cotahist, a right
+        # that never traded).
+        cls_tks = sorted({str(r[0] or "").strip().upper()
+                          for r in rows if r and r[0]})
+        spot = _spot_closes(cls_tks)
+        rt = dict(trades or {})
+        right_tks = [t + "D" for t in cls_tks]
+        misses = [t for t in right_tks if t not in rt]
+        if misses:
+            rt.update(_trades_latest(misses))
         out = []
         for r in rows:
             pct = r[3]
@@ -1358,6 +2108,59 @@ class ExtraService:
                 per_s = "—"
             if per_e in _NO_DATE:
                 per_e = "—"
+            # [v2.2.1.16] TERP/V_right — P = the event class's own last
+            # à-vista close (the EOD reference), r = percentage/100,
+            # S = price_unit; the honest '—' when any leg is missing
+            # (a class the cotahist never answered, a null percentage
+            # or preço/sub).
+            cls = str(r[0] or "").strip().upper()
+            P = _spot_close(spot, cls)
+            # r = the proportion as a FRACTION (percentage/100 — the
+            # subscriptions column carries the % that subscribes: 20 = 20%)
+            _pct = _br_float(pct)
+            r_pct = (_pct / 100.0) if _pct is not None else None
+            S = _br_float(r[4])
+            terp = v_right = None
+            if P is not None and r_pct is not None and S is not None \
+                    and (1.0 + r_pct) != 0.0:
+                terp = (P + r_pct * S) / (1.0 + r_pct)
+                v_right = (P - S) / (1.0 + r_pct)
+            # the prazo countdown — subscription_date − hoje (the
+            # 9999 sentinel reads '—'; a negative answer reads
+            # 'encerrado')
+            days = _days_until(r[5])
+            if days is None:
+                prazo = "—"
+            elif days < 0:
+                prazo = "encerrado"
+            else:
+                prazo = str(days)
+            # the arbitrage — the right's own market Último (the class
+            # + 'D' direito symbol) against the theoretical V_right;
+            # the honest '—' when either leg is missing or the
+            # theoretical is non-positive (a % over a non-positive
+            # teórico is a lie)
+            mkt = (rt.get(cls + "D") or {}).get("last")
+            arb_txt = "—"
+            arb_tip = ("O Último do direito no mercado (trades.db) contra "
+                       "o valor teórico — '—' quando o direito não negociou "
+                       "ou o teórico não responde.")
+            if v_right is not None and v_right > 0 and mkt is not None:
+                dev = (mkt - v_right) / v_right * 100.0
+                arb_txt = _fmt_num(dev, decimals=2) + "%"
+                arb_tip = ("O Último do direito no mercado ("
+                           + _fmt_num(mkt, decimals=2)
+                           + ", trades.db) contra o teórico de "
+                           + _fmt_num(v_right, decimals=2)
+                           + " — o desvio percentual; positivo = o mercado "
+                             "cobra acima do teórico, negativo = abaixo.")
+            elif mkt is not None and v_right is not None:
+                arb_tip = ("O Último do direito no mercado ("
+                           + _fmt_num(mkt, decimals=2)
+                           + ", trades.db) existe mas o teórico ("
+                           + _fmt_num(v_right, decimals=2)
+                           + ") não é positivo — o desvio percentual "
+                             "não é honesto, lê '—'.")
             out.append([
                 # [v2.2.1.2] the Classe wears its OWN suffix palette when
                 # known (AZEV3 = ON hue, AZEV11 = unit hue — else the
@@ -1377,6 +2180,30 @@ class ExtraService:
                       _isin_color(r[7]),
                       "O código do ativo emitido (a paleta por tipo pinta "
                       "quando o código carrega um tipo conhecido)."),
+                # [v2.2.1.16] the theoretical reads — every one a
+                # REFERÊNCIA (fechamento) read, labeled as such (never
+                # live)
+                ({"text": _fmt_num(terp, decimals=2),
+                  "tooltip": "TERP = (P + r·S)/(1+r) com P = o "
+                             "FECHAMENTO à vista da classe (cotahist — "
+                             "referência, EOD), r = a proporção/100 e "
+                             "S = o preço de subscrição — o preço teórico "
+                             "ex-direitos ('—' quando qualquer perna "
+                             "falta)."}
+                 if terp is not None else "—"),
+                ({"text": _fmt_num(v_right, decimals=2),
+                  "tooltip": "V_right = (P − S)/(1+r) — o valor teórico "
+                             "do direito (P = o FECHAMENTO à vista da "
+                             "classe, cotahist — referência, EOD; "
+                             "'—' quando qualquer perna falta; negativo "
+                             "= o exercício está fora do dinheiro)."}
+                 if v_right is not None else "—"),
+                ({"text": prazo,
+                  "tooltip": "Prazo final − hoje — a contagem regressiva "
+                             "para exercer/subscrever ('—' sem prazo; "
+                             "'encerrado' = o prazo passou)."}),
+                ({"text": arb_txt,
+                  "tooltip": arb_tip}),
             ])
         return out
 

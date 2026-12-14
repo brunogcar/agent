@@ -44,8 +44,15 @@ def cnpj_digits(raw: str) -> str:
 # ── Escala (scale) parsing ───────────────────────────────────────────────────
 # [v1.2] parse_escala moved to core/br_validator.py for reuse across skills.
 # Re-exported here for backward compatibility with existing callers.
+# [v2.2.1.16] ITEM 5 — the MOEDA guard trio rides along (fetchers import
+# parse_escala from here; the guard helpers keep the same import path).
 
-from core.br_validator import parse_escala  # noqa: E402, F401
+from core.br_validator import (  # noqa: E402, F401
+    parse_escala,
+    parse_moeda,
+    moeda_is_brl,
+    _normalize_amount,
+)
 
 
 # ── Path resolution ───────────────────────────────────────────────────────────

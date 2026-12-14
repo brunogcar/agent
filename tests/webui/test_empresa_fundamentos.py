@@ -479,7 +479,10 @@ def test_payload_cache_generation_stamp():
     not change)."""
     from data_sources import _cache as dc
     assert dc._PAYLOAD_GEN == "gen7"  # [v2.2.0.2] F2 — the sign-carrying registry
-    assert dc._ENGINE_GEN == "g3"
+    # [v2.2.1.16] g3 → g4 — the MOEDA guard (the engine fetch loops drop
+    # non-REAL rows; BRL filers' values are bit-identical, a foreign
+    # filer's rows miss once and recompute under the guard).
+    assert dc._ENGINE_GEN == "g4"
     assert dc.webui_fingerprint.__doc__ is not None
     assert "GENERATION" in dc.webui_fingerprint.__doc__
     # the engine tag prefixes every fingerprint the cache writes/compares
@@ -549,7 +552,7 @@ def test_financials_red_flags_view_full_detail_and_explanations(memory_root,
     ]
     monkeypatch.setattr(
         fm.FinancialsService, "_red_flags",
-        staticmethod(lambda ticker, annual, full_detail=False: {
+        staticmethod(lambda ticker, annual, full_detail=False, all_data=None: {
             "rows": rows, "has_warnings": True}))
 
     out = fm.FinancialsService().red_flags_view("PETR4")
@@ -795,7 +798,7 @@ def test_v2015_red_flags_view_detail_lines_and_analysis(tmp_path,
     ]
     monkeypatch.setattr(
         FS, "_red_flags",
-        staticmethod(lambda ticker, annual, full_detail=False: {
+        staticmethod(lambda ticker, annual, full_detail=False, all_data=None: {
             "rows": rows, "has_warnings": True,
             "keyed": {"DRE": dre}}))
     # [v2.2.1.8] review — BOTH fingerprint resolves patched to None
@@ -1344,12 +1347,17 @@ def test_ratios_full_chain_for_a_financial_filer(tmp_path, monkeypatch):
     6.570 + 1.540 = 8.110 bn → 6.1787; ROE 5426/20471 = 26.51%)."""
     _filer_env(tmp_path, monkeypatch)
 
-    import skills.cvm.valuation.modes.ratios as rmod
+    # [v2.2.1.16] the price seam MOVED: the ratios mode reads the ONE
+    # snapshot (skills/cvm/calculations/snapshot.py), whose two-tier
+    # price chain (b3_trades -> cotahist) is fetchers._get_price — the
+    # mode's own _get_price is retired. Patch the price AT SOURCE (the
+    # resolver's lazy import binds at call time).
     monkeypatch.setattr(
-        rmod, "_get_price",
+        "skills.cvm.valuation.fetchers._get_price",
         lambda tk: {"status": "ok", "last_price": 10.0,
                     "date": "2026-11-20", "source": "test"})
 
+    import skills.cvm.valuation.modes.ratios as rmod
     r = rmod.ratios("B3SA3")
     assert r["sources"]["financials"]["status"] == "ok", r["sources"]
     rt = r["ratios"]
@@ -1380,9 +1388,12 @@ def _diag_env(tmp_path, monkeypatch, *, mode):
         alien = [("9.9.9", "Whatever Total", 1.0)]
         _filer_env(tmp_path, monkeypatch, rows=alien, with_shares=False)
 
+    # [v2.2.1.16] the price seam MOVED with the snapshot (see the full
+    # chain test above) — the resolver's own two-tier chain is patched
+    # AT SOURCE (skills.cvm.valuation.fetchers._get_price).
     import skills.cvm.valuation.modes.ratios as rmod
     monkeypatch.setattr(
-        rmod, "_get_price",
+        "skills.cvm.valuation.fetchers._get_price",
         lambda tk: {"status": "ok", "last_price": 10.0,
                     "date": "2026-11-20", "source": "test"})
     return rmod
@@ -1474,10 +1485,10 @@ def test_engine_fingerprint_carries_the_code_generation_tag(
     tag, so old untagged rows invalidate exactly once per upgrade."""
     _filer_env(tmp_path, monkeypatch)
     from data_sources import _cache
-    assert _cache._ENGINE_GEN == "g3"
+    assert _cache._ENGINE_GEN == "g4"  # [v2.2.1.16] the moeda-guard round
     assert _cache._PAYLOAD_GEN == "gen7"  # [v2.2.0.2] F2
     fp = _cache.get_current_fingerprint("revenue", "B3SA3")
-    assert fp is not None and fp.startswith("g3|")
+    assert fp is not None and fp.startswith("g4|")
 
 
 
@@ -1834,13 +1845,24 @@ def test_v2116_unit_guard_reads_the_bdi_class(cotahist_db):
 
 
 def test_v2116_ratios_mode_unit_detection_source():
-    """[v2.1.6] the ratios mode's UNIT guard consults the BDI classifier
-    (with the suffix fallback only when cotahist has no rows)."""
+    """[v2.1.6] the UNIT guard consults the BDI classifier (with the
+    suffix fallback only when cotahist has no rows). [v2.2.1.16] the
+    ratios mode's verdict moved INTO the snapshot resolver — the mode
+    reads snap["unit_ticker"] (the resolver's own instrument_class read)
+    instead of classifying locally."""
+    snap = (REPO / "skills" / "cvm" / "calculations" / "snapshot.py").read_text(
+        encoding="utf-8")
+    # the resolver consults the BDI classifier (suffix fallback first,
+    # the classification replaces it when cotahist knows the ticker)
+    assert ("from data_sources.b3.cotahist.query_engine import "
+            "instrument_class") in snap
+    assert "out[\"unit_ticker\"] = bool(ic.get(\"is_unit\"))" in snap
+    # the ratios mode rides the SNAPSHOT's verdict (never its own
+    # classifier call — ONE basis per response)
     src = (REPO / "skills" / "cvm" / "valuation" / "modes" /
            "ratios.py").read_text(encoding="utf-8")
     flat = re.sub(r'"\s*\n\s*"', '', src)
-    assert "from data_sources.b3.cotahist.query_engine import instrument_class" in src
-    assert "unit_ticker = bool(_ic.get(\"is_unit\"))" in src
+    assert "unit_ticker = snap.get(\"unit_ticker\")" in flat
     # the registry path guards too (the Red Flags EV/EBITDA row)
     ev = (REPO / "skills" / "cvm" / "calculations" / "metrics" /
           "ev_ebitda.py").read_text(encoding="utf-8")
@@ -3424,5 +3446,386 @@ def test_swr_stale_serve_kick_failure_note_is_honest(tmp_path, monkeypatch):
     # the code pins: the stale path READS the kick's answer
     with open("webui/services/financials.py", encoding="utf-8") as _fh:
         src = _fh.read()
-    assert "kick_ok = self._swr_kick(ns, tk, view, fp)" in src
+    # [v2.2.1.16] ITEM 4 — the kick call grew the generalized kwargs
+    # (key/lock_key/fp_fn/build — statements/red-flags ride it); the
+    # pinned contract stands: the stale path READS the kick's answer.
+    assert "kick_ok = self._swr_kick(ns, tk, view, fp, key=key," in src
     assert "if not kick_ok:" in src
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# [v2.2.1.16] the dados round — ITEMS 3/4/5 regression tests
+# ══════════════════════════════════════════════════════════════════════════
+
+def _ovr_env(tmp_path, monkeypatch):
+    """[v2.2.1.16] the single-fetch overview test env — the financials
+    conftest's synthetic PETROBRAS DBs (standard SUMMARY_CODES rows,
+    REAL moeda), patched into the FETCHERS' own module bindings (the
+    conftest fixture patches data_sources.cvm._db, which the fetchers'
+    module-level import had already copied — same content every build,
+    but the fetchers-binding patch is the deterministic one)."""
+    from tests.skills.cvm.financials.conftest import (
+        _make_dfp_db, _make_itr_db,
+    )
+    dfp, itr = _make_dfp_db(tmp_path), _make_itr_db(tmp_path)
+
+    def m_dfp(read_only=True):
+        c = sqlite3.connect(f"file:{dfp}?mode=ro" if read_only else str(dfp),
+                            uri=read_only)
+        c.row_factory = sqlite3.Row
+        return c
+
+    def m_itr(read_only=True):
+        c = sqlite3.connect(f"file:{itr}?mode=ro" if read_only else str(itr),
+                            uri=read_only)
+        c.row_factory = sqlite3.Row
+        return c
+
+    monkeypatch.setattr("skills.cvm.financials.fetchers.connect_dfp", m_dfp)
+    monkeypatch.setattr("skills.cvm.financials.fetchers.connect_itr", m_itr)
+    monkeypatch.setattr("data_sources.cvm._db.dfp_db_path", lambda: dfp)
+    monkeypatch.setattr("data_sources.cvm._db.itr_db_path", lambda: itr)
+    monkeypatch.setattr("data_sources.cvm._bridge.bridge_db_path",
+                        lambda: Path("/nonexistent/bridge.db"))
+    monkeypatch.setattr("data_sources.cvm._bridge.cad_db_path",
+                        lambda: Path("/nonexistent/cad.db"))
+    monkeypatch.setattr("data_sources.cvm._bridge._resolve_via_cad",
+                        lambda name: (None, None))
+    from core.config import cfg
+    monkeypatch.setattr(cfg, "memory_root", str(tmp_path), raising=False)
+    # the engine-cache DB stays OFF for this test (the engines' own module
+    # bindings are NOT patched — their reads degrade to None; the ITEM 3
+    # counts are what this test pins).
+    monkeypatch.setenv("CVM_SKIP_DB_CACHE", "1")
+    return dfp, itr
+
+
+def test_v2216_overview_single_fetch(tmp_path, monkeypatch):
+    """[v2.2.1.16] ITEM 3 — ONE _fetch_all_statements_annual and ONE
+    quarterly() per _build_overview build: the annual summary (the
+    reshape), the red-flags checks and the DVA payout all ride the ONE
+    DFP pass, and the TTM mode's internal quarterly() is REPLACED by the
+    shared quarterly call. Was: 2 _fetch_all_statements_annual passes +
+    annual()'s own + the dva mode's own + 2 quarterly() calls."""
+    _ovr_env(tmp_path, monkeypatch)
+    from webui.services.financials import FinancialsService
+
+    counts = {"fetch": 0, "quarterly": 0, "dva_mode": 0}
+
+    import skills.cvm.financials.fetchers as fmod
+    _orig_fetch = fmod._fetch_all_statements_annual
+
+    def _counting_fetch(company, consolidado, periods, extra_codes=None):
+        counts["fetch"] += 1
+        return _orig_fetch(company, consolidado, periods,
+                           extra_codes=extra_codes)
+    monkeypatch.setattr(fmod, "_fetch_all_statements_annual", _counting_fetch)
+
+    import skills.cvm.financials.modes.quarterly as qmod
+    _orig_q = qmod.quarterly
+
+    def _counting_q(**kw):
+        counts["quarterly"] += 1
+        return _orig_q(**kw)
+    monkeypatch.setattr(qmod, "quarterly", _counting_q)
+
+    import skills.cvm.financials.modes.dva as dmod
+    def _boom_dva(*a, **kw):
+        counts["dva_mode"] += 1
+        raise AssertionError("the dva mode's own fetch must not run")
+    monkeypatch.setattr(dmod, "dva", _boom_dva)
+
+    svc = FinancialsService()
+    result = svc._build_overview("33000167000101", view="full")
+
+    assert counts["fetch"] == 1, counts      # ONE DFP pass (annual+rf+dva)
+    assert counts["quarterly"] == 1, counts  # ONE shared quarterly call
+    assert counts["dva_mode"] == 0           # DVA rides the same pass
+    # the sections still build (the payload shapes are untouched)
+    assert result["annual"]["periods"][0]["period"] == "2023"
+    assert result["annual"]["periods"][0]["metrics"]["receita_liquida"] == \
+        50_000_000_000.0
+    assert result["quarterly"] is not None
+    assert "red_flags" in result
+    assert "dva_payout" in result
+    assert result["dva_payout"]["rows"], "DVA accounts ride the single pass"
+    # the red-flags rows read the SAME pass (no second fetch — pinned
+    # by counts["fetch"] == 1 above)
+
+
+def test_v2216_overview_shared_quarterly_trims_to_section_depth(
+        tmp_path, monkeypatch):
+    """[v2.2.1.16] ITEM 3 (d) — the shared quarterly fetch is trimmed to
+    each consumer's depth: view="main" ships ONE latest quarter in the
+    quarterly section while the TTM ride still gets its 8-quarter window
+    (the single call asked max(1, 5+3))."""
+    _ovr_env(tmp_path, monkeypatch)
+    from webui.services.financials import FinancialsService
+
+    seen = {}
+    import skills.cvm.financials.modes.quarterly as qmod
+    _orig_q = qmod.quarterly
+
+    def _spy_q(**kw):
+        seen["periods"] = kw.get("periods")
+        return _orig_q(**kw)
+    monkeypatch.setattr(qmod, "quarterly", _spy_q)
+
+    svc = FinancialsService()
+    result = svc._build_overview("33000167000101", view="main")
+    assert seen["periods"] == 8                 # max(1, _TTM_PERIODS + 3)
+    assert len(result["quarterly"]["periods"]) == 1   # trimmed to main's 1
+
+
+def test_v2216_statements_single_flight(tmp_path, monkeypatch):
+    """[v2.2.1.16] ITEM 4 — two concurrent statements() calls for the
+    same (period, n) build ONCE: the second caller waits on the
+    tk:stmt:{cache_key} lock, re-checks the payload cache inside it and
+    rides the first caller's stored row."""
+    from core.config import cfg
+    monkeypatch.setattr(cfg, "memory_root", str(tmp_path), raising=False)
+    from webui.services.financials import FinancialsService
+
+    calls = {"n": 0}
+    import threading as _th
+    import time as _time
+
+    def fake_build(self, tk, period, n):
+        calls["n"] += 1
+        # [v2.2.1.16] hold the single-flight lock a beat — time.sleep
+        # (threading has no sleep; the earlier _th.sleep typo made the
+        # first build RAISE, released the lock and double-built).
+        _time.sleep(0.15)
+        return {"ticker": tk, "status": "ok", "period_type": period,
+                "labels": ["2023"], "dates": ["2023-12-31"],
+                "statements": {"BPA": {"rows": []}}}
+
+    monkeypatch.setattr(FinancialsService, "_build_statements", fake_build)
+    monkeypatch.setattr(FinancialsService, "_fingerprint_statements",
+                        staticmethod(lambda tk: "fp-A"))
+    svc = FinancialsService()
+
+    out = {}
+    threads = [
+        _th.Thread(target=lambda: out.setdefault(i, svc.statements(
+            "PETR4", period="annual", periods=5)))
+        for i in range(2)
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert calls["n"] == 1, calls            # ONE build served both
+    assert all(out[i].get("status") == "ok" for i in out)
+
+
+def test_v2216_statements_swr_stale_serve(tmp_path, monkeypatch):
+    """[v2.2.1.16] ITEM 4 — statements() rides the SWR: a fingerprint
+    change serves the STALE row immediately (no cache_note on fresh
+    statements rows — the stale row gets the stale note) and the rebuild
+    lands in the BACKGROUND (the next call reads the fresh row)."""
+    from core.config import cfg
+    monkeypatch.setattr(cfg, "memory_root", str(tmp_path), raising=False)
+    from webui.services.financials import FinancialsService
+
+    calls = {"n": 0}
+
+    def fake_build(self, tk, period, n):
+        calls["n"] += 1
+        return {"ticker": tk, "status": "ok", "period_type": period,
+                "labels": ["2023"], "dates": ["2023-12-31"],
+                "statements": {"BPA": {"rows": []}}}
+
+    monkeypatch.setattr(FinancialsService, "_build_statements", fake_build)
+    fps = {"now": "fp-A"}
+    monkeypatch.setattr(FinancialsService, "_fingerprint_statements",
+                        staticmethod(lambda tk: fps["now"]))
+    svc = FinancialsService()
+    svc.statements("PETR4", period="annual", periods=5)   # the fp-A row lands
+    assert calls["n"] == 1
+
+    fps["now"] = "fp-B"                     # a statements sync landed
+    r = svc.statements("PETR4", period="annual", periods=5)
+    assert calls["n"] == 1                   # served STALE — no sync rebuild
+    assert r["labels"] == ["2023"]           # the previous answer, now
+    _swr_wait_idle(FinancialsService)
+    assert calls["n"] == 2                    # the bg rebuild ran
+    r2 = svc.statements("PETR4", period="annual", periods=5)
+    assert calls["n"] == 2                   # the fresh row is a HIT
+
+
+def test_v2216_red_flags_view_single_flight(tmp_path, monkeypatch):
+    """[v2.2.1.16] ITEM 4 — the red_flags_view() twin: two concurrent
+    calls for one ticker build ONCE (the tk:``redflags`` lock + the
+    in-lock cache re-check)."""
+    from core.config import cfg
+    monkeypatch.setattr(cfg, "memory_root", str(tmp_path), raising=False)
+    from webui.services.financials import FinancialsService
+
+    calls = {"n": 0}
+    import threading as _th
+    import time as _time
+
+    def fake_build(self, tk):
+        calls["n"] += 1
+        # [v2.2.1.16] time.sleep (threading has no sleep — the earlier
+        # _th.sleep typo made the build RAISE and the lock double-fire).
+        _time.sleep(0.15)
+        return {"status": "ok", "kpis": [], "sections": []}
+
+    monkeypatch.setattr(FinancialsService, "_build_red_flags_view",
+                        fake_build)
+    monkeypatch.setattr(FinancialsService, "_fingerprint_statements",
+                        staticmethod(lambda tk: "fp-A"))
+    svc = FinancialsService()
+
+    out = {}
+    threads = [
+        _th.Thread(target=lambda: out.setdefault(i, svc.red_flags_view(
+            "PETR4")))
+        for i in range(2)
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert calls["n"] == 1, calls
+    assert all(out[i].get("status") == "ok" for i in out)
+
+
+def test_v2216_red_flags_view_swr_stale_serve(tmp_path, monkeypatch):
+    """[v2.2.1.16] ITEM 4 — red_flags_view() rides the SWR too: the
+    stale row serves NOW with the stale note; the bg rebuild lands the
+    fresh row; the next call is a hit."""
+    from core.config import cfg
+    monkeypatch.setattr(cfg, "memory_root", str(tmp_path), raising=False)
+    from webui.services.financials import FinancialsService
+
+    calls = {"n": 0}
+
+    def fake_build(self, tk):
+        calls["n"] += 1
+        return {"status": "ok", "kpis": [{"label": "Verificações",
+                                          "value": "0"}], "sections": []}
+
+    monkeypatch.setattr(FinancialsService, "_build_red_flags_view",
+                        fake_build)
+    fps = {"now": "fp-A"}
+    monkeypatch.setattr(FinancialsService, "_fingerprint_statements",
+                        staticmethod(lambda tk: fps["now"]))
+    svc = FinancialsService()
+    svc.red_flags_view("PETR4")
+    assert calls["n"] == 1
+
+    fps["now"] = "fp-B"
+    r = svc.red_flags_view("PETR4")
+    assert calls["n"] == 1                   # stale served — no sync rebuild
+    assert "segundo plano" in str(r.get("cache_note") or "")
+    _swr_wait_idle(FinancialsService)
+    assert calls["n"] == 2
+    r2 = svc.red_flags_view("PETR4")
+    assert calls["n"] == 2                  # fresh row hit
+    assert "Pré-calculado" in str(r2.get("cache_note") or "")
+
+
+def test_v2216_statements_moeda_note_and_dash(tmp_path, monkeypatch):
+    """[v2.2.1.16] ITEM 5 — the statements surface: a foreign-currency
+    account renders "—" (valor_brl None) and the payload carries the
+    disclosure note; an all-REAL pass carries NO note (byte-identical
+    payload shape — the next test)."""
+    from core.config import cfg
+    monkeypatch.setattr(cfg, "memory_root", str(tmp_path), raising=False)
+    from webui.services.financials import FinancialsService
+
+    # [v2.2.1.16] the seeded DFP/ITR pair (the skills-layer moeda tests'
+    # own fixture pattern — tests/skills/cvm/financials/conftest.py:
+    # PETROBRAS 2023+2022 annual + the 3.04 USD row + quarterly ITR):
+    # the statements build reads the resolved root's own DBs, so the
+    # connect paths + the db paths both point HERE.
+    from tests.skills.cvm.financials.conftest import _make_dfp_db, _make_itr_db
+    (tmp_path / "moeda").mkdir()
+    dfp, itr = _make_dfp_db(tmp_path / "moeda"), _make_itr_db(tmp_path / "moeda")
+
+    def m_dfp(read_only=True):
+        c = sqlite3.connect(f"file:{dfp}?mode=ro" if read_only else str(dfp),
+                            uri=read_only)
+        c.row_factory = sqlite3.Row
+        return c
+
+    def m_itr(read_only=True):
+        c = sqlite3.connect(f"file:{itr}?mode=ro" if read_only else str(itr),
+                            uri=read_only)
+        c.row_factory = sqlite3.Row
+        return c
+
+    monkeypatch.setattr("skills.cvm.financials.fetchers.connect_dfp", m_dfp)
+    monkeypatch.setattr("skills.cvm.financials.fetchers.connect_itr", m_itr)
+    monkeypatch.setattr("data_sources.cvm._db.dfp_db_path", lambda: dfp)
+    monkeypatch.setattr("data_sources.cvm._db.itr_db_path", lambda: itr)
+
+    # (the statements payload cache rides _fingerprint_statements — None
+    #  skips it entirely: the honest always-build read for this pin)
+    monkeypatch.setattr(FinancialsService, "_fingerprint_statements",
+                        staticmethod(lambda tk: None))
+    svc = FinancialsService()
+    # periods=1 — the 2023 annual column (the conftest's newest year;
+    # the webui renders columns OLDEST-first, so a 2-period read would
+    # put 2022's 45e9 at [0]).
+    out = svc.statements("33000167000101", period="annual", periods=1)
+    assert out["status"] == "ok"
+    dre_rows = out["statements"]["DRE"]["rows"]
+    by_code = {r["codigo"]: r for r in dre_rows}
+    # the USD row (3.04) rides with valor_brl None → renders "—"
+    assert by_code["3.04"]["values"][0] is None
+    # REAL rows keep their scale-normalized values
+    assert by_code["3.01"]["values"][0] == 50_000_000_000.0
+    # the disclosure note names the foreign currency
+    note = str(out.get("currency_note") or "")
+    assert "USD" in note and "sem conversão disponível" in note
+
+
+def test_v2216_statements_real_only_payload_has_no_note(tmp_path, monkeypatch):
+    """[v2.2.1.16] ITEM 5 — an all-REAL pass carries NO currency_note key
+    (the payload stays byte-identical for the 99.9% case — the ns bump
+    only rebuilds; the shape never grows)."""
+    from core.config import cfg
+    monkeypatch.setattr(cfg, "memory_root", str(tmp_path), raising=False)
+    from webui.services.financials import FinancialsService
+
+    # a REAL-only DB: the financials conftest DB minus the USD row
+    # ([v2.2.1.16] the dir is created first — _make_dfp_db connects to
+    # <dir>/dfp.db and sqlite won't create the parent directory).
+    from tests.skills.cvm.financials.conftest import _make_dfp_db, _make_itr_db
+    (tmp_path / "real").mkdir()
+    dfp, itr = _make_dfp_db(tmp_path / "real"), _make_itr_db(tmp_path / "real")
+    con = sqlite3.connect(str(dfp))
+    con.execute("DELETE FROM contas WHERE moeda = 'USD'")
+    con.commit()
+    con.close()
+
+    def m_dfp(read_only=True):
+        c = sqlite3.connect(f"file:{dfp}?mode=ro" if read_only else str(dfp),
+                            uri=read_only)
+        c.row_factory = sqlite3.Row
+        return c
+
+    def m_itr(read_only=True):
+        c = sqlite3.connect(f"file:{itr}?mode=ro" if read_only else str(itr),
+                            uri=read_only)
+        c.row_factory = sqlite3.Row
+        return c
+
+    monkeypatch.setattr("skills.cvm.financials.fetchers.connect_dfp", m_dfp)
+    monkeypatch.setattr("skills.cvm.financials.fetchers.connect_itr", m_itr)
+    monkeypatch.setattr("data_sources.cvm._db.dfp_db_path", lambda: dfp)
+    monkeypatch.setattr("data_sources.cvm._db.itr_db_path", lambda: itr)
+    monkeypatch.setattr(FinancialsService, "_fingerprint_statements",
+                        staticmethod(lambda tk: None))
+    svc = FinancialsService()
+    out = svc.statements("33000167000101", period="annual", periods=2)
+    assert out["status"] == "ok"
+    assert "currency_note" not in out
+    by_code = {r["codigo"]: r for r in out["statements"]["DRE"]["rows"]}
+    assert "3.04" not in by_code            # the deleted row never rides

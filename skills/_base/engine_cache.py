@@ -177,31 +177,54 @@ def engine_cached(fn: Callable) -> Callable:
             cache[key] = result
 
         # Write to DB cache
+        # [v2.2.1.16] ITEM 1 (dados) — WRITE-BEHIND PER SCOPE: a cold build
+        # issued one set_cached per engine miss — each its own connect +
+        # journal + commit + close under the global cache _lock (O(10²)
+        # cache-DB ops per Financeiro build). Inside a scope the row is
+        # now COLLECTED on the scope's pending buffer and flushed ONCE at
+        # scope exit (set_cached_batch / set_cached_periods_batch — one
+        # transaction). Standalone no-scope calls keep the direct write
+        # (today's behavior), and None values stay never-stored (the
+        # batch applies set_cached's own drop rules at flush time).
         if len(args) >= 2:
             if fn.__name__.endswith("_at") or (len(args) == 2 and not fn.__name__.endswith("_periods")):
                 # at_fn → engine_cache table (REAL value)
                 try:
-                    from data_sources._cache import set_cached
                     company = str(args[0])
                     date = str(args[1])
-                    set_cached(fn.__name__, company, date, result)
+                    if cache is not None:
+                        if result is not None:
+                            cache.setdefault("_pending", []).append(
+                                (fn.__name__, company, date, result))
+                    else:
+                        from data_sources._cache import set_cached
+                        set_cached(fn.__name__, company, date, result)
                 except Exception:
                     pass
             else:
                 # Multi-arg periods_fn → engine_periods table with args_suffix
                 try:
-                    from data_sources._cache import set_cached_periods
                     company = str(args[0])
                     args_suffix = "_".join(str(a) for a in args[1:])
-                    set_cached_periods(fn.__name__, company, result, args_suffix)
+                    if cache is not None:
+                        cache.setdefault("_pending_periods", []).append(
+                            (fn.__name__, company, args_suffix, result))
+                    else:
+                        from data_sources._cache import set_cached_periods
+                        set_cached_periods(fn.__name__, company,
+                                           result, args_suffix)
                 except Exception:
                     pass
         elif len(args) == 1:
             # periods_fn → engine_periods table (JSON-serialized list)
             try:
-                from data_sources._cache import set_cached_periods
                 company = str(args[0])
-                set_cached_periods(fn.__name__, company, result)
+                if cache is not None:
+                    cache.setdefault("_pending_periods", []).append(
+                        (fn.__name__, company, "", result))
+                else:
+                    from data_sources._cache import set_cached_periods
+                    set_cached_periods(fn.__name__, company, result)
             except Exception:
                 pass
 
@@ -220,6 +243,12 @@ class engine_cache_scope:
     returns the cached value instead of re-querying the DB. The cache is
     dropped when the block exits.
 
+    [v2.2.1.16] ITEM 1 (dados) — WRITE-BEHIND: the scope also COLLECTS
+    the DB-cache writes of the block (the (engine, company, date, value)
+    rows every miss produces) and flushes them in ONE transaction at
+    exit — set_cached_batch / set_cached_periods_batch — instead of one
+    connect+commit per miss. See _flush_pending + data_sources/_cache.
+
     REENTRANCY: If a scope is already active (nested compute_all_ratios
     call), the inner call reuses the outer scope's cache instead of
     installing a new one. This prevents the inner call's `__exit__` from
@@ -232,6 +261,7 @@ class engine_cache_scope:
     def __init__(self) -> None:
         self._token = None
         self._owns_scope = False  # True if THIS call installed the scope
+        self._cache_dict: dict | None = None  # [v2.2.1.16] ITEM 1 — the owner's buffer
 
     def __enter__(self) -> "engine_cache_scope":
         # Re-entrancy guard: if a scope is already active, reuse it.
@@ -240,15 +270,44 @@ class engine_cache_scope:
             return self
         # Install a new scope
         self._owns_scope = True
-        self._token = _ENGINE_CACHE.set({})
+        self._cache_dict = {}
+        self._token = _ENGINE_CACHE.set(self._cache_dict)
         return self
 
     def __exit__(self, *exc) -> None:
-        # Only reset if WE installed the scope (re-entrancy guard)
+        # Only reset if WE installed the scope (re-entrancy guard —
+        # ONLY THE OWNER FLUSHES: a nested scope's writes accumulated on
+        # the OUTER scope's dict; flushing here would double-write them
+        # and cut the batch into per-scope pieces again)
         if self._owns_scope and self._token is not None:
             _ENGINE_CACHE.reset(self._token)
             self._token = None
             self._owns_scope = False
+            buffers, self._cache_dict = self._cache_dict, None
+            self._flush_pending(buffers)
+
+    # [v2.2.1.16] ITEM 1 — the write-behind flush: ONE set_cached_batch /
+    # set_cached_periods_batch for everything the scope collected (never
+    # raises — a cache-write failure degrades to no cache, exactly like
+    # the per-row writes it replaces).
+    @staticmethod
+    def _flush_pending(buffers: dict | None) -> None:
+        if not buffers:
+            return
+        pending = buffers.get("_pending")
+        if pending:
+            try:
+                from data_sources._cache import set_cached_batch
+                set_cached_batch(pending)
+            except Exception:
+                pass
+        pending_periods = buffers.get("_pending_periods")
+        if pending_periods:
+            try:
+                from data_sources._cache import set_cached_periods_batch
+                set_cached_periods_batch(pending_periods)
+            except Exception:
+                pass
 
     @property
     def stats(self) -> dict[str, int]:

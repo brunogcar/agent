@@ -36,7 +36,7 @@ Usage:
 
 from __future__ import annotations
 
-from core.br_validator import parse_escala
+from core.br_validator import parse_escala, moeda_is_brl
 from data_sources.cvm._db import connect_dfp, connect_itr
 from data_sources.cvm._bridge import resolve_company
 from skills._base import engine_cached  # [v1.8 F7]
@@ -61,7 +61,7 @@ def _get_dfp_current_assets(company: str) -> dict[str, dict]:
             return {}
         emp_ph = ",".join("?" * len(empresa_ids))
         rows = conn.execute(
-            f"""SELECT c.valor, c.escala, c.descricao, c.data_fim_exerc, e.ano
+            f"""SELECT c.valor, c.escala, c.moeda, c.descricao, c.data_fim_exerc, e.ano
                FROM contas c JOIN empresas e ON c.id_empresa = e.id
                WHERE c.id_empresa IN ({emp_ph})
                  AND c.consolidado = 1
@@ -82,6 +82,12 @@ def _get_dfp_current_assets(company: str) -> dict[str, dict]:
             # the legacy read.
             if r["descricao"] and not desc_matches(
                     r["descricao"], "Ativo Circulante"):
+                continue
+            # [v2.2.1.16] ITEM 5 (dados) — the MOEDA guard: a non-REAL row
+            # is DROPPED (no local FX source exists — a foreign amount
+            # must never enter the engine's TTM/snapshot math as BRL;
+            # the metric reads None → "—" downstream).
+            if not moeda_is_brl(r["moeda"]):
                 continue
             escala = parse_escala(r["escala"])
             valor = float(r["valor"] or 0) * escala
@@ -108,7 +114,7 @@ def _get_itr_current_assets(company: str) -> dict[str, dict]:
             return {}
         emp_ph = ",".join("?" * len(empresa_ids))
         rows = conn.execute(
-            f"""SELECT c.valor, c.escala, c.descricao,
+            f"""SELECT c.valor, c.escala, c.moeda, c.descricao,
                       c.data_fim_exerc, c.meses, e.ano
                FROM contas c JOIN empresas e ON c.id_empresa = e.id
                WHERE c.id_empresa IN ({emp_ph})
@@ -125,6 +131,12 @@ def _get_itr_current_assets(company: str) -> dict[str, dict]:
             # twin — see _get_dfp_current_assets).
             if r["descricao"] and not desc_matches(
                     r["descricao"], "Ativo Circulante"):
+                continue
+            # [v2.2.1.16] ITEM 5 (dados) — the MOEDA guard: a non-REAL row
+            # is DROPPED (no local FX source exists — a foreign amount
+            # must never enter the engine's TTM/snapshot math as BRL;
+            # the metric reads None → "—" downstream).
+            if not moeda_is_brl(r["moeda"]):
                 continue
             escala = parse_escala(r["escala"])
             valor = float(r["valor"] or 0) * escala

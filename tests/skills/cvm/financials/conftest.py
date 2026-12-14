@@ -44,17 +44,28 @@ def _make_dfp_db(tmp_path: Path) -> Path:
         grupo = "BPA" if code.startswith("1") else "BPP" if code.startswith("2") else "DRE" if code.startswith("3") else "DFC_MI" if code.startswith("6") else "DVA"
         conn.execute(
             "INSERT INTO contas (id_empresa, codigo, descricao, grupo, consolidado, "
-            "data_ini_exerc, data_fim_exerc, meses, ordem_exerc, versao, valor, escala) "
-            "VALUES (1, ?, ?, ?, 1, '2023-01-01', '2023-12-31', 12, 'ÚLTIMO', 1, ?, 'MIL')",
+            "data_ini_exerc, data_fim_exerc, meses, ordem_exerc, versao, valor, escala, moeda) "
+            "VALUES (1, ?, ?, ?, 1, '2023-01-01', '2023-12-31', 12, 'ÚLTIMO', 1, ?, 'MIL', 'REAL')",
             (code, f"Account {code}", grupo, val))
+    # [v2.2.1.16] ITEM 5 — the MOEDA fixture row: one 2023 DRE account filed
+    # in USD (3.04 rides KEY_CODES_BY_GRUPO — visible to the complete/
+    # statements fetchers — but feeds NO summary metric nor any red-flag
+    # identity, so the existing value assertions all stand). The guard
+    # pins: REAL rows keep their scale-normalized values; the USD row's
+    # valor_brl reads None with the code disclosed ("moeda": "USD").
+    conn.execute(
+        "INSERT INTO contas (id_empresa, codigo, descricao, grupo, consolidado, "
+        "data_ini_exerc, data_fim_exerc, meses, ordem_exerc, versao, valor, escala, moeda) "
+        "VALUES (1, '3.04', 'Despesas Financeiras (USD)', 'DRE', 1, "
+        "'2023-01-01', '2023-12-31', 12, 'ÚLTIMO', 1, 7000000, 'MIL', 'USD')")
     # 2022 annual values (smaller, for trend)
     vals_2022 = {"1": 90000000, "2.03": 35000000, "3.01": 45000000, "3.11": 10000000}
     for code, val in vals_2022.items():
         grupo = "BPA" if code.startswith("1") else "BPP" if code.startswith("2") else "DRE"
         conn.execute(
             "INSERT INTO contas (id_empresa, codigo, descricao, grupo, consolidado, "
-            "data_ini_exerc, data_fim_exerc, meses, ordem_exerc, versao, valor, escala) "
-            "VALUES (2, ?, ?, ?, 1, '2022-01-01', '2022-12-31', 12, 'ÚLTIMO', 1, ?, 'MIL')",
+            "data_ini_exerc, data_fim_exerc, meses, ordem_exerc, versao, valor, escala, moeda) "
+            "VALUES (2, ?, ?, ?, 1, '2022-01-01', '2022-12-31', 12, 'ÚLTIMO', 1, ?, 'MIL', 'REAL')",
             (code, f"Account {code}", grupo, val))
     conn.commit()
     conn.close()
@@ -90,11 +101,19 @@ def _make_itr_db(tmp_path: Path) -> Path:
             data_ini = "" if is_snapshot else "2023-01-01"
             conn.execute(
                 "INSERT INTO contas (id_empresa, codigo, descricao, grupo, consolidado, "
-                "data_ini_exerc, data_fim_exerc, meses, ordem_exerc, versao, valor, escala) "
-                "VALUES (1, ?, ?, ?, 1, ?, ?, 12, 'ÚLTIMO', 1, ?, 'MIL')",
+                "data_ini_exerc, data_fim_exerc, meses, ordem_exerc, versao, valor, escala, moeda) "
+                "VALUES (1, ?, ?, ?, 1, ?, ?, 12, 'ÚLTIMO', 1, ?, 'MIL', 'REAL')",
                 (code, f"Account {code}", grupo, data_ini, date_end, val))
     # Fix: meses should match the quarter, not always 12
     # Actually the _ensure_schema sets meses via the INSERT. Let me fix.
+    # [v2.2.1.16] ITEM 5 — COMMIT before the close: the empresas row (and
+    # the first contas batch) lived in an UNCOMMITTED transaction that the
+    # close() rolled back — itr.db shipped with contas but NO empresas row,
+    # so resolve_company() returned [] on every ITR connection and the
+    # quarterly modes silently ran ITR-less (the 4T-only quarters the old
+    # tolerant assertions never noticed). The commit lands the empresa
+    # row; the re-do below replaces the contas with correct meses.
+    conn.commit()
     conn.close()
     # Re-do with correct meses
     conn = sqlite3.connect(str(db_path))
@@ -108,8 +127,8 @@ def _make_itr_db(tmp_path: Path) -> Path:
             data_ini = "" if is_snapshot else "2023-01-01"
             conn.execute(
                 "INSERT INTO contas (id_empresa, codigo, descricao, grupo, consolidado, "
-                "data_ini_exerc, data_fim_exerc, meses, ordem_exerc, versao, valor, escala) "
-                "VALUES (1, ?, ?, ?, 1, ?, ?, ?, 'ÚLTIMO', 1, ?, 'MIL')",
+                "data_ini_exerc, data_fim_exerc, meses, ordem_exerc, versao, valor, escala, moeda) "
+                "VALUES (1, ?, ?, ?, 1, ?, ?, ?, 'ÚLTIMO', 1, ?, 'MIL', 'REAL')",
                 (code, f"Account {code}", grupo, data_ini, date_end, meses, val))
     conn.commit()
     conn.close()

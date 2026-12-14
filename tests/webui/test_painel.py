@@ -1404,12 +1404,20 @@ def test_v210_grid_seed_migrates_the_legacy_lists(tmp_path, monkeypatch):
         ("alert:div_heat", "alert", "medium"),
         ("alert:port", "alert", "medium"),
         ("alert:watch", "alert", "medium"),
+        # [v2.2.1.16] THE USER'S MACRO WIDGET joins the ⚠️ band
+        # (the curated twelve — the catalog's own order, right after
+        # the price alerts)
+        ("alert:macro", "alert", "medium"),
         # [v2.1.13] the round's three cards (cash calendar · market
         # rules · insider cluster-buy)
         ("alert:cash", "alert", "medium"),
         ("alert:market", "alert", "medium"),
         ("alert:insider_cluster", "alert", "medium"),
         ("alert:div_stopped", "alert", "medium"),
+        # [v2.2.1.16] the roadmap pair joins the ⚠️ band after the
+        # stopped-payers card: the DPA-cut rule + the results radar.
+        ("alert:div_cut", "alert", "medium"),
+        ("alert:results", "alert", "medium"),
     ]
     # [v2.1.1 · the ratio rework] the seed rides UNPLACED (row/col 0 =
     # never placed): the client flows the flat order at the LIVE column
@@ -1427,15 +1435,16 @@ def test_v210_grid_seed_migrates_the_legacy_lists(tmp_path, monkeypatch):
     # insider_cluster) — [v2.1.15] deepseek 1: the three seed at THREE
     # row units (the 2-unit default scrolled them inside their cell —
     # cash is a 30-day calendar and insider_cluster a per-week list).
-    # [v2.2.1.12] 15 entries (proj12 retired)
+    # [v2.2.1.12] 15 entries (proj12 retired) — [v2.2.1.16]
+# 18 (the macro widget + the div_cut/results pair join the ⚠️ band)
     assert [(e["row"], e["col"]) for e in lay] == [
         (0, 0), (0, 0), (0, 0), (0, 0), (0, 0), (0, 0),
         (0, 0), (0, 0), (0, 0), (0, 0), (0, 0), (0, 0),
-        (0, 0), (0, 0), (0, 0)]
+        (0, 0), (0, 0), (0, 0), (0, 0), (0, 0), (0, 0)]
     # [v2.2.1.12] port rides 4 (the account select + the 2-col ×
     # 3-line KPI grid — the user's "2 col, 4 lines" fit)
     assert [e["height"] for e in lay] == [
-        1, 1, 3, 4.5, 4.5, 3, 3, 4, 3, 4, 2, 3, 3, 3, 2]
+        1, 1, 3, 4.5, 4.5, 3, 3, 4, 3, 4, 2, 3, 3, 3, 3, 2, 2, 2]
     # the alert family rides the payload (the two proventos cards
     # seed in, their empty states render in this isolated fixture —
     # offline + shared, no network ever on the grid path) + the
@@ -1443,16 +1452,23 @@ def test_v210_grid_seed_migrates_the_legacy_lists(tmp_path, monkeypatch):
     # + catalog
     assert [c["key"] for c in out["alert_cards"]] == [
         "prov_last", "prov", "sim", "div_heat", "port",
-        "watch", "cash", "market", "insider_cluster", "div_stopped"]
+        "watch", "macro", "cash", "market", "insider_cluster",
+        "div_stopped", "div_cut", "results"]
     assert out["alert_catalog"] == [
         # [v2.2.1.8] the unification — the widget reads the ⚠️ Alertas
         # de preço store (every alert, not the ⭐ targets)
         {"key": "watch", "title": "⚠️ Alertas de preço"},
+        # [v2.2.1.16] the user's macro widget joins the ⚠️ family
+        {"key": "macro", "title": "📊 Indicadores macro"},
         {"key": "cash", "title": "📅 Caixa — próximos 30 dias"},
         {"key": "market", "title": "🌐 Alertas de mercado"},
         {"key": "insider_cluster",
          "title": "🏢 Registros de compra (insiders)"},
-        {"key": "div_stopped", "title": "⚠️ Proventos que pararam"}]
+        {"key": "div_stopped", "title": "⚠️ Proventos que pararam"},
+        # [v2.2.1.16] the roadmap pair — the DPA-cut rule + the
+        # results radar (the ⚠️ family's own new cards)
+        {"key": "div_cut", "title": "⚠️ Corte de dividendo"},
+        {"key": "results", "title": "📡 Radar de resultados"}]
     # [v2.2.1.12] the 💼 CARTEIRA family's own catalog — the manager's
     # new subtab lists the five carteira widgets (the user's own
     # order).
@@ -1504,7 +1520,8 @@ def test_v219_retired_alert_widgets_leave_the_grid(tmp_path, monkeypatch):
     # [v2.2.1.12] the 💼 family split — the five carteira cards left
     # the ⚠️ catalog (their own cart_catalog) and proj12 retired.
     assert [c["key"] for c in out["alert_catalog"]] == [
-        "watch", "cash", "market", "insider_cluster", "div_stopped"]
+        "watch", "macro", "cash", "market", "insider_cluster",
+        "div_stopped", "div_cut", "results"]
     assert [c["key"] for c in out["cart_catalog"]] == [
         "prov_last", "prov", "sim", "div_heat", "port"]
     assert all(c["key"] not in ("darfs", "dfp", "dfp_last")
@@ -1609,7 +1626,12 @@ def test_v210_saved_layout_drives_the_widgets(tmp_path, monkeypatch):
     svc._kpis = _fake_kpis
     out = svc._compute()
     # the macro slice drives the KPI build (the unknown key dropped)
-    assert got["macro"] == ["tr"]
+    # [v2.2.1.16] THE MACRO WIDGET'S KEYS JOIN THE SAME PASS — the
+    # call carries the layout's own macro slice + the widget's twelve
+    # (independent of the individual visibility, one family read).
+    assert got["macro"][0] == "tr"
+    assert got["macro"] == ["tr"] + [
+        k for k in homemod._MACRO_WIDGET_KEYS if k != "tr"]
     # the layout keeps the saved entries (widths + coordinates), the
     # unknown ids gone
     assert [(e["id"], e["width"], e["row"], e["col"]) for e in out["layout"]] == [
@@ -3375,11 +3397,350 @@ class TestV21155StarCards:
         assert keys == ["prov_last", "prov", "sim", "div_heat", "port"]
         assert "sim" in keys
         assert homemod._ALERT_KEY_HEIGHT.get("sim") == 4
-        # the ⚠️ family keeps the five avisos
+        # the ⚠️ family keeps the five avisos + [v2.2.1.16] the
+        # roadmap pair (div_cut · results)
         assert [k for k, _t in homemod._ALERT_CATALOG] == [
-            "watch", "cash", "market", "insider_cluster", "div_stopped"]
+            "watch", "macro", "cash", "market", "insider_cluster",
+            "div_stopped", "div_cut", "results"]
         # proj12 left BOTH catalogs (the user's "remove widget Renda
         # projetada 12m")
         assert "proj12" not in keys
         assert all(k != "proj12" for k, _t in homemod._ALERT_CATALOG)
         assert homemod._ALERT_KEY_HEIGHT.get("port") == 4
+
+
+# ════════════════════════════════════════════════════════════════════════════
+# [v2.2.1.16] THE USER'S UI ROUND — the ⚠️Avisos macro widget (the curated
+# twelve, 3-per-row), the composite's retirement (pinned in
+# test_static_assets) and the widget's own payload contract.
+# ════════════════════════════════════════════════════════════════════════════
+
+class TestTheV2216MacroWidget:
+    """The ⚠️Avisos family's own curated macro read — the user's ask,
+    delivered as a WIDGET (not a composite of the individual KPI cards,
+    which render individually again)."""
+
+    def test_the_widget_groups_the_twelve(self, tmp_path, monkeypatch):
+        """The builder groups the payload's own kpi reads into the four
+        family rows — TR · Meta Selic · Selic mercado 12m, then the
+        IPCA · IGP-M · INPC families as their mês · 12m · ano rows.
+        Every cell is the SAME read the individual card would carry
+        (value, tooltip, delta, chip); a KPI the pass didn't answer
+        still owns its cell (the honest "—")."""
+        from tests.webui.conftest import _isolated_settings
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+        homemod._WIDGET_KPIS[:] = [
+            {"key": "tr", "label": "TR", "value": "0,1704",
+             "tooltip": "a tooltip", "delta": {"text": "+0,0001",
+                                               "dir": 1}},
+            {"key": "meta_selic", "label": "Meta Selic", "value":
+             "10,50"},
+            {"key": "selic_mercado_12m", "label": "Selic mercado (12m)",
+             "value": "10,12", "chip": {"text": "juros"}},
+            {"key": "ipca_mes", "label": "IPCA (mês)", "value": "0,42"},
+        ]
+        card = homemod.HomeService._macro_widget_card()
+        assert card["key"] == "macro"
+        assert card["title"] == "📊 Indicadores macro"
+        rows = card["rows"]
+        assert len(rows) == 4
+        assert [c["label"] for c in rows[0]] == ["TR", "Meta Selic",
+                                                 "Selic mercado (12m)"]
+        assert rows[0][0]["value"] == "0,1704"
+        assert rows[0][0]["tooltip"] == "a tooltip"
+        assert rows[0][0]["delta"]["dir"] == 1
+        assert rows[0][2]["chip"] == {"text": "juros"}
+        # the second row: IPCA (mês) answered, the 12m/ano honest "—"
+        assert [c["label"] for c in rows[1]] == [
+            "IPCA (mês)", "IPCA (12m)", "IPCA (ano)"]
+        assert rows[1][0]["value"] == "0,42"
+        assert rows[1][1]["value"] == "—"
+        assert rows[1][2]["value"] == "—"
+        # the IGP-M/INPC rows stand whole too (their honest gaps)
+        assert len(rows[2]) == 3 and len(rows[3]) == 3
+        assert all(c["value"] == "—" for c in rows[2])
+
+    def test_the_widget_key_in_the_catalog_and_heights(self):
+        import webui.services.home as homemod
+        assert ("macro", "📊 Indicadores macro") in homemod._ALERT_CATALOG
+        # the ⚠️ family order — the widget right after the price alerts
+        assert [k for k, _t in homemod._ALERT_CATALOG][:3] == [
+            "watch", "macro", "cash"]
+        assert homemod._ALERT_KEY_HEIGHT.get("macro") == 3
+        assert ("macro", "📊 Indicadores macro") in homemod._all_alert_keys()
+        # the widget is an avisos key, NEVER a macro-family mutation:
+        # the individual KPI family still seeds small × 1
+        assert homemod._ROW_HEIGHT["macro"] == 1
+
+    def test_the_widget_reads_the_same_pass(self, tmp_path, monkeypatch):
+        """_compute unions the widget's twelve into the ONE _kpis call
+        (the individual macro slice first — the user's own order — then
+        the widget's keys the slice missed); the stash the builder
+        reads is that same pass's output, never a second read."""
+        from tests.webui.conftest import _isolated_settings
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+        monkeypatch.setattr(homemod, "_market_snapshot", _snap_fixture)
+        monkeypatch.setattr(homemod, "_query_index",
+                            lambda code: {"status": "error"})
+        from webui.services.settings import settings_service
+        assert settings_service().update({
+            "home.kpis": ["usd_brl"],
+        })["ok"]
+        got: dict = {}
+
+        def _fake_kpis(keys=None):
+            got["keys"] = list(keys)
+            return ([{"key": k, "label": k, "value": "1"} for k in keys],
+                    None, None, None)
+
+        svc = homemod.HomeService()
+        svc._kpis = _fake_kpis
+        out = svc._compute()
+        assert got["keys"][0] == "usd_brl"
+        assert got["keys"][1:] == [
+            k for k in homemod._MACRO_WIDGET_KEYS if k != "usd_brl"]
+        # the widget rides the alert family's payload with its rows
+        macro_card = next((c for c in out["alert_cards"]
+                           if c["key"] == "macro"), None)
+        assert macro_card is not None
+        assert len(macro_card["rows"]) == 4
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# [v2.2.1.16] THE ROADMAP PAIR — the ⚠️ Corte de dividendo rule (the DPA-cut
+# flag on held tickers) + the 📡 Radar de resultados (the DFP pair's Δ reads).
+# ═══════════════════════════════════════════════════════════════════════════════
+
+class TestTheV2216DivCutCard:
+    """⚠️ Corte de dividendo — the held payer whose LATEST income event
+    landed ≥30% below the mean of the trailing 4 (the split-adjusted
+    rate_adj basis: a desdobramento never fires a false cut)."""
+
+    def _events(self, rates, start="2026-01-10", step_days=90,
+                tkey="div"):
+        """Five canonical income events (ASC event-date order — the
+        order events_for owns), one per rate in `rates`."""
+        from datetime import date, timedelta
+        base = date.fromisoformat(start)
+        out = []
+        for i, r in enumerate(rates):
+            ex = (base + timedelta(days=step_days * i)).isoformat()
+            out.append({"type_key": tkey, "rate": r, "rate_adj": r,
+                       "ex_date": ex, "pay_date": ex,
+                       "event_date": ex, "future": False,
+                       "source": "b3"})
+        return out
+
+    def _card(self, homemod, monkeypatch, by_ticker):
+        monkeypatch.setattr(homemod, "_proventos_service",
+                            lambda: _FixedEventsSvc(by_ticker))
+        monkeypatch.setattr(homemod.HomeService, "_held_tickers",
+                            staticmethod(lambda: set(by_ticker)),
+                            raising=False)
+        return homemod.HomeService._div_cut_card()
+
+    def test_a_cut_fires_with_the_right_numbers(self, tmp_path,
+                                                monkeypatch):
+        """[1.0, 1.0, 1.0, 1.0] then 0.5 — a 50% cut: the row fires
+        with the latest DPA, the pct and the window size; the deeper
+        cut sorts first (the severity order)."""
+        from tests.webui.conftest import _isolated_settings
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+        # a non-income event must NEVER join the average (a
+        # restituição is not a payment cut)
+        rest = {"type_key": "rest", "rate": 10.0, "rate_adj": 10.0,
+                "ex_date": "2026-01-05", "pay_date": "2026-01-05",
+                "event_date": "2026-01-05", "future": False,
+                "source": "b3"}
+        card = self._card(homemod, monkeypatch, {
+            # PETR4: 1.0 ×4 then 0.5 → 50% below the mean
+            "PETR4": [rest] + self._events([1.0, 1.0, 1.0, 1.0, 0.5]),
+            # VALE3: 2.0 ×4 then 0.8 → 60% below (the deeper cut)
+            "VALE3": self._events([2.0, 2.0, 2.0, 2.0, 0.8])})
+        assert card["key"] == "div_cut"
+        assert card["title"] == "⚠️ Corte de dividendo"
+        assert card["items"], "the 30% cut should fire"
+        # the deeper cut first (the severity sort)
+        assert [it["code"] for it in card["items"]] == ["VALE3", "PETR4"]
+        vale, petr = card["items"]
+        assert vale["flag"] == "🪓"
+        assert vale["value_br"] == "R$ 0,8000"      # the latest DPA
+        assert vale["due_br"] == "60% abaixo da média · 4 eventos"
+        assert petr["value_br"] == "R$ 0,5000"
+        assert petr["due_br"] == "50% abaixo da média · 4 eventos"
+
+    def test_a_20pct_dip_does_not_fire(self, tmp_path, monkeypatch):
+        """A 20% dip is noise, not a cut — the 30% threshold owns the
+        rule (X = 30%, documented on _DIV_CUT_THRESHOLD)."""
+        from tests.webui.conftest import _isolated_settings
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+        card = self._card(homemod, monkeypatch, {
+            "PETR4": self._events([1.0, 1.0, 1.0, 1.0, 0.8])})
+        assert card["items"] == []
+        assert card["empty"] == ("Nenhum corte — os pagadores do book "
+                                "mantêm o ritmo")
+        # and a short history (< 1+4 income events) never reads
+        card = self._card(homemod, monkeypatch, {
+            "PETR4": self._events([1.0, 1.0, 1.0, 0.1])})
+        assert card["items"] == []
+
+    def test_a_split_never_fires_a_false_cut(self, tmp_path,
+                                             monkeypatch):
+        """The SPLIT-ADJUSTED basis is the contract: the RAW rate
+        halves after a 2:1 split while rate_adj stays whole — the
+        comparison rides rate_adj (the unification's current-share
+        basis), so a desdobramento never acende the corte."""
+        from tests.webui.conftest import _isolated_settings
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+        # raw rates halve at the last event (the split), rate_adj is
+        # whole across the whole chain
+        evs = self._events([2.0, 2.0, 2.0, 2.0, 1.0])
+        for e, raw in zip(evs, [2.0, 2.0, 2.0, 2.0, 1.0]):
+            e["rate"] = raw
+            e["rate_adj"] = 1.0            # the split-adjusted basis
+        card = self._card(homemod, monkeypatch, {"PETR4": evs})
+        assert card["items"] == []
+
+    def test_a_broken_held_read_raises_the_honest_error(self, tmp_path,
+                                                        monkeypatch):
+        """The error contract the ⚠️ siblings own: a broken
+        held-tickers read RAISES into the dispatcher's per-card net
+        (the honest failed card), never a fake empty."""
+        from tests.webui.conftest import _isolated_settings
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+
+        def _boom():
+            raise RuntimeError("book store broken")
+
+        monkeypatch.setattr(homemod.HomeService, "_held_tickers",
+                            staticmethod(_boom), raising=False)
+        import pytest
+        with pytest.raises(RuntimeError):
+            homemod.HomeService._div_cut_card()
+
+    def test_the_catalog_entry_and_height_pin(self, tmp_path,
+                                                monkeypatch):
+        import webui.services.home as homemod
+        assert ("div_cut", "⚠️ Corte de dividendo") \
+            in homemod._ALERT_CATALOG
+        # after div_stopped — the ⚠️ proventos family's own tail order
+        keys = [k for k, _t in homemod._ALERT_CATALOG]
+        assert keys.index("div_cut") == keys.index("div_stopped") + 1
+        assert homemod._ALERT_KEY_HEIGHT.get("div_cut") == 2
+        assert ("div_cut", "⚠️ Corte de dividendo") \
+            in homemod._all_alert_keys()
+        # the DISPATCH registration — _alert_cards' builders dict owns
+        # the key (a missing registration would render the honest
+        # error card, never this card's empty)
+        from tests.webui.conftest import _isolated_settings
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+        monkeypatch.setattr(homemod, "_proventos_service",
+                            lambda: _FixedEventsSvc({}))
+        monkeypatch.setattr(homemod.HomeService, "_held_tickers",
+                            staticmethod(lambda: set()), raising=False)
+        cards = homemod.HomeService._alert_cards({"div_cut"})
+        assert [c["key"] for c in cards] == ["div_cut"]
+        assert cards[0]["items"] == []
+
+
+class TestTheV2216RadarCard:
+    """📡 Radar de resultados — each held ticker's latest annual DFP
+    pair auto-compared (Δ receita % · Δ margem pp), flagged on a NEW
+    period (~90 days) OR a big move (±15% / ±5pp). The financials
+    read is the ONE seam _radar_financials — monkeypatched here."""
+
+    def _card(self, homemod, monkeypatch, by_ticker):
+        monkeypatch.setattr(
+            homemod.HomeService, "_radar_financials",
+            staticmethod(lambda tk: by_ticker.get(tk)), raising=False)
+        monkeypatch.setattr(homemod.HomeService, "_held_tickers",
+                            staticmethod(lambda: set(by_ticker)),
+                            raising=False)
+        return homemod.HomeService._radar_card()
+
+    def _today(self):
+        from webui.ports import brazil_now
+        try:
+            return brazil_now().date()
+        except Exception:
+            from datetime import date
+            return date.today()
+
+    def test_a_new_period_with_big_delta_fires(self, tmp_path,
+                                               monkeypatch):
+        """A fresh DFP (data_fim within the 90-day window) + a big
+        receita move fires with the exact numbers — and the big-move-
+        only branch (an OLD period, ±15% receita) fires too."""
+        from datetime import timedelta
+        from tests.webui.conftest import _isolated_settings
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+        fim = (self._today() - timedelta(days=30)).isoformat()
+        old = (self._today() - timedelta(days=400)).isoformat()
+        card = self._card(homemod, monkeypatch, {
+            # the new filing: receita 100→200 (+100%), margem 10%→15%
+            "PETR4": {"periods": [
+                {"period": "2025", "data_fim_exerc": fim,
+                 "receita": 200.0, "lucro": 30.0},
+                {"period": "2024", "data_fim_exerc": old,
+                 "receita": 100.0, "lucro": 10.0}]},
+            # the big-move-only branch: OLD period, receita +20%
+            "VALE3": {"periods": [
+                {"period": "2025", "data_fim_exerc": old,
+                 "receita": 120.0, "lucro": 12.0},
+                {"period": "2024", "data_fim_exerc": old,
+                 "receita": 100.0, "lucro": 10.0}]},
+            # no resolvable financials → simply doesn't row
+            "UGPA3": None})
+        assert card["key"] == "results"
+        assert card["title"] == "📡 Radar de resultados"
+        assert [it["code"] for it in card["items"]] == ["PETR4",
+                                                        "VALE3"]
+        petr, vale = card["items"]
+        # the new period leads the sort (0 before 1)
+        assert petr["flag"] == "📡"
+        assert petr["new_period"] is True
+        assert petr["value_br"] == "+100,0% receita"
+        assert petr["due_br"] == "Δ margem +5,0pp · 2024→2025"
+        # the big-move branch: new_period False, ±15% receita fires
+        assert vale["new_period"] is False
+        assert vale["value_br"] == "+20,0% receita"
+        assert vale["due_br"] == "Δ margem +0,0pp · 2024→2025"
+
+    def test_no_change_reads_the_honest_empty(self, tmp_path,
+                                              monkeypatch):
+        """A quiet pair (+2% receita, margem flat, periods long filed)
+        never flags — the honest empty owns the card."""
+        from datetime import timedelta
+        from tests.webui.conftest import _isolated_settings
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+        old = (self._today() - timedelta(days=400)).isoformat()
+        card = self._card(homemod, monkeypatch, {
+            "PETR4": {"periods": [
+                {"period": "2025", "data_fim_exerc": old,
+                 "receita": 102.0, "lucro": 10.2},
+                {"period": "2024", "data_fim_exerc": old,
+                 "receita": 100.0, "lucro": 10.0}]}})
+        assert card["items"] == []
+        assert card["empty"] == ("Nenhuma demonstração nova no radar — "
+                                 "os resultados do book seguem sem "
+                                 "surpresa")
+
+    def test_the_catalog_entry_and_height_pin(self, tmp_path,
+                                              monkeypatch):
+        import webui.services.home as homemod
+        assert ("results", "📡 Radar de resultados") \
+            in homemod._ALERT_CATALOG
+        keys = [k for k, _t in homemod._ALERT_CATALOG]
+        assert keys.index("results") == keys.index("div_cut") + 1
+        assert homemod._ALERT_KEY_HEIGHT.get("results") == 2
+        assert ("results", "📡 Radar de resultados") \
+            in homemod._all_alert_keys()
+        # the DISPATCH registration — _alert_cards' builders dict owns
+        # the key
+        from tests.webui.conftest import _isolated_settings
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+        monkeypatch.setattr(homemod.HomeService, "_held_tickers",
+                            staticmethod(lambda: set()), raising=False)
+        cards = homemod.HomeService._alert_cards({"results"})
+        assert [c["key"] for c in cards] == ["results"]
+        assert cards[0]["items"] == []

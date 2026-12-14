@@ -455,11 +455,24 @@ def test_pick_class_row_reads_the_full_suffix():
 
 
 def test_cvm_engine_pick_class_row_matches_the_proventos_rule():
-    from skills.cvm.calculations.engines.dividends import _pick_class_row
+    """[v2.2.1.16] the UNIFICATION pin: the engine's _pick_class_row IS
+    the ProventosService's own (the ONE rule — the class lane lives in
+    the canonical builder both ride); the ...11 unit now reads the
+    COMBINED ON+PN row (rate_on + rate_pn — the old engine's max()
+    fallback is retired: the roadmap's P1).
+    """
+    from skills.cvm.calculations.engines import dividends as _div
+    from webui.services.proventos import ProventosService
     rows = _cls_rows()
-    assert _pick_class_row(rows, "PETR3") is rows[0]
-    assert _pick_class_row(rows, "KLBN7") is rows[1]      # PNC — was ON
-    assert _pick_class_row(rows, "PETR11") is rows[2]      # unit — was ON
+    # ...11 = UNIT with an OR+PR pair and no UN row → the COMBINED row
+    # (1,00 ON + 2,00 PN = 3,00 per unit — the ON+PN combine, NOT max)
+    assert _div._pick_class_row(rows, "PETR3") is rows[0]
+    assert _div._pick_class_row(rows, "KLBN7") is rows[1]      # PNC — was ON
+    combined = _div._pick_class_row(rows, "PETR11")
+    assert combined["rate"] == pytest.approx(3.0)
+    assert combined["unit_composed"] is True
+    # the class attribute IS the engine's function (ONE implementation)
+    assert ProventosService._pick_class_row is _div._pick_class_row
 
 
 # ── the TTM window is bounded BOTH ways (the v2.0.8 round) ───────────────────
@@ -1226,11 +1239,17 @@ def test_dpa_ddm_merge_and_dedupe(div_root):
 
 
 def test_dpa_periods_cover_merged_sources(div_root):
+    """[v2.2.1.16] the periods ride the EX-ANCHOR dates (data com / the
+    DDM ex-date — the documented TTM basis): the DPA step function
+    changes when an event's ANCHOR crosses the trailing window, not
+    when its payment lands (the old payment-preferred dates 2024-03-01 /
+    2025-03-01 are the OLD basis's artifact).
+    """
     from skills.cvm.calculations.engines.dividends import dividends_periods
     dates = [p["date"] for p in dividends_periods("DUAL4")]
-    # B3 event dates (payment-preferred) + the DDM-only ex date
-    assert "2024-03-01" in dates and "2025-03-01" in dates
-    assert "2026-01-15" in dates
+    # the events' own anchors: B3 data com (2024-02-01, 2025-02-01) +
+    # the DDM-only ex date — and NOTHING else (E4 stays a duplicate).
+    assert dates == ["2024-02-01", "2025-02-01", "2026-01-15"]
 
 
 def test_dpa_no_data_returns_none(div_root):

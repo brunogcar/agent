@@ -137,6 +137,7 @@ is a launcher).
 from __future__ import annotations
 
 import json
+import math
 import sqlite3
 import sys
 import threading
@@ -641,7 +642,21 @@ _ALERT_KEY_HEIGHT = {"prov": 3, "prov_last": 3, "div_heat": 3,
                      # the KPI/total reads ride 4 units on a fresh
                      # grid (the interactive pair the carteira's own
                      # panel section carries).
-                     "sim": 4}
+                     "sim": 4,
+                     # [v2.2.1.16] THE USER'S MACRO WIDGET — the four
+                     # family rows (TR · juros · IPCA · IGP-M · INPC)
+                     # with their three-per-row compact cells read
+                     # whole at 3 units, no scroll.
+                     "macro": 3,
+                     # [v2.2.1.16] THE DPA-CUT RULE (the painel item):
+                     # a handful of one-line rows (the latest DPA vs
+                     # the trailing 4 average) — the compact 2-unit
+                     # strip the watch/stopped pair wears.
+                     "div_cut": 2,
+                     # [v2.2.1.16] THE RESULTS RADAR (the painel item):
+                     # one-line rows (Δ receita / Δ margem per held
+                     # ticker) — the same compact 2-unit strip.
+                     "results": 2}
 
 
 def _valid_width(width: Any) -> Any:
@@ -714,10 +729,29 @@ def _width_span(width: Any, cols: int) -> int:
 # user's "remove widget Renda projetada 12m").
 _ALERT_CATALOG: list[tuple[str, str]] = [
     ("watch", "⚠️ Alertas de preço"),
+    # [v2.2.1.16] THE USER'S MACRO WIDGET — the curated twelve the
+    # user named (TR · Meta Selic · Selic mercado 12m + the IPCA /
+    # IGP-M / INPC families — mês · 12m · ano), a 2-col ⚠️Avisos
+    # widget whose rows carry THREE indicators each. The 📈 KPIs
+    # macro family KEEPS its individual cards (the composite the
+    # user hated is gone): the widget is an ADDITION, not a
+    # replacement — both coexist.
+    ("macro", "📊 Indicadores macro"),
     ("cash", "📅 Caixa — próximos 30 dias"),
     ("market", "🌐 Alertas de mercado"),
     ("insider_cluster", "🏢 Registros de compra (insiders)"),
     ("div_stopped", "⚠️ Proventos que pararam"),
+    # [v2.2.1.16] THE DPA-CUT RULE (the roadmap's painel item): the
+    # held payer whose latest DPA landed ≥30% below its trailing
+    # 4-event average — "seu pagador cortou o dividendo". Reads the
+    # SPLIT-ADJUSTED rate (rate_adj — the v2.2.1.16 unification's
+    # current-share basis), so a split never fires a false cut.
+    ("div_cut", "⚠️ Corte de dividendo"),
+    # [v2.2.1.16] THE RESULTS RADAR (the roadmap's painel item): each
+    # held ticker's latest annual DFP pair auto-compared — Δ receita +
+    # Δ margem, flagged when the period is NEW (~90 days) or the move
+    # is large (±15% receita / ±5pp margem).
+    ("results", "📡 Radar de resultados"),
 ]
 # the 💼 Carteira manager family (the user's own order): the two
 # proventos cards, the 🧪 what-if widget, the 🔥 heatmap and the 💼
@@ -739,6 +773,29 @@ def _all_alert_keys() -> list[tuple[str, str]]:
     family leads (the manager's own subtab order — the seed band and
     the dispatch walk it first)."""
     return _CART_CATALOG + _ALERT_CATALOG
+
+
+# [v2.2.1.16] THE USER'S MACRO WIDGET — the curated twelve, in the
+# user's own grouping: the TR · Meta Selic · Selic mercado 12m trio
+# first, then the three inflation families (IPCA · IGP-M · INPC) each
+# as its mês · 12m · ano row. The widget reads the SAME KPI machinery
+# the individual cards do (one _kpis pass per payload — see _compute),
+# so every cell carries the same honest value, tooltip and delta the
+# card would; the widget never re-reads a source the payload already
+# read.
+_MACRO_WIDGET_ROWS: tuple[tuple[str, ...], ...] = (
+    ("tr", "meta_selic", "selic_mercado_12m"),
+    ("ipca_mes", "ipca_12m", "ipca_ano"),
+    ("igpm_mes", "igpm_12m", "igpm_ano"),
+    ("inpc_mes", "inpc_12m", "inpc_ano"),
+)
+_MACRO_WIDGET_KEYS: list[str] = [
+    k for row in _MACRO_WIDGET_ROWS for k in row]
+_MACRO_WIDGET_KEY_SET = frozenset(_MACRO_WIDGET_KEYS)
+# the stash the builder reads (filled by _compute the moment the kpis
+# land — the alert cards build AFTER it; a builder without a stash
+# answers its honest empty, never a stale read from another payload).
+_WIDGET_KPIS: list[dict[str, Any]] = []
 
 
 def _date_desc_key(iso: str) -> str:
@@ -840,6 +897,10 @@ def _layout_setting() -> list[dict[str, Any]]:
         # {rows: N} today (the ranking card's own row count; more
         # selectors can join). Validated here at the read boundary so a
         # hand-edited opts never reaches a renderer.
+        # [v2.2.1.16] the {fit: 1} vocabulary LEFT with the macro
+        # composite it served (the user's revert — no fit migration
+        # exists anymore; a stale hand-edited fit key drops silently
+        # again, the pre-v2.2.1.15 contract).
         opts_out: dict[str, Any] = {}
         raw_opts = e.get("opts")
         if isinstance(raw_opts, dict):
@@ -2689,6 +2750,11 @@ class HomeService:
             "prov": HomeService._prov_alert_card,
             "prov_last": HomeService._prov_last_card,
             "watch": HomeService._price_alert_card,
+            # [v2.2.1.16] THE USER'S MACRO WIDGET — the curated twelve
+            # (TR · Meta Selic · Selic mercado 12m + the IPCA/IGP-M/
+            # INPC families) as a ⚠️Avisos card; reads the stash
+            # _compute filled from the payload's own _kpis pass.
+            "macro": HomeService._macro_widget_card,
             # [v2.1.13] the round's three cards: the 30-day cash
             # calendar, the market-threshold rules (a family SEPARATE
             # from the ⭐) and the insider cluster-buy read (REGISTROS
@@ -2697,6 +2763,14 @@ class HomeService:
             "market": HomeService._market_alert_card,
             "insider_cluster": HomeService._insider_cluster_card,
             "div_stopped": HomeService._div_stopped_card,
+            # [v2.2.1.16] THE DPA-CUT RULE — the held payer whose latest
+            # DPA landed ≥30% below the trailing 4-event average (the
+            # split-adjusted basis — see _div_cut_card).
+            "div_cut": HomeService._div_cut_card,
+            # [v2.2.1.16] THE RESULTS RADAR — the held tickers' latest
+            # annual DFP pair auto-compared (Δ receita + Δ margem —
+            # see _radar_card).
+            "results": HomeService._radar_card,
             "div_heat": HomeService._div_heat_card,
             "port": HomeService._portfolio_card,
             # [v2.2.0.13] the what-if widget (the interactive client
@@ -3947,6 +4021,64 @@ class HomeService:
         return card
 
     @staticmethod
+    def _macro_widget_card() -> dict[str, Any]:
+        """[v2.2.1.16] THE USER'S MACRO WIDGET — the ⚠️Avisos family's
+        curated read: the twelve indicators the user named, grouped in
+        four rows of THREE (TR · Meta Selic · Selic mercado 12m, then
+        the IPCA · IGP-M · INPC families as their mês · 12m · ano
+        rows). Every cell is the SAME read the individual KPI card
+        would show — value, tooltip, delta, the degradation honesty
+        (a source that's down renders its "—" with its own why) — the
+        builder only GROUPS; it never re-reads (the stash comes from
+        the payload's own _kpis pass). The client renders it in the
+        purpose-built 2-col widget shape (three cells per row, the
+        smaller fonts), NOT the individual-card grid."""
+        card: dict[str, Any] = {
+            "key": "macro",
+            "title": "📊 Indicadores macro",
+            "subtitle": ("TR · juros · inflação — as 12 leituras-chave "
+                         "(3 por linha)"),
+            "href": "/webui/macro",
+            "tooltip": ("Os mesmos KPIs da página Macro, lidos na mesma "
+                        "passada do payload — o widget reúne os doze "
+                        "que importam para a renda: TR e juros na "
+                        "primeira linha, as três famílias de inflação "
+                        "depois (mês · 12m · ano)."),
+            "rows": [],
+            "empty": ("Nenhuma leitura macro disponível — sincronize as "
+                      "fontes (sgs · ddm) na página Sincronização."),
+        }
+        by_key: dict[str, dict[str, Any]] = {
+            str(k.get("key") or ""): k for k in _WIDGET_KPIS}
+        rows: list[list[dict[str, Any]]] = []
+        for row in _MACRO_WIDGET_ROWS:
+            cells: list[dict[str, Any]] = []
+            for key in row:
+                k = by_key.get(key)
+                if not k:
+                    # the honest gap: a KPI the pass didn't answer
+                    # still OWNS its cell (the row keeps its shape).
+                    cells.append({"key": key,
+                                  "label": _KPI_TITLES.get(key, key),
+                                  "value": "—"})
+                    continue
+                cell = {"key": key, "label": k.get("label") or key,
+                        "value": k.get("value") if k.get("value") is not None
+                        else "—"}
+                if k.get("chip") is not None:
+                    cell["chip"] = k["chip"]
+                if k.get("delta"):
+                    cell["delta"] = k["delta"]
+                if k.get("live"):
+                    cell["live"] = True
+                if k.get("tooltip"):
+                    cell["tooltip"] = k["tooltip"]
+                cells.append(cell)
+            rows.append(cells)
+        card["rows"] = rows
+        return card
+
+    @staticmethod
     def _div_stopped_card() -> dict[str, Any]:
         """⚠️ Proventos que pararam (roadmap) — a payer that quietly
         stopped paying gets a card before you notice by accident: for
@@ -4024,6 +4156,231 @@ class HomeService:
             # [v2.1.15] openai P2 — no inner swallow (see _market_alert_
             # card's own note): the per-card net renders the honest
             # failed-card message instead of a fake empty list.
+            raise
+        return card
+
+    # [v2.2.1.16] THE DPA-CUT RULE's threshold — the latest payment
+    # must land at least 30% BELOW the trailing 4-event average to
+    # flag (latest < 0.70 × mean); a 20% dip is noise, a 30%+ one is a
+    # cut the payer made on purpose.
+    _DIV_CUT_THRESHOLD = 0.70
+
+    @staticmethod
+    def _div_cut_card() -> dict[str, Any]:
+        """[v2.2.1.16] ⚠️ Corte de dividendo (roadmap — the painel
+        item): the held payer whose LATEST dividend-per-share payment
+        lands ≥30% below its trailing 4-event average — "seu pagador
+        cortou o dividendo".
+
+        The comparison rides the SPLIT-ADJUSTED rate (``rate_adj`` —
+        the v2.2.1.16 proventos/engine unification's current-share
+        basis, straight out of the canonical events): a 2:1 split
+        halves the RAW rate while ``rate_adj`` stays whole, so a
+        desdobramento NEVER fires a false cut (the dependency that
+        gated this item on the unification). Only INCOME events count
+        (div · jcp · rend — a restituição or a bonificação is not a
+        payment cut)."""
+        card: dict[str, Any] = {
+            "key": "div_cut", "title": "⚠️ Corte de dividendo",
+            "subtitle": "Pagou ≥30% abaixo da média dos 4 anteriores",
+            "href": "/webui/carteira",
+            "empty": "Nenhum corte — os pagadores do book mantêm o ritmo",
+            "tooltip": "Cada papel MANTIDO cujo último provento de renda "
+                       "(dividendo, JCP, rendimento) ficou ≥30% ABAIXO da "
+                       "média dos 4 anteriores — o corte do pagador, lido "
+                       "no valor por ação AJUSTADO POR DESDOBRAMENTO (uma "
+                       "divisão de ações nunca acende o corte: a base é a "
+                       "quantidade atual de ações, o rate_adj da leitura "
+                       "unificada).",
+            "items": [],
+        }
+        try:
+            svc = _proventos_service()
+            items: list[dict[str, Any]] = []
+            for tk in sorted(HomeService._held_tickers()):
+                try:
+                    events = svc.events_for(tk, offline=True)
+                except Exception:
+                    continue        # a failed ticker skips (the partial
+                                    # read the sibling cards own)
+                # INCOME events only, newest-last (events_for's own
+                # ASC event-date order); rate_adj carries the current-
+                # share basis (the split-adjusted DPA).
+                rates: list[float] = []
+                for e in events:
+                    if str(e.get("type_key") or "") not in ("div", "jcp",
+                                                            "rend"):
+                        continue
+                    ra = e.get("rate_adj")
+                    if ra is None:
+                        continue
+                    try:
+                        ra = float(ra)
+                    except (TypeError, ValueError):
+                        continue
+                    rates.append(ra)
+                # the latest event vs the mean of the trailing 4 PRIOR
+                # events (the 30% rule needs the full 1+4 window).
+                if len(rates) < 5:
+                    continue
+                latest = rates[-1]
+                window = rates[-5:-1]
+                mean = math.fsum(window) / len(window)
+                if not (mean > 0.0 and latest < mean *
+                        HomeService._DIV_CUT_THRESHOLD):
+                    continue
+                pct = (1.0 - latest / mean) * 100.0
+                items.append({
+                    "flag": "🪓",
+                    "code": tk,
+                    # the latest DPA in the proventos cards' own format
+                    # (the 4-decimal basis for sub-R$1 rates — see
+                    # _prov_alert_card's _row).
+                    "value_br": "R$ " + fmt_num(
+                        latest, decimals=4 if latest < 1 else 2),
+                    "due_br": (f"{fmt_num(pct, decimals=0)}% abaixo da "
+                               f"média · {len(window)} eventos"),
+                    "sort": (-pct, tk),
+                })
+            items.sort(key=lambda x: x["sort"])
+            del items[10:]
+            card["items"] = items
+        except Exception:
+            # [v2.1.15] openai P2 — no inner swallow: the broken
+            # held-tickers read RAISES into the dispatcher's per-card
+            # net (the honest failed card), the same error contract
+            # _div_stopped_card owns.
+            raise
+        return card
+
+    @staticmethod
+    def _radar_financials(tk: str) -> dict[str, Any] | None:
+        """[v2.2.1.16] The ticker's TWO latest annual DFP periods —
+        THE ONE financials read the 📡 radar card owns (the seam the
+        tests monkeypatch; every failure answers None = the honest
+        "this ticker doesn't row").
+
+        The resolution rides the CNPJ (``data_sources._cache.resolve_
+        cnpj`` — the engine-cache layer's own resolution, FCA/bridge
+        local SQLite, in-process cached) so the DFP join is a PURE
+        local-SQLite read (``_build_annual_summary`` resolves a
+        14-digit CNPJ by direct equality — no ticker auto-sync on
+        this path). The metrics read the summary's own receita_
+        líquida / lucro_liquido (DRE 3.01 / 3.11 — the
+        _extract_metrics codes)."""
+        try:
+            from data_sources._cache import resolve_cnpj
+            cnpj = resolve_cnpj(tk)
+            if not cnpj:
+                return None
+            from skills.cvm.financials.fetchers import (
+                _build_annual_summary,
+            )
+            rep = _build_annual_summary(cnpj, periods=2, consolidado=1)
+            if not isinstance(rep, dict) or rep.get("status") != "ok":
+                return None
+            periods = rep.get("periods") or []
+            if len(periods) < 2:
+                return None
+            out: list[dict[str, Any]] = []
+            for p in periods[:2]:
+                m = p.get("metrics") or {}
+                rec = m.get("receita_liquida")
+                luc = m.get("lucro_liquido")
+                if rec is None or luc is None or not float(rec):
+                    return None
+                out.append({"period": str(p.get("period") or ""),
+                            "data_fim_exerc":
+                                str(p.get("data_fim_exerc") or ""),
+                            "receita": float(rec),
+                            "lucro": float(luc)})
+            return {"periods": out}
+        except Exception:
+            return None
+
+    @staticmethod
+    def _radar_card() -> dict[str, Any]:
+        """[v2.2.1.16] 📡 Radar de resultados (roadmap — the painel
+        item): each held ticker's latest annual DFP filing auto-
+        compared against the previous one — Δ receita % + Δ margem
+        (pontos). A row flags when the period is NEW (the
+        data_fim_exerc landed within ~90 days) OR the move is large
+        (receita ±15% / margem ±5pp) — the "surpresa" read without
+        opening every 🧾 Financeiro page.
+
+        Honest degradation: no resolvable CNPJ, no DFP rows or a
+        failed read → that ticker simply doesn't row; a fully-empty
+        book reads the honest empty (never a false "nenhuma surpresa"
+        over a broken walk — a failed HELD read raises into the
+        dispatcher's error card like every sibling)."""
+        card: dict[str, Any] = {
+            "key": "results", "title": "📡 Radar de resultados",
+            "subtitle": "DFP novo × anterior · Δ receita e margem",
+            "href": "/webui/carteira",
+            "empty": "Nenhuma demonstração nova no radar — os "
+                     "resultados do book seguem sem surpresa",
+            "tooltip": "Os dois últimos exercícios ANNUAIS (DFP) de "
+                       "cada papel MANTIDO, comparados direto na "
+                       "grade: variação de receita líquida e de margem "
+                       "líquida (lucro / receita, em pontos). Um "
+                       "exercício RECÉM-ENTREGUE (~90 dias) ou um "
+                       "movimento grande (receita ±15% / margem ±5pp) "
+                       "acende a linha — a leitura é local (DFP em "
+                       "SQLite); o ITR trimestral segue na página 🧾 "
+                       "da empresa.",
+            "items": [],
+        }
+        # [v2.2.0.4] mistral S1 — the radar's "today" reads the
+        # Brasília clock (the same brazil_now seam every sibling
+        # card's calendar reads), never the host's UTC date.
+        try:
+            from webui.ports import brazil_now as _brazil_now
+            today = _brazil_now().date()
+        except Exception:
+            today = date.today()
+        items: list[dict[str, Any]] = []
+        try:
+            for tk in sorted(HomeService._held_tickers()):
+                fin = HomeService._radar_financials(tk)
+                if not fin:
+                    continue
+                prev, last = fin["periods"][1], fin["periods"][0]
+                rec_d = ((last["receita"] / prev["receita"] - 1.0)
+                         * 100.0)
+                marg_prev = prev["lucro"] / prev["receita"]
+                marg_last = last["lucro"] / last["receita"]
+                marg_d = (marg_last - marg_prev) * 100.0
+                # a NEW filing: the latest exercise's end landed
+                # within the ~90-day window.
+                new_period = False
+                try:
+                    fim = date.fromisoformat(last["data_fim_exerc"])
+                    new_period = 0 <= (today - fim).days <= 90
+                except ValueError:
+                    new_period = False
+                big_move = (abs(rec_d) >= 15.0 or abs(marg_d) >= 5.0)
+                if not (new_period or big_move):
+                    continue
+                sign = "+" if rec_d >= 0 else ""
+                items.append({
+                    "flag": "📡",
+                    "code": tk,
+                    "value_br": f"{sign}{fmt_num(rec_d, decimals=1)}"
+                                "% receita",
+                    "due_br": (f"Δ margem {marg_d:+.1f}".replace(".", ",")
+                               .replace("-", "−") + "pp · "
+                               f"{prev['period']}→{last['period']}"),
+                    "new_period": new_period,
+                    "sort": (0 if new_period else 1, -abs(rec_d), tk),
+                })
+            items.sort(key=lambda x: x["sort"])
+            del items[10:]
+            card["items"] = items
+        except Exception:
+            # the held-tickers failure PROPAGATES (the dispatcher's
+            # per-card net renders the honest failed card — the same
+            # contract every ⚠️ sibling owns); a per-ticker financials
+            # failure already degraded to "no row" inside the seam.
             raise
         return card
 
@@ -4788,8 +5145,22 @@ class HomeService:
         # (the user's report: "no need for that here") — the freshness
         # reads live on the Sincronização page + the sync box at the
         # bottom; the live chain's own degradation note stays.
+        # [v2.2.1.16] THE USER'S MACRO WIDGET — the ⚠️Avisos family's
+        # curated twelve ride the SAME _kpis pass as the individual
+        # cards (ONE read of each family DB; the widget's keys join
+        # the call even when the user's own KPIs don't include them —
+        # the widget is independent of the individual visibility,
+        # exactly the coexistence the user asked for). The payload's
+        # kpis list then carries the union; the layout's macro:*
+        # slice still picks which individual cards render (the
+        # extras never layout), and the widget builder reads the
+        # stashed slice below.
+        _widget_extra = [k for k in _MACRO_WIDGET_KEYS
+                         if k not in macro_keys]
         kpis, kpis_note, _kpis_freshness, kpis_live_note = self._kpis(
-            macro_keys)
+            macro_keys + _widget_extra)
+        _WIDGET_KPIS[:] = [
+            k for k in kpis if k.get("key") in _MACRO_WIDGET_KEY_SET]
         snap = _market_snapshot()          # ONE call — quotes + rankings
         # [v2.1.15.3] THE INDEX CONSTITUENTS JOIN THE LIVE POOL (the
         # user's ask: "even though IBOV Top 10 and SMLL Top 10 cant be

@@ -5,6 +5,18 @@ shares. Combines a 2-tier local price fallback (b3 trades -> cotahist close)
 [v2.4] with calculations engines for TTM financials and
 `compute_all_ratios()` for the calculations-backed metrics.
 
+[v2.2.1.16] THE ONE MARKET SNAPSHOT (the roadmap's "One canonical
+valuation snapshot"): price / price_source / price_date / shares /
+shares_date / market_cap / enterprise_value all come from
+skills/cvm/calculations/snapshot.resolve_snapshot — the SAME block the
+company header card (and the identity card's "fechamento: dd/mm/aaaa"
+session stamp) ride. This mode's own _get_price + market-cap/EV block is
+RETIRED; the snapshot absorbs the two-tier chain (b3 trades -> cotahist,
+fetchers.py's own _get_price — lazily imported there, keeping the ONE
+implementation). The DPA the DY reads comes from the UNIFIED dividends
+engine (the canonical proventos event model — same basis as the
+Proventos tab and the Carteira's credit).
+
 [v1.5] REFACTOR -- calculations-backed metrics now come from compute_all_ratios().
   - Removed 25 individual metric imports (roe_at, roa_at, gross_margin_at, etc.)
     + their loops in ratios().
@@ -19,11 +31,13 @@ shares. Combines a 2-tier local price fallback (b3 trades -> cotahist close)
 [v2.0.0] PHASE 2B REFACTOR -- data fetching now via calculations engines.
   - _get_financials_ttm() removed -> direct engine calls
   - _get_shares_outstanding() removed -> shares_at() engine
-  - _get_price() + helpers KEPT in fetchers.py (b3 trades + cotahist fallback
-    chain not in calculations price engine, which is COTAHIST-only).
+  - [v2.2.1.16] _get_price() + the market-cap/EV block removed HERE -> the
+    snapshot resolver (fetchers.py keeps the tiering the snapshot lazily
+    rides — the calculations price engine stays COTAHIST-only, historical).
 
 [v2.4] brapi REMOVED — paid API, permanently disabled. market_cap is now
-  ALWAYS computed as price x total_shares (source "computed").
+  ALWAYS computed as price x total_shares (source "computed") — via the
+  snapshot, class-aware when both class counts/prices are knowable.
 
 Registered as "ratios" in skills.cvm.valuation._registry.MODES via the
 @register_mode decorator. Auto-discovered by __init__.py.
@@ -61,7 +75,16 @@ from skills.cvm.calculations._registry import compute_all_ratios
 
 from skills.cvm.valuation._registry import register_mode
 from skills.cvm.valuation.helpers import _safe_call, _safe_div
-from skills.cvm.valuation.fetchers import _get_price
+
+# [v2.2.1.16] THE ONE MARKET SNAPSHOT (the roadmap's "One canonical
+# valuation snapshot"): price / price_source / price_date / shares /
+# shares_date / market_cap / enterprise_value resolve in ONE place —
+# skills/cvm/calculations/snapshot.py (the two-tier b3_trades -> cotahist
+# price chain absorbed there, the same tiering this mode used to ride via
+# fetchers._get_price). This mode CONSUMES the snapshot: its own
+# _get_price + market-cap/EV block is retired — the company header card,
+# the identity card's session stamp and this mode now share ONE basis.
+from skills.cvm.calculations.snapshot import resolve_snapshot
 
 
 @register_mode(
@@ -120,11 +143,25 @@ def ratios(company: str = "") -> dict:
         "sources": {},
     }
 
-    # 1. Get latest price (b3 trades -> cotahist) [v2.4]
-    # The calculations price engine is COTAHIST-only (historical daily).
-    # _get_price gets the CURRENT price from b3 trades.db, then cotahist.db.
-    price_data = _get_price(ticker)
+    # 1. THE ONE MARKET SNAPSHOT [v2.2.1.16] — price (two-tier
+    #    b3_trades -> cotahist) + price_date (the session stamp) + shares
+    #    + market_cap (class-aware: on_n x preço(ON) + pn_n x preço(PN)) +
+    #    enterprise_value, all resolved in skills/cvm/calculations/
+    #    snapshot.py. The old local _get_price + the market-cap/EV block
+    #    are RETIRED (the roadmap's "One canonical valuation snapshot").
+    snap = resolve_snapshot(ticker)
+    price = snap.get("price")
+    price_date = snap.get("price_date")
+    price_data = {
+        "status": "ok" if price else "not_found",
+        "source": snap.get("price_source") or "?",
+        "last_price": price,
+        "date": price_date,
+    }
     result["sources"]["price"] = price_data
+    # the snapshot rides the payload whole (the header card / future
+    # registry consumers read the same block).
+    result["snapshot"] = snap
 
     # 2. Get TTM financials via calculations engines [v2.0.0]
     # Each engine fetches ONE quantity at "today" (most recent <= today).
@@ -200,38 +237,21 @@ def ratios(company: str = "") -> dict:
     }
 
     # If price is missing, we can't compute any ratios
-    if price_data.get("status") != "ok":
+    if not price:
         result["ratios"] = {"status": "error",
-                            "error": f"Price unavailable: {price_data.get('error','')}"}
+                            "error": (f"Price unavailable for {ticker} "
+                                      "(b3 trades + cotahist failed)")}
         from skills._freshness import add_freshness
         return add_freshness(result)
 
-    price = price_data["last_price"]
-    price_date = price_data["date"]
+    # [v2.2.1.6] minimax 1 + openai 6 — the BDI-based UNIT verdict rides
+    # the SNAPSHOT now (the resolver's own instrument_class read; the
+    # old `endswith("11")` heuristic + the local classification block
+    # are retired with the _get_price/market-cap block above).
+    unit_ticker = snap.get("unit_ticker") or bool(ticker.upper().endswith("11"))
 
-    # [v2.1.6] minimax 1 + openai 6 — THE BDI-BASED UNIT DETECTION. The
-    # old `endswith("11")` heuristic blanked the valuation of EVERY FII
-    # and ETF (the "11" suffix is shared by Units, FIIs AND ETFs — the
-    # repo's own taxonomy says so twice: home.py's _KIND_BY_BDI and
-    # skills/_colors/vocab.py). A FII's share count IS its unit count —
-    # price × shares was RIGHT for them and the guard deleted it. The
-    # COTAHIST BDI code + spec decides: a TRUE unit = bdi 2 (ação) with
-    # spec "UNT*" (KLBN11); FIIs (bdi 12) and ETFs (bdi 14) keep their
-    # legitimate market cap. No cotahist rows → the conservative suffix
-    # fallback (an untraded "11" name the sync never saw).
-    unit_ticker = ticker.upper().endswith("11")
-    try:
-        from data_sources.b3.cotahist.query_engine import instrument_class
-        _ic = instrument_class(ticker)
-        if _ic.get("bdi") is not None:
-            unit_ticker = bool(_ic.get("is_unit"))
-    except Exception:
-        pass
-
-    # [v2.4] brapi market_cap removed (paid API). market_cap is ALWAYS
-    # price x total_shares now.
-
-    # If financials are missing, partial result
+    # [v2.4] brapi market_cap removed (paid API). market_cap comes from
+    # the snapshot (price x shares / the class-aware upgrade).
     if fin_status != "ok":
         # [v1.28.6 fix 1] Honest diagnosis: WHY are all engines empty?
         # One cheap DFP probe separates "company not resolvable" (bridge
@@ -314,17 +334,26 @@ def ratios(company: str = "") -> dict:
                             "unit_ticker": unit_ticker,
                             "note": ("Financials unavailable: no data from "
                                      "calculations engines" + diag)}
-        if not unit_ticker and total_shares and total_shares > 0:
-            # [v2.1.5] deepseek VF-4 — UNIT guard applies on the partial path
-            # too (same overstated price x issuer-wide shares problem).
-            result["ratios"]["market_cap"] = price * total_shares
-            result["ratios"]["market_cap_source"] = "computed"
-        if total_shares:
-            result["ratios"]["total_shares"] = total_shares
+        # [v2.2.1.16] the snapshot's market cap (the class-aware read; the
+        # UNIT guard — the snapshot already answered None for units, the
+        # same v2.1.5 deepseek VF-4 contract the main path pins) + the
+        # snapshot's OWN share count (the walk's is the fail-open twin).
+        if snap.get("market_cap"):
+            result["ratios"]["market_cap"] = snap["market_cap"]
+            result["ratios"]["market_cap_source"] = (
+                snap.get("market_cap_source") or "computed")
+        _snap_shares = snap.get("shares")
+        if _snap_shares or total_shares:
+            result["ratios"]["total_shares"] = _snap_shares or total_shares
         from skills._freshness import add_freshness
         return add_freshness(result)
 
     pl_positive = pl is not None and pl > 0
+
+    # [v2.2.1.16] THE SNAPSHOT BASIS: total_shares / market_cap / ev all
+    # read the ONE block (the walk's shares_at stays the fallback when the
+    # snapshot itself couldn't resolve a count — fail-open, never a fork).
+    total_shares = snap.get("shares") or _eng.get("shares")
 
     ratios_result: dict[str, Any] = {
         "price": price,
@@ -346,33 +375,23 @@ def ratios(company: str = "") -> dict:
         "annual_dividends": annual_dividends,
     }
 
-    # [v2.4] Market cap resolution — price x total_shares (brapi removed).
-    # [v2.1.5] deepseek VF-4 + qwen V1 — the UNIT market-cap guard RESTORED
-    # (the v1.0.9–v1.0.13 fix, lost when the v2.2/v2.4 rounds removed the
-    # investsite/brapi resolvers): FRE total_shares is ISSUER-WIDE (ON+PN),
-    # so unit price x total_shares overstates the market cap ~3–5x —
-    # test_integration's KLBN11 regression pins exactly this. No
-    # units-outstanding resolver exists, so for UNIT tickers market_cap
-    # stays honest: None (source "none"). unit_ticker metadata is kept.
-    if unit_ticker:
-        market_cap = None
-        ratios_result["market_cap"] = None
-        ratios_result["market_cap_source"] = "none"
-    elif total_shares and total_shares > 0:
-        market_cap = price * total_shares
-        ratios_result["market_cap"] = market_cap
-        ratios_result["market_cap_source"] = "computed"
-    else:
-        market_cap = None
-        ratios_result["market_cap"] = None
-        ratios_result["market_cap_source"] = "none"
+    # [v2.2.1.16] Market cap + EV FROM THE SNAPSHOT (the roadmap's "One
+    # canonical valuation snapshot" — this mode's own market-cap/EV block
+    # is retired). [v2.1.5] deepseek VF-4 + qwen V1 — the UNIT guard lives IN
+    # the resolver now (FRE total_shares is issuer-wide ON+PN, so unit
+    # price x total_shares overstates the cap ~3-5x; no
+    # units-outstanding resolver exists → None, source "none") — the same
+    # KLBN11 contract test_integration pins, unchanged.
+    market_cap = snap.get("market_cap")
+    ratios_result["market_cap"] = market_cap
+    ratios_result["market_cap_source"] = snap.get("market_cap_source") or "none"
 
     # [v2.2] investsite fallback REMOVED — investsite started forcing login
     # (token rotation), making it unreliable as an automated fallback.
-    # [v2.4] brapi market_cap REMOVED — paid API. market_cap is computed
-    # from price x total_shares (the "computed" path above) — EXCEPT for
-    # UNIT tickers, where no honest shares count exists ([v2.1.5] guard
-    # above): P/L, P/VPA and EV stay None rather than fabricated.
+    # [v2.4] brapi market_cap REMOVED — paid API. The snapshot computes
+    # price x shares (the class-aware upgrade when knowable) — EXCEPT for
+    # UNIT tickers, where no honest shares count exists: P/L, P/VPA and EV
+    # stay None rather than fabricated.
 
     # EPS + VPA (per-individual-share, informational)
     eps = _safe_div(lucro_liquido, total_shares)
@@ -385,18 +404,14 @@ def ratios(company: str = "") -> dict:
     ratios_result["p_vpa"] = _safe_div(market_cap, pl) if pl_positive else None
     ratios_result["p_l_source"] = "computed"
 
-    # EV = Market Cap + Debt - Cash
-    # [v2.1.5] minimax VF-3 + qwen V3 — the EV fallback to market_cap is
-    # GONE: with net debt incomplete (divida_bruta OR caixa missing), ev
-    # silently became market_cap — a fabricated UNLEVERED EV that flowed
-    # into ev_ebitda/ev_sales/ev_fcf downstream as if it were the real
-    # thing. EV only exists when both sides of the net-debt identity do.
+    # EV = Market Cap + Debt - Cash — FROM THE SNAPSHOT [v2.2.1.16]
+    # ([v2.1.5] minimax VF-3 + qwen V3 contract unchanged: the resolver
+    # only builds an EV when BOTH sides of the net-debt identity exist —
+    # a missing side answers None, never a silent market_cap fallback).
+    ratios_result["ev"] = snap.get("enterprise_value")
     divida_liquida = None
-    if market_cap is not None and divida_bruta is not None and caixa is not None:
+    if divida_bruta is not None and caixa is not None:
         divida_liquida = divida_bruta - caixa
-        ratios_result["ev"] = market_cap + divida_liquida
-    else:
-        ratios_result["ev"] = None
 
     ratios_result["p_ebit"] = _safe_div(market_cap, ebit)
     ratios_result["p_fco"] = _safe_div(market_cap, fco)
@@ -411,6 +426,10 @@ def ratios(company: str = "") -> dict:
 
     # [v2.0.0] DPA + Div Yield -- dividends_at returns DPA per-share directly.
     # (v1.0.14 derived DPA = annual_dividends / shares; we now skip that step.)
+    # [v2.2.1.16] the DPA rides the UNIFIED dividends engine — the canonical
+    # proventos event model (data-com-anchored 12M income-only split-adjusted
+    # window, JCP gross) — the SAME basis the Proventos tab's 12M card and
+    # the Carteira's credit read (the roadmap's P1).
     ratios_result["dpa"] = dpa_ttm
     ratios_result["dividend_yield"] = _safe_div(dpa_ttm, price)
 

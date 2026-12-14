@@ -94,6 +94,11 @@ INVENTORY: dict[str, set[str]] = {
                                     # memo rides the same root key (the
                                     # root-isolation sweep's own contract).
                                     "webui.services.tickers"},
+    # [v2.2.1.16] NEW — the 📡 Radar de resultados card's ticker→CNPJ
+    # resolution (resolve_cnpj: the engine-cache layer's own FCA/bridge
+    # resolution, in-process cached). SPINOFF.md's table row needs the
+    # docs owner's twin update; the inventory here is the gate.
+    "data_sources._cache": {"webui.services.home"},
     "data_sources.b3.api.query_engine": {"webui.services.options"},
     # [v2.2.0.9] the 🏷️ Ticker page's 🔍 Busca pane — the instruments
     # catalog's own connect() (mode=ro, FileNotFoundError when the DB
@@ -194,10 +199,13 @@ INVENTORY: dict[str, set[str]] = {
     "data_sources.ddm.acoes.query_engine": {"webui.services.acoes"},
     # [v2.2.1.0] webui.routes.pages joined (the Proventos visibility
     # probe's DDM-agenda fallback read — a B3-empty ticker with DDM
-    # events keeps its tab).
+    # events keeps its tab). [v2.2.1.16] proventos LEFT with the
+    # engine unification (the DDM agenda merge moved INTO
+    # skills/cvm/calculations/engines/dividends.py — the canonical
+    # builder proventos.py delegates to; this service no longer opens
+    # the DDM catalog itself).
     "data_sources.ddm.dividends.catalog": {
                                           "webui.services.home",
-                                          "webui.services.proventos",
                                           "webui.routes.pages"},
     "data_sources.ddm.dividends.query_engine": {"webui.services.dividendos"},
     "data_sources.ddm.fluxo.query_engine": {"webui.services.fluxo"},
@@ -398,11 +406,23 @@ INVENTORY: dict[str, set[str]] = {
     "skills.cvm._shared_report.tooltips": {"webui.services.historical",
                                            "webui.services.valuation"},
     "skills.cvm.backtest.helpers": {"webui.services.backtest"},
-    "skills.cvm.calculations._registry": {"webui.services.company",
-                                          "webui.services.financials",
+    # [v2.2.1.16] company LEFT with the ratios unification (the roadmap's
+    # item 3): CompanyService.ratios routes through the valuation ratios
+    # MODE now (the same snapshot basis the Valuation tab rides) — the
+    # raw compute_all_ratios import is retired with the bypass it fed.
+    "skills.cvm.calculations._registry": {"webui.services.financials",
                                           "webui.services.historical",
                                           "webui.services.valuation"},
     "skills.cvm.calculations.engines.dre.earnings":
+        {"webui.services.proventos"},
+    # [v2.2.1.16] THE PROVENTOS × DPA UNIFICATION (the roadmap's P1 —
+    # a CONSCIOUS new coupling, the process this inventory exists to
+    # record): proventos.py delegates its event pipeline to the
+    # dividends engine's ONE canonical normalizer
+    # (build_canonical_events — the model + TTM basis the engine's
+    # docstring owns; the Proventos tab, the Valuation DPA/DY and the
+    # Carteira's credit read the SAME events the SAME way).
+    "skills.cvm.calculations.engines.dividends":
         {"webui.services.proventos"},
     "skills.cvm.calculations.engines.price":
         {"webui.services.backtest", "webui.services.company",
@@ -421,7 +441,14 @@ INVENTORY: dict[str, set[str]] = {
     "skills.cvm.comparison.helpers": {"webui.services.comparison"},
     "skills.cvm.dividends.modes.annual": {"webui.services.proventos"},
     "skills.cvm.dividends.modes.summary": {"webui.services.comparison"},
-    "skills.cvm.financials.fetchers": {"webui.services.financials"},
+    # [v2.2.1.16] + webui.services.home — the 📡 Radar de resultados
+    # card (the painel roadmap item): the two latest ANNUAL DFP periods
+    # per held ticker (the ONE _build_annual_summary pass the radar's
+    # own seam reads — SPINOFF.md's table row needs the docs owner's
+    # twin update; the inventory here is the gate that failed without
+    # it).
+    "skills.cvm.financials.fetchers": {"webui.services.financials",
+                                        "webui.services.home"},
     "skills.cvm.financials.modes._statement_sections":
         {"webui.services.financials"},
     "skills.cvm.financials.modes.annual": {"webui.services.financials",
@@ -441,8 +468,13 @@ INVENTORY: dict[str, set[str]] = {
     "skills.cvm.historical.report": {"webui.services.historical"},
     "skills.cvm.shareholders.modes.equity_structure":
         {"webui.services.shareholders"},
+    # [v2.2.1.16] + webui.services.company — the ratios UNIFICATION
+    # (the roadmap's item 3): CompanyService.ratios routes through the
+    # ratios MODE now (the same snapshot basis the Valuation tab rides;
+    # the raw compute_all_ratios bypass is retired).
     "skills.cvm.valuation.modes.ratios": {"webui.services.comparison",
-                                          "webui.services.valuation"},
+                                          "webui.services.valuation",
+                                          "webui.services.company"},
     "skills.cvm.valuation.report": {"webui.services.valuation"},
     "skills.cvm.valuation.report._helpers": {"webui.services.valuation"},
     "skills.cvm.valuation.report.efficiency": {"webui.services.valuation"},

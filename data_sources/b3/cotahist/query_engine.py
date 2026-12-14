@@ -715,10 +715,12 @@ def recent_sessions(n: int = 22) -> dict:
     item): the calendar gives the ONE baseline session every held
     ticker reads against, so a thinly traded paper's "21 pregões" is
     the MARKET's last 21 sessions — never "whenever this one happened
-    to print". No BDI/universe filter rides the query — a session is
-    a session (the dates ANY security printed, mirroring
-    market_snapshot()'s own Step-1 scan: reverse index walk on
-    idx_cotahist_refdate, microseconds even on a multi-year table).
+    to print". [v2.2.1.16] deepseek 2 — the scan rides the QUOTE
+    UNIVERSE's own scope (market_type=10 · _BDI_IN · no DIR/REC): a
+    session is a session of the share-like calendar (the dates ANY
+    quotable security printed — mirroring market_snapshot()'s own
+    Step-1 scan), never a DIR/REC-stub-only or fractional-only
+    refdate that would shift the 21-session window by one.
 
     Returns ``{"status": "ok", "sessions": ["2026-11-02", ...]}``
     (ASC); "not_synced" when cotahist.db is missing, "not_found" when
@@ -746,18 +748,83 @@ def recent_sessions(n: int = 22) -> dict:
         return {"status": "error", "sessions": [], "error": str(e)}
     try:
         rows = [r[0] for r in conn.execute(
-            "SELECT DISTINCT refdate FROM cotahist "
-            "ORDER BY refdate DESC LIMIT ?",
+            # [v2.2.1.16] deepseek 2 — the calendar counts sessions a
+            # SHARE-LIKE paper printed (the quote universe's own
+            # market_type=10 + _BDI_IN + no-DIR/REC scope): a refdate
+            # that exists ONLY as a DIR/REC stub or a fractional-only
+            # print is NOT a session of the equity calendar — without
+            # the scope it shifted the 21-session window by one and the
+            # baseline read fell back one phantom session older.
+            "SELECT DISTINCT refdate FROM cotahist"
+            f" WHERE market_type = 10 AND bdi_code IN {_BDI_IN}"
+            f" {_NOT_DIRREC}"
+            " ORDER BY refdate DESC LIMIT ?",
             (wanted,),
         ).fetchall()]
     except sqlite3.Error as e:
         return {"status": "error", "sessions": [], "error": str(e)}
     finally:
-        conn.close()
+        # [v2.2.1.16] openai 8 — a failing close() (locked DB, a torn
+        # handle) never raises through the caller and never overrides
+        # the status the query already answered: the cleanup itself
+        # is guarded, the contract's "a status dict, never an
+        # exception" holds on every path.
+        try:
+            conn.close()
+        except Exception:
+            pass
     sessions = sorted(str(r) for r in rows if r)
     if not sessions:
         return {"status": "not_found", "sessions": []}
     return {"status": "ok", "sessions": sessions}
+
+
+# [v2.2.1.16] THE DATA EX RESOLUTION (the roadmap's "Proventos × DPA engine
+# unification" — the ONE calendar read the canonical proventos event model
+# rides): a provento's DATA EX is the NEXT B3 session after its DATA COM
+# (last_date_prior — the last session a buyer still carries the right), not
+# a calendar guess (a Friday data com's ex is MONDAY, a holiday moves it a
+# day further). ONE small scan — the same share-like scope recent_sessions
+# reads (market_type=10 · _BDI_IN · no DIR/REC) — answers the first
+# session ON or AFTER a given date; the proventos normalizer calls it with
+# data_com + 1 day to get the session strictly after the data com. None
+# when the calendar can't see past the date (a future/unknown session —
+# the caller surfaces "—", never an invented date).
+def next_session_on_or_after(on_or_after: str) -> str | None:
+    """The first market session ON or AFTER ``on_or_after`` — or None.
+
+    A DISTINCT refdate scan over the share-like universe (the same scope
+    recent_sessions reads — a refdate that exists only as a DIR/REC stub
+    or a fractional-only print is not a session of the equity calendar).
+    None (never a raise) when cotahist.db is missing/locked, the date is
+    malformed, or no synced session sits on/after the date — the
+    future/unknown case the data-ex resolution surfaces as "—".
+    """
+    d = str(on_or_after or "").strip()[:10]
+    if not d:
+        return None
+    try:
+        conn = connect(read_only=True)
+    except (FileNotFoundError, sqlite3.Error):
+        return None
+    try:
+        row = conn.execute(
+            f"SELECT DISTINCT refdate FROM cotahist"
+            f" WHERE market_type = 10 AND bdi_code IN {_BDI_IN}"
+            f" {_NOT_DIRREC} AND refdate >= ?"
+            " ORDER BY refdate ASC LIMIT 1",
+            (d,),
+        ).fetchone()
+    except sqlite3.Error:
+        return None
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+    if not row or not row[0]:
+        return None
+    return str(row[0])[:10]
 
 
 # [WebUI v2.2.1.15] THE NO-CUTOFF BASELINE READ (openai's v2.2.1.14
@@ -779,7 +846,13 @@ def closes_on_or_before(symbols: list[str], on_or_before: str) -> dict:
     cotahist.db is missing; symbols with no qualifying row are simply
     absent (the caller degrades per-ticker). Invalid shapes drop at the
     _symbol_ok guard; the same market_type=10 / close>0 / no-DIR-REC
-    rules the series reads ride.
+    rules the series reads ride. [v2.2.1.16] openai 1 — the BDI scope
+    joins too (``bdi_code IN _BDI_IN``, the quotable universe every
+    quote read owns): a BDI 96 fractional-market print on the same
+    symbol/date never wins the baseline the current quote universe
+    would itself reject — and a same-day duplicate resolves to the
+    day's MOST-traded print (the tie-break below), never an arbitrary
+    row order.
     """
     wanted = sorted({(s or "").strip().upper() for s in symbols
                      if _symbol_ok((s or "").strip().upper())})
@@ -800,18 +873,24 @@ def closes_on_or_before(symbols: list[str], on_or_before: str) -> dict:
                 SELECT symbol, refdate, close
                 FROM cotahist
                 WHERE market_type = 10
+                  AND bdi_code IN {_BDI_IN}
                   AND close IS NOT NULL AND close > 0
                   AND refdate <= ?
                   AND symbol IN ({marks})
                   {_NOT_DIRREC}
-                ORDER BY symbol, refdate
+                ORDER BY symbol, refdate, volume, trade_count, close
                 """,
                 [on_or_before, *chunk],
             ).fetchall()
             for r in rows:
-                # ORDER BY symbol, refdate — the LAST row per symbol IS
-                # its latest close on or before the date (the walk
-                # keeps writing the same key; the final write wins).
+                # ORDER BY symbol, refdate ASC + the volume/trade_count
+                # ASC tie-break: the LAST row per symbol IS its latest
+                # qualifying date, and WITHIN that date the walk's last
+                # write is the day's MOST-traded print (volume ASC puts
+                # the lote-padrão row AFTER the fractional stub — a
+                # same-day BDI-2/BDI-96 duplicate or a doubled snapshot
+                # resolves deterministically to the heavier print, the
+                # same volume-first preference the quote universe owns).
                 out[(r["symbol"] or "").strip().upper()] = {
                     "date": str(r["refdate"]),
                     "close": float(r["close"]),

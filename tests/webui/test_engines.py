@@ -3418,15 +3418,21 @@ class TestV2214RecentSessions:
         assert res["sessions"] == ["2026-11-18", "2026-11-19"]
 
     def test_a_fractional_only_session_still_counts(self, cotahist_db):
-        """The calendar carries NO universe filter — a session where
-        only the fractional market printed is still a market session."""
+        """[v2.2.1.16 · deepseek 2] the calendar rides the QUOTE
+        universe's own scope — a refdate that exists ONLY as a
+        fractional-market print (or a DIR/REC stub) is NOT a session
+        of the share-like calendar: it used to shift the resumo's
+        21-session window by one phantom session (every ticker's mês
+        baseline fell one session older than the market's own)."""
         _seed(cotahist_db, [
             ("2026-11-18", "PETR4F", 96, 38.00, None, None, 70),
             ("2026-11-19", "PETR4", 2, 37.00, 37.40, 36.90),
         ])
         res = recent_sessions(5)
         assert res["status"] == "ok"
-        assert res["sessions"] == ["2026-11-18", "2026-11-19"]
+        # the share-like session only — the fractional-only refdate
+        # never made the calendar
+        assert res["sessions"] == ["2026-11-19"]
 
     def test_n_bigger_than_the_table_answers_what_exists(
             self, cotahist_db):

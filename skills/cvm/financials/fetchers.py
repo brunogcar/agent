@@ -33,7 +33,10 @@ Functions:
 """
 from __future__ import annotations
 
-from data_sources.cvm._db import connect_dfp, connect_itr, parse_escala
+from data_sources.cvm._db import (
+    connect_dfp, connect_itr, parse_escala,
+    parse_moeda, moeda_is_brl, _normalize_amount,
+)
 from data_sources.cvm._bridge import resolve_company
 from skills.cvm.financials.metrics import (
     SUMMARY_CODES,
@@ -85,7 +88,7 @@ def _build_annual_summary(company: str, periods: int, consolidado: int) -> dict:
         date_ph = ",".join("?" * len(target_dates))
 
         rows = conn.execute(
-            f"""SELECT codigo, descricao, grupo, data_fim_exerc, valor, escala
+            f"""SELECT codigo, descricao, grupo, data_fim_exerc, valor, escala, moeda
                 FROM contas
                 WHERE id_empresa IN ({emp_ph})
                 AND codigo IN ({code_ph})
@@ -106,9 +109,12 @@ def _build_annual_summary(company: str, periods: int, consolidado: int) -> dict:
             if year_key not in by_year:
                 by_year[year_key] = {}
                 descs_by_year[year_key] = {}
-            escala = parse_escala(r["escala"])
-            valor = float(r["valor"] or 0) * escala
-            by_year[year_key][r["codigo"]] = valor
+            # [v2.2.1.16] ITEM 5 — the MOEDA guard: REAL/NULL rows keep the
+            # scale-normalized value (today's behavior); a foreign currency
+            # normalizes to None (no FX source — the metric reads None →
+            # "—" downstream, never a silent BRL assumption).
+            _row = _normalize_amount(r["valor"], r["escala"], r["moeda"])
+            by_year[year_key][r["codigo"]] = _row["normalized_value"]
             if r["codigo"] in ("2.03", "2.08"):
                 descs_by_year[year_key][r["codigo"]] = r["descricao"] or ""
 
@@ -134,6 +140,66 @@ def _build_annual_summary(company: str, periods: int, consolidado: int) -> dict:
         return {"status": "not_synced", "error": str(e)}
     finally:
         conn.close()
+
+
+def _annual_summary_from_all_data(all_data: dict | None,
+                                  periods: int) -> dict:
+    """[v2.2.1.16] ITEM 3 — the annual-summary payload derived from ONE
+    ``_fetch_all_statements_annual`` pass (a reshape; no second DFP query).
+
+    The financials.py overview build used to run ``annual()`` (its OWN
+    DFP pass) AND ``_fetch_all_statements_annual`` (red-flags) AND the
+    DVA mode (a third) — the same rows three times. The single pass now
+    fetches the union (KEY_CODES_BY_GRUPO + the caller's extra codes —
+    SUMMARY_CODES) and THIS reshape turns its per-grupo accounts into
+    exactly what ``_build_annual_summary`` returns: the per-year
+    ``{codigo: valor}`` map ``_extract_metrics`` consumes (+ the 2.03/
+    2.08 descriptions its taxonomy resolver reads), then metrics +
+    EBITDA + ratios per year, newest-first, trimmed to ``periods``.
+
+    ``valor_brl`` None rows (the ITEM 5 foreign-currency guard) enter the
+    map as None — the metric reads None → "—", same as the summary path.
+    """
+    if not isinstance(all_data, dict):
+        return {"status": "not_found", "error": "no prefetched data"}
+    company_name: str | None = None
+    by_year: dict[str, dict] = {}
+    descs_by_year: dict[str, dict] = {}
+    for _grupo, gres in all_data.items():
+        if not isinstance(gres, dict) or gres.get("status") != "ok":
+            continue
+        company_name = company_name or gres.get("company")
+        for p in gres.get("periods") or []:
+            yk = str(p.get("year") or (p.get("data_fim_exerc") or "")[:4])
+            vals = by_year.setdefault(yk, {})
+            descs = descs_by_year.setdefault(yk, {})
+            for a in p.get("accounts") or []:
+                code = a.get("codigo")
+                if not code:
+                    continue
+                vals[code] = a.get("valor_brl")
+                if code in ("2.03", "2.08"):
+                    descs[code] = a.get("descricao") or ""
+    if not by_year:
+        return {"status": "not_found",
+                "error": "No annual data found in the prefetched pass"}
+
+    result_periods = []
+    for yk in sorted(by_year.keys(), reverse=True)[:max(1, int(periods))]:
+        vals = by_year[yk]
+        metrics = _extract_metrics(vals, descs_by_year.get(yk))
+        metrics["ebitda"], metrics["ebitda_method"] = compute_ebitda(
+            metrics.get("ebit"), metrics.get("da"))
+        ratios = compute_ratios(metrics, is_quarterly=False)
+        result_periods.append({
+            "period": yk,
+            "data_fim_exerc": f"{yk}-12-31",
+            "metrics": metrics,
+            "ratios": ratios,
+        })
+
+    return {"status": "ok", "company": company_name,
+            "period_type": "annual", "periods": result_periods}
 
 
 def _build_quarterly_summary(company: str, periods: int, consolidado: int,
@@ -298,7 +364,7 @@ def _fetch_quarterly_cumulative(
 
     try:
         rows = conn.execute(
-            f"""SELECT codigo, descricao, grupo, data_fim_exerc, meses, valor, escala
+            f"""SELECT codigo, descricao, grupo, data_fim_exerc, meses, valor, escala, moeda
                 FROM contas
                 WHERE id_empresa IN ({emp_ph})
                 AND codigo IN ({code_ph})
@@ -325,8 +391,10 @@ def _fetch_quarterly_cumulative(
             result[year] = {}
         if meses not in result[year]:
             result[year][meses] = {}
-        escala = parse_escala(r["escala"])
-        result[year][meses][r["codigo"]] = float(r["valor"] or 0) * escala
+        # [v2.2.1.16] ITEM 5 — the MOEDA guard (None for foreign rows; the
+        # standalone/TTM derivations already None-guard their arithmetic).
+        result[year][meses][r["codigo"]] = _normalize_amount(
+            r["valor"], r["escala"], r["moeda"])["normalized_value"]
 
     return result
 
@@ -377,7 +445,7 @@ def _fetch_cumulative_full(
 
     try:
         rows = conn.execute(
-            f"""SELECT codigo, descricao, grupo, data_fim_exerc, meses, valor, escala
+            f"""SELECT codigo, descricao, grupo, data_fim_exerc, meses, valor, escala, moeda
                 FROM contas
                 WHERE id_empresa IN ({emp_ph})
                 AND codigo IN ({code_ph})
@@ -400,14 +468,22 @@ def _fetch_cumulative_full(
             result[year] = {}
         if meses not in result[year]:
             result[year][meses] = {}
-        escala = parse_escala(r["escala"])
-        # Last write wins (DESC order means the most recent empresa_id wins
-        # when multiple consolidated subsidiaries return the same code).
-        result[year][meses][r["codigo"]] = {
-            "valor": float(r["valor"] or 0) * escala,
+        # [v2.2.1.16] ITEM 5 — the MOEDA guard: the leaf keeps the
+        # normalized value (None for foreign rows) AND the currency code
+        # (``moeda`` — only when non-REAL), so the statement-table builders
+        # can keep the foreign account line (valor_brl None → "—") and
+        # disclose the code instead of silently assuming BRL.
+        _row = _normalize_amount(r["valor"], r["escala"], r["moeda"])
+        leaf = {
+            "valor": _row["normalized_value"],
             "descricao": r["descricao"],
             "grupo": r["grupo"],
         }
+        if _row["currency"] != "BRL":
+            leaf["moeda"] = _row["currency"]
+        # Last write wins (DESC order means the most recent empresa_id wins
+        # when multiple consolidated subsidiaries return the same code).
+        result[year][meses][r["codigo"]] = leaf
 
     return result
 
@@ -584,7 +660,7 @@ def _fetch_complete_annual(company, codes, grupo_filter, consolidado, periods) -
         date_ph = ",".join("?" * len(target_dates))
 
         rows = conn.execute(
-            f"""SELECT codigo, descricao, grupo, data_fim_exerc, valor, escala
+            f"""SELECT codigo, descricao, grupo, data_fim_exerc, valor, escala, moeda
                 FROM contas
                 WHERE id_empresa IN ({emp_ph})
                 AND codigo IN ({code_ph})
@@ -599,13 +675,20 @@ def _fetch_complete_annual(company, codes, grupo_filter, consolidado, periods) -
             year_key = r["data_fim_exerc"][:4]
             if year_key not in by_year:
                 by_year[year_key] = []
-            escala = parse_escala(r["escala"])
-            by_year[year_key].append({
+            # [v2.2.1.16] ITEM 5 — the MOEDA guard: REAL keeps valor_brl
+            # (every consumer keeps working); a foreign row keeps its account
+            # line with valor_brl None (renders "—" — the webui discloses
+            # the code) and never a silent BRL assumption.
+            _row = _normalize_amount(r["valor"], r["escala"], r["moeda"])
+            account = {
                 "codigo": r["codigo"],
                 "descricao": r["descricao"],
                 "grupo": r["grupo"],
-                "valor_brl": float(r["valor"] or 0) * escala,
-            })
+                "valor_brl": _row["normalized_value"],
+            }
+            if _row["currency"] != "BRL":
+                account["moeda"] = _row["currency"]
+            by_year[year_key].append(account)
 
         return {
             "status": "ok",
@@ -680,7 +763,8 @@ def _fetch_complete_quarterly(company, codes, grupo_filter, consolidado, periods
 
 # ── Single-fetch: ALL statements in ONE SQL query ──────────────────────────
 
-def _fetch_all_statements_annual(company, consolidado, periods) -> dict[str, dict]:
+def _fetch_all_statements_annual(company, consolidado, periods,
+                                 extra_codes: dict | None = None) -> dict[str, dict]:
     """[v1.2] Fetch ALL statement codes in ONE SQL query, partition by grupo.
 
     Replaces 5 separate _fetch_complete_annual() calls (BPA/BPP/DRE/DFC/DVA)
@@ -689,6 +773,13 @@ def _fetch_all_statements_annual(company, consolidado, periods) -> dict[str, dic
 
     Returns: {"BPA": {complete result}, "BPP": {complete result}, ...}
     Each value has the same structure as _fetch_complete_annual()'s return.
+
+    [v2.2.1.16] ITEM 3 — ``extra_codes``: {codigo: (grupo, label)} map of
+    ADDITIONAL codes the SAME single pass fetches (the financials.py
+    overview build rides ONE pass for its annual summary + red-flags +
+    DVA needs — the annual summary's SUMMARY_CODES beyond the standard
+    key codes ride along instead of a second DFP query). Extra codes
+    land in their grupo's account lists exactly like the key codes.
     """
     from skills.cvm.financials.metrics import KEY_CODES_BY_GRUPO
 
@@ -700,6 +791,15 @@ def _fetch_all_statements_annual(company, consolidado, periods) -> dict[str, dic
             if code not in code_to_grupo:
                 all_codes.append(code)
                 code_to_grupo[code] = grupo
+    # [v2.2.1.16] ITEM 3 — the extra codes ride the SAME single SQL (their
+    # grupo comes from the caller's map — e.g. SUMMARY_CODES' 2.08 → BPP,
+    # 7.11.04 → DVA, 6.01.04 → DFC_MI, 6.02.01.02 → the DFC_MD direct-
+    # method code, routed to DFC_MI's bucket so the result's 5-grupo shape
+    # is untouched).
+    for code, (grupo, _label) in (extra_codes or {}).items():
+        if code not in code_to_grupo:
+            all_codes.append(code)
+            code_to_grupo[code] = ("DFC_MI" if grupo == "DFC_MD" else grupo)
 
     conn = connect_dfp(read_only=True)
     try:
@@ -728,7 +828,7 @@ def _fetch_all_statements_annual(company, consolidado, periods) -> dict[str, dic
 
         # Query 2: fetch ALL rows for ALL grupos (1 round-trip — replaces 5)
         rows = conn.execute(
-            f"""SELECT codigo, descricao, grupo, data_fim_exerc, valor, escala
+            f"""SELECT codigo, descricao, grupo, data_fim_exerc, valor, escala, moeda
                 FROM contas
                 WHERE id_empresa IN ({emp_ph})
                 AND codigo IN ({code_ph})
@@ -749,13 +849,19 @@ def _fetch_all_statements_annual(company, consolidado, periods) -> dict[str, dic
                 by_grupo[grupo] = {}
             if year_key not in by_grupo[grupo]:
                 by_grupo[grupo][year_key] = []
-            escala = parse_escala(r["escala"])
-            by_grupo[grupo][year_key].append({
+            # [v2.2.1.16] ITEM 5 — the MOEDA guard (same contract as
+            # _fetch_complete_annual above: REAL keeps valor_brl; a foreign
+            # row keeps its line with valor_brl None + the disclosed code).
+            _row = _normalize_amount(r["valor"], r["escala"], r["moeda"])
+            account = {
                 "codigo": r["codigo"],
                 "descricao": r["descricao"],
                 "grupo": r["grupo"],
-                "valor_brl": float(r["valor"] or 0) * escala,
-            })
+                "valor_brl": _row["normalized_value"],
+            }
+            if _row["currency"] != "BRL":
+                account["moeda"] = _row["currency"]
+            by_grupo[grupo][year_key].append(account)
 
         # Build complete-result dicts per grupo (same structure as _fetch_complete_annual)
         result: dict[str, dict] = {}
@@ -964,6 +1070,20 @@ def _fetch_all_statements_quarterly(
                     val = (curr_cum - prev_cum) if prev_cum is not None else None
 
             if val is None:
+                # [v2.2.1.16] ITEM 5 — a FOREIGN-currency row keeps its
+                # account line (valor_brl None → "—") with the disclosed
+                # code riding "moeda", so the tables can explain the "—";
+                # a merely-missing row stays absent exactly as before.
+                meta = _meta(code, year, q_num)
+                _mcur = (meta or {}).get("moeda") if isinstance(meta, dict) else None
+                if _mcur and not moeda_is_brl(_mcur):
+                    by_grupo.setdefault(grupo, {}).setdefault(q_label, []).append({
+                        "codigo": code,
+                        "descricao": (meta.get("descricao") if isinstance(meta, dict) else None) or code,
+                        "grupo": grupo,
+                        "valor_brl": None,
+                        "moeda": parse_moeda(_mcur),
+                    })
                 continue
 
             meta = _meta(code, year, q_num)

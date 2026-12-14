@@ -4,10 +4,16 @@ DPA    = dividends_ttm                    (per-share value, from dividends engin
 DY     = DPA / price                      (price ratio, adds price engine)
 Payout = DPA / LPA                        (auxiliary, exposed in series only)
 
-The dividends engine returns rate already per-share (R$/share), so DPA is
-just the TTM sum of rates in the trailing 365-day window. No division by
-shares outstanding is needed for DPA itself. (Shares is still composed
-because Payout uses LPA = earnings/shares.)
+[v2.2.1.16] THE UNIFIED BASIS: dpa_at delegates to dividends_at, which
+reads the CANONICAL proventos event model (the ONE normalizer the
+Proventos tab and the Carteira's credit ride — see the dividends
+engine's module docstring, the single documented source): DPA TTM =
+data-com-anchored 12-month window, INCOME ONLY (restituição out),
+split-adjusted on the current-share basis bounded at the query date,
+JCP counted at its GROSS per-share value. No division by shares
+outstanding is needed for DPA itself (the engine returns per-share
+values). (Shares is still composed because Payout uses LPA =
+earnings/shares.)
 
 This metric produces BOTH:
   - DPA (per-share value): trailing 12 months dividends per share
@@ -41,10 +47,11 @@ from skills.cvm.calculations.periods_helpers import lookup_lte
 def dpa_at(company: str, date: str) -> float | None:
     """Compute DPA (Dividends Per Share, TTM) at a specific date.
 
-    DPA = SUM(cash_dividends.rate WHERE event_date in [date-365, date])
-
-    The dividends engine returns rate already per-share (R$/share), so no
-    division by shares outstanding is needed.
+    [v2.2.1.16] DPA = Σ split_adjusted(rate) over the events with data
+    com in [date-365, date], INCOME ONLY — the documented basis (the
+    dividends engine's module docstring, the ONE source the three
+    consumers share: this metric, the Proventos tab's 12M card and the
+    Carteira's credit).
 
     Args:
         company: Ticker, name, or CNPJ.

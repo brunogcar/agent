@@ -211,21 +211,41 @@ def valuation_env(monkeypatch):
              "ratios": {"roe": 0.25, "roa": 0.13}},
         ]})
 
-    # ── Price (kept in valuation.fetchers -- not yet an engine) ─────────
-    # modes/ratios.py imports _get_price via `from skills.cvm.valuation.fetchers
-    # import _get_price`, so the bound name in modes.ratios is what we patch.
-    # valuation.py reads `price_data["status"]`, `["last_price"]`, `["date"]`,
-    # `["source"]` -- the mock must include those keys.
-    def mock_get_price(ticker):
+    # ── [v2.2.1.16] THE ONE MARKET SNAPSHOT — the mode consumes
+    # skills.cvm.calculations.snapshot.resolve_snapshot (the price/market-cap/
+    # EV basis it used to compute via _get_price is retired). The mock
+    # returns the snapshot block directly, keyed on the ticker's unit shape
+    # (a ...11 unit answers the honest None cap — the KLBN11 guard the
+    # test below pins). Values mirror the engine mocks: price 38.5 x shares
+    # 13e9 = market_cap 500.5e9; EV = cap + (debt 100e9 - cash 30e9) =
+    # 570.5e9.
+    def mock_resolve_snapshot(ticker):
+        tk = (ticker or "").strip().upper()
+        unit = tk.endswith("11")
+        price = 38.5
+        shares = 13e9
+        cap = None if unit else price * shares
+        ev = None if unit else cap + (100e9 - 30e9)
         return {
-            "status": "ok",
-            "source": "cotahist",
-            "last_price": 38.5,
-            "date": "2024-01-01",
-            "market_cap": None,
+            "ticker": tk,
+            "price": price,
+            "price_source": "cotahist",
+            "price_date": "2024-01-01",
+            "price_date_br": "01/01/2024",
+            "shares": shares,
+            "shares_date": "2023-12-31",
+            "market_cap": cap,
+            "market_cap_source": "none" if unit else "computed",
+            "enterprise_value": ev,
+            "unit_ticker": unit,
+            "class_prices": {
+                "on": {"price": 29.0, "date": "2024-01-01"},
+                "pn": {"price": 38.5, "date": "2024-01-01"},
+            },
         }
     monkeypatch.setattr(
-        "skills.cvm.valuation.modes.ratios._get_price", mock_get_price)
+        "skills.cvm.valuation.modes.ratios.resolve_snapshot",
+        mock_resolve_snapshot)
 
     return {
         "price": 38.5,

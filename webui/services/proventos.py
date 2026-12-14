@@ -24,6 +24,26 @@ dashboard (skills/cvm/dividends) which was the design reference:
     the dpa engine prefers payment_date because old rows lack it, but
     for the per-event view the ex-date is the right anchor.
 
+[v2.2.1.16] THE PROVENTOS × DPA ENGINE UNIFICATION (the roadmap's P1):
+THE CANONONICAL EVENT MODEL lives in ONE place — the dividends engine's
+``build_canonical_events`` (skills/cvm/calculations/engines/dividends.py,
+which this module's own ``_fetch_events`` DELEGATES to) — so the three
+consumers (this tab, the Valuation DPA/DY reads via ``dividends_at``, and
+the Carteira's proventos credit via ``events_for``) read the SAME event
+the SAME way. Every event carries {data_com, data_ex, pagamento,
+approved_on, type_key, rate (raw), rate_adj (split-adjusted to current
+shares), jcp_gross, share_class, unit_composed, source} + this module's
+surface chips (rate_color/yield_color, added here — the model itself is
+palette-free). DATA COM (last_date_prior), DATA EX (the next B3 session
+after the data com, calendar-resolved) and PAGAMENTO (payment_date) are
+SEPARATE fields; the DPA TTM basis is documented ONCE in the engine's
+module docstring. The v1.6–v2.1.14 pipeline semantics (ISIN dedupe, the
+UNIT ON+PN combine, the DDM merge, the split chain) MOVED with the
+builder — the engine hosts them because the skills layer must never
+import webui (the repo's own layer pin); this module keeps thin
+re-exports so its other surfaces (and the suite) still speak one
+implementation, never a forked numeric.
+
 Endpoints (one lazy JSON per subtab, mirroring ValuationService):
   - overview()   → 6 KPI cards + Resumo two_column + 3 charts
                    (Proventos por Ano stacked, Sazonalidade mensal,
@@ -57,6 +77,27 @@ from bisect import bisect_left
 from datetime import date, timedelta
 from typing import Any
 
+# [v2.2.1.16] THE UNIFICATION IMPORT BLOCK — the canonical builder + the
+# shared numerics come FROM the dividends engine (the ONE implementation;
+# the engine hosts them because the skills layer never imports webui — the
+# layer boundary tests/webui/test_engines.py pins). ``_SPLIT_FACTOR_CACHE``
+# binds the ENGINE'S OWN dict (the SAME object — the suite's reset fixture
+# clears one cache through either name); ``_pick_class_row`` rides the
+# ProventosService class below as the same function the engine's builder
+# resolves groups with.
+from skills.cvm.calculations.engines.dividends import (  # noqa: E402
+    build_canonical_events as _engine_build_events,
+    _pick_class_row as _engine_pick_class_row,
+    _split_adjusted_rate,
+    _split_factor_chain,
+    _num_or_none,
+    _days_between,
+    _ticker_share_class,
+    _SPLIT_FACTOR_CACHE,
+    _TYPES,
+    _DDM_TYPES,
+)
+
 # TTL for the per-ticker events cache — one dividends.db scan + (optional)
 # cotahist range scan serves all three subtabs (mirrors PriceService).
 _EVENTS_TTL = 60.0
@@ -68,21 +109,20 @@ def _log_err(where: str, e: Exception) -> None:
 
 # ── Type normalization ───────────────────────────────────────────────────────
 
-_TYPES: dict[str, tuple[str, str]] = {
-    "DIVIDENDO":       ("Dividendo", "div"),
-    "JRS CAP PROPRIO": ("JCP", "jcp"),
-    "JRS":             ("JCP", "jcp"),
-    "RENDIMENTO":      ("Rendimento", "rend"),
-    "AT MONETARIA":    ("Atualização Monetária", "at_monetaria"),
-    "REST CAP DIN":    ("Restituição de Capital", "rest"),
-    "RESTITUICAO":     ("Restituição de Capital", "rest"),
-    "RESTITUIÇÃO":     ("Restituição de Capital", "rest"),
-}
+# [v2.2.1.16] _TYPES moved to the dividends engine with the canonical
+# builder (the ONE label→(PT-BR, type_key) axis); the PT-BR user-facing
+# tooltips stay HERE (webui surface strings).
 
 # PT-BR tooltips for the event types (client shows them on the badge).
+# [v2.2.1.16] the JCP entry carries the GROSS-basis label (the roadmap's
+# gross-vs-net ask): the value shown is BRUTO por ação — the event model's
+# jcp_gross flag is this string's model-side twin; the surfaces that show
+# NET (the Carteira's credit) convert explicitly and say so.
 _TYPE_TOOLTIPS: dict[str, str] = {
     "Dividendo":   "Dividendo = distribuição de lucros aos acionistas.",
-    "JCP":         "JCP = Juros sobre Capital Próprio (dedutível fiscalmente; valor bruto).",
+    "JCP":         "JCP = Juros sobre Capital Próprio (dedutível fiscalmente). "
+                    "O valor mostrado é BRUTO por ação — o líquido desconta "
+                    "o IRRF de 15% na nota da corretora.",
     "Rendimento":  "Rendimento = distribuição de resultado (comum em fundos).",
     "Atualização Monetária": "Atualização Monetária = correção do valor nominal distribuído.",
     "Restituição de Capital": "Restituição de Capital = devolução de capital aos acionistas.",
@@ -201,180 +241,12 @@ def _evento_color(label: str) -> dict | None:
         return None
 
 
-def _num_or_none(v: Any) -> float | None:
-    if v is None:
-        return None
-    try:
-        return float(v)
-    except (TypeError, ValueError):
-        return None
-
-
-def _days_between(a: str, b: str) -> int:
-    """Calendar-day distance of two ISO dates (a huge number when
-    either is empty — [v1.22.4] the DDM merge's near-date check must
-    NEVER treat a missing date as "near")."""
-    try:
-        from datetime import date as _d
-        if not a or not b:
-            return 99999
-        return (_d.fromisoformat(a[:10]) - _d.fromisoformat(b[:10])).days
-    except ValueError:
-        return 99999
-
-
-# ── [v2.1.14] the split chain + the share-class helpers ─────────────────────
-
-def _ticker_share_class(ticker: str) -> str | None:
-    """[v2.1.14] The ticker's OWN share class (the B3 suffix rule — the
-    same digit vocabulary _pick_class_row reads): …3 → "on"; …4–…8 →
-    "pn" (the PN classes A–D all share the FRE PN column); …11 and
-    anything else → None (units/ETFs/FIIs have no class of their own —
-    the issuer-wide basis stays, which _unit_refused already refuses
-    where it must)."""
-    tk = str(ticker or "").strip().upper()
-    if not tk or len(tk) < 2 or not tk[-1:].isdigit():
-        return None
-    if tk[-2:] == "11":
-        return None
-    d = tk[-1]
-    if d == "3":
-        return "on"
-    if d in "45678":
-        return "pn"
-    return None
-
-
-# [v2.1.14] Only the share-count MULTIPLIERS enter the chain. B3's
-# stock_dividends table also carries redemption-shaped labels (RESG
-# TOTAL RV · CIS RED CAP — rows that pay the holder OUT); those are
-# not share-multiplications and never adjust a per-share rate
-# (dividing a historical DPA by a redemption "factor" would invent a
-# precision the source does not carry).
-_SPLIT_ACTION_LABELS = ("DESDOBRAMENTO", "BONIFICACAO", "GRUPAMENTO",
-                        "INPLIT", "SPLIT")
-
-# [v2.1.14] ticker → [(effective_date, qty_multiplier)] — the in-module
-# per-ticker cache the per-year/per-month loops need (each anual()/
-# mensal() call adjusts EVERY event; one stock_dividends read per ticker
-# per process, not one per event). Stock dividends are rare, immutable
-# history — a process-lifetime cache is honest here.
-# [v2.2.0.10] THE ROOT JOINS THE KEY (the root-isolation contract, same
-# shape _events_cache/_selfheal_tried already carry — see
-# _data_root_key below): the chain reads the resolved root's own
-# b3-dividends DB, so a WEBUI_DATA_ROOT switch mid-process must never
-# serve the previous root's split chain under the new root's adjusted
-# rates. Key: (resolved data root, ticker).
-_SPLIT_FACTOR_CACHE: dict[tuple[str, str], list[tuple[str, float]]] = {}
-
-
-def _split_factor_chain(ticker: str) -> list[tuple[str, float]]:
-    """The ticker's split chain — [(effective_date, qty_multiplier)]
-    (new shares per old share), the B3 feed's per-ISIN duplicates
-    already folded.
-
-    B3's factor conventions (the v1.6 client note's own reading of the
-    live feed, confirmed against the synced rows: PETR4's 2008 2:1
-    desdobramento rides factor 100, its 1994 bonificação 33,33, its
-    2000 grupamento 100→1 rides 0,01):
-      - DESDOBRAMENTO / BONIFICAÇÃO ride the PERCENT-ON-POSITION form
-        → multiplier = 1 + f/100 (f=100 dobra a posição; f=33,33 → ×1,3333);
-      - GRUPAMENTO / INPLIT ride the DIRECT RATIO (new/old, < 1)
-        → multiplier = f (0,01 = grupamento 100→1); a defensive f > 1
-        reads as the inverse 1/f — the only grupamento shape that can
-        be meant by a number that size.
-    Effective date = COALESCE(last_date_prior, approved_on) — the
-    historico()'s own ordering convention (a stock dividend without an
-    ex-date still happened, anchored on its approval date).
-    Dedupe by (date, label, multiplier): the feed stores ONE row per
-    ISIN — PETR4's 2008 desdobramento rides TWO PETR4 rows (the ON +
-    the PN ISINs) and a naive chain would compound it 2×.
-    """
-    tk = str(ticker or "").strip().upper()
-    # [v2.2.0.10] the resolved root rides the key (see the cache's
-    # block comment): a root switch is a MISS, never the previous
-    # root's chain — the same contract _events' (root, ticker) key
-    # already keeps.
-    key = (_data_root_key(), tk)
-    hit = _SPLIT_FACTOR_CACHE.get(key)
-    if hit is not None:
-        return hit
-    chain: list[tuple[str, float]] = []
-    try:
-        from data_sources.b3.dividends.catalog import connect
-        conn = connect(read_only=True)
-        try:
-            rows = conn.execute(
-                "SELECT label, approved_on, last_date_prior, factor "
-                "FROM stock_dividends WHERE ticker = ?",
-                (tk,),
-            ).fetchall()
-        finally:
-            conn.close()
-        seen: set[tuple[str, str, float]] = set()
-        for r in rows:
-            label = (r["label"] or "").strip().upper()
-            if not any(k in label for k in _SPLIT_ACTION_LABELS):
-                continue          # the redemption family — see the note above
-            f = _num_or_none(r["factor"])
-            if f is None or f <= 0:
-                continue          # B3 ships the occasional factor-less row
-            if "GRUPAMENTO" in label or "INPLIT" in label:
-                m = f if f < 1 else 1.0 / f
-            else:
-                m = 1.0 + f / 100.0
-            eff = (r["last_date_prior"] or r["approved_on"] or "")[:10]
-            if not eff:
-                continue
-            key = (eff, label, round(m, 9))
-            if key in seen:
-                continue
-            seen.add(key)
-            chain.append((eff, m))
-        chain.sort()
-    except Exception as e:
-        # missing DB / missing table (the seeded fixtures carry only
-        # cash_dividends) / any read error → NO chain → the raw rates
-        # ride unchanged (an adjustment we cannot compute honestly is
-        # an adjustment we do not make).
-        _log_err("proventos split chain", e)
-        chain = []
-    _SPLIT_FACTOR_CACHE[key] = chain
-    return chain
-
-
-def _split_adjusted_rate(ticker: str, ex_date: str | None,
-                         rate: float | None,
-                         as_of: str | None = None) -> float | None:
-    """[v2.1.14] The rate re-based onto a comparable per-share count.
-
-    adjusted = rate ÷ Π(multiplier of every split whose effective date
-    falls in ex_date ≤ eff ≤ as_of) — the cumulative chain: a dividend
-    paid before a 2:1 split was paid on PRE-split shares (1 old share
-    became 2), so its per-share value halves on today's count. `as_of`
-    bounds the chain: None (default) → today (the per-year DPA table,
-    Δ%, TTM reads — every year on ONE comparable basis); an explicit
-    date → the chain up to that date (the year-end YIELD divides by
-    THAT year's 31/12 close, so a LATER split must not discount it).
-    Events after the last split ride an empty chain — the no-op that
-    keeps the TTM reads safe (recent rates are already on current
-    shares; a split inside the window adjusts exactly the months
-    before it). No anchor date / no rate → the raw value stays (the
-    honest read beats an invented adjustment).
-    """
-    if rate is None:
-        return None
-    if not ex_date or len(str(ex_date)) < 10:
-        return rate
-    ex = str(ex_date)[:10]
-    cum = 1.0
-    for eff, m in _split_factor_chain(ticker):
-        if eff >= ex and (as_of is None or eff <= as_of):
-            cum *= m
-    if cum == 1.0:
-        return rate
-    return float(rate) / cum
-
+# [v2.2.1.16] _num_or_none · _days_between · _ticker_share_class · the
+# split chain (_split_factor_chain/_split_adjusted_rate/_SPLIT_FACTOR_CACHE)
+# MOVED to the dividends engine with the canonical builder — the module
+# names above are the engine's own objects (the import block at the top):
+# ONE implementation, the engine's DPA read and this module's per-year/
+# per-month/TTM surfaces speak the same numerics (never a fork).
 
 # [v2.1.1 · the trio rework] _quarter_end RETIRED — the TTM quarterly
 # series is gone (the overview now ships the Anual's own year-end
@@ -435,14 +307,6 @@ class ProventosService:
             series = []
         return ([p["date"] for p in series], [p["close"] for p in series])
 
-    @staticmethod
-    def _last_close_before(dates: list[str], closes: list[float],
-                           ref: str) -> float | None:
-        """Last close strictly BEFORE `ref` (the cum-price for yield at ex)."""
-        i = bisect_left(dates, ref) - 1
-        if i < 0:
-            return None
-        return closes[i]
 
     # ── shared: all events, deduped + enriched + cached ─────────────────────
 
@@ -466,9 +330,13 @@ class ProventosService:
     def _events(self, ticker: str, offline: bool = False) -> list[dict]:
         """All cash provents for `ticker` — deduped, normalized, enriched.
 
-        Each event: {ex_date, pay_date, approved_on, event_date, year, type,
-        type_key, rate, rate_color, yield_ex, related_to, remarks, classes,
-        future}. Sorted by event date ASC. Cached 60s.
+        Each event: the canonical model (data_com, data_ex, pagamento,
+        approved_on, type_key, rate, rate_adj, jcp_gross, share_class,
+        unit_composed, source — [v2.2.1.16] built by the dividends
+        engine's ONE normalizer) + the surface fields (ex_date, pay_date,
+        event_date, year, type, yield_ex, related_to, remarks, classes,
+        future, rate_color, yield_color). Sorted by event date ASC.
+        Cached 60s.
 
         [v1.28.6 fix 1] SELF-HEAL: when NEITHER dividends.db NOR the DDM
         agenda has a single row for the ticker (the "Nenhum provento
@@ -527,331 +395,36 @@ class ProventosService:
             self._events_cache[key] = (time.monotonic(), events, offline)
         return events
 
-    # [v2.1.14] deepseek 2 — the composition disclosure the combined
-    # unit row carries on its remarks (the histórico shows it on the
-    # event; the honest caveat rides the number it qualifies).
-    _UNIT_COMPOSE_NOTE = ("composição 1 ON + 1 PN assumida — TAEE11 e "
-                          "KLBN11 têm 1 ON + 2 PN; sem o detalhe por "
-                          "unidade na fonte, a soma é a melhor "
-                          "estimativa honesta")
-
-    @staticmethod
-    def _unit_pair_rows(rows: list[dict]) -> tuple[dict, dict] | None:
-        """[v2.1.14] The (OR, PN) class pair of a unit's event group —
-        None when the group carries no dual-class pair, or carries the
-        unit's OWN row (the UN marker — the source of truth that wins
-        before any combine)."""
-        unit_row = on_row = pn_row = None
-        for r in rows:
-            marker = (r.get("isin_code") or "")[9:11]
-            if marker == "UN":
-                unit_row = r
-            elif marker == "OR" and on_row is None:
-                on_row = r
-            elif marker == "PR" and pn_row is None:
-                pn_row = r
-        if unit_row is not None:
-            return None                    # B3 carries the unit itself
-        if on_row is not None and pn_row is not None:
-            return on_row, pn_row
-        return None
-
-    @staticmethod
-    def _pick_class_row(rows: list[dict], ticker: str) -> dict:
-        """When share classes carry DIFFERENT rates, pick the ticker's class.
-
-        ISIN convention: the share-class marker sits at NSIN positions 7-8
-        (string slice [9:11]): 'PR' = preferencial, 'OR' = ordinária. Ticker
-        suffix rule (B3): '3' = ON (prefer 'OR'); '4'–'8' = PN classes A–D
-        (prefer 'PR'); UNITS ('11') and anything unmatched → highest rate
-        (the PN minimum-dividend asymmetry makes this the safer display).
-        [v2.0.8] The old rule read ONLY the final digit and treated every
-        even digit as PN — a '7' ticker (PNC, a preferred class) wrongly
-        picked the ordinary row and an '11' unit wrongly picked ON (the
-        external review's P1 finding).
-        [v2.1.14] deepseek 2 — THE UNIT COMBINE: a …11 ticker's group
-        with the two CLASS rows and NO row for the unit itself reads
-        rate_on + rate_pn (the standard B3 unit is 1 ON + 1 PN — the
-        unit's holder receives BOTH shares' proventos; the old
-        highest-rate fallback kept ONE class's rate and understated the
-        unit ~2×). B3's own unit row (ISIN marker 'UN') still wins —
-        the source of truth; the 1 ON + 2 PN shapes (TAEE11, KLBN11)
-        are the disclosed exception (the combined row's remarks carry
-        the composition note).
-        """
-        want = None
-        if ticker and len(ticker) >= 2 and ticker[-2:] == "11":
-            # [v2.1.14] THE UNIT LANE — see docstring. B3's OWN unit row
-            # (ISIN marker 'UN') is the source of truth: it carries the
-            # unit's own per-unit rate and beats BOTH the combine and
-            # the highest-rate fallback (a ZZ tail with a bigger number
-            # is not the unit's provento).
-            un_row = next((r for r in rows
-                           if (r.get("isin_code") or "")[9:11] == "UN"), None)
-            if un_row is not None:
-                return un_row
-            pair = ProventosService._unit_pair_rows(rows)
-            if pair is not None:
-                on_row, pn_row = pair
-                r_on = _num_or_none(on_row.get("rate")) or 0.0
-                r_pn = _num_or_none(pn_row.get("rate")) or 0.0
-                combined = dict(on_row)
-                combined["rate"] = r_on + r_pn
-                base_rem = (on_row.get("remarks") or "").strip()
-                combined["remarks"] = (
-                    (base_rem + " · " if base_rem else "")
-                    + ProventosService._UNIT_COMPOSE_NOTE)
-                # [v2.1.15] deepseek 3 — the exception rides LOUD: the
-                # ⚠ flag on the rate cell (a remarks footnote was the
-                # only surface that said "assumed 1 ON + 1 PN" while
-                # TAEE11/KLBN11's true 1+2 shape still reads ~33% low).
-                combined["unit_composed"] = True
-                return combined
-            want = None            # units → highest-rate fallback (above)
-        elif ticker and ticker[-1:].isdigit():
-            digit = ticker[-1]
-            if digit == "3":
-                want = "OR"        # ordinária
-            elif digit in "45678":
-                want = "PR"        # PN classes A–D
-        if want:
-            for r in rows:
-                if (r.get("isin_code") or "")[9:11] == want:
-                    return r
-        return max(rows, key=lambda r: _num_or_none(r.get("rate")) or 0.0)
-
+    # [v2.2.1.16] THE UNIFICATION DELEGATE — the canonical event
+    # construction lives in the dividends engine (build_canonical_events —
+    # the ONE normalizer whose model + TTM basis the engine's docstring
+    # documents). This service injects ITS OWN price map (the yield-at-ex
+    # enrichment — including the test fakes that patch _price_map) and
+    # adds the webui chips on top; every other field (data_com/data_ex/
+    # pagamento, rate/rate_adj, jcp_gross, share_class, unit_composed,
+    # source — the engine's model) rides as built.
     def _fetch_events(self, tk: str) -> list[dict]:
-        from data_sources.b3.dividends.catalog import connect
-        try:
-            conn = connect(read_only=True)
-        except FileNotFoundError:
-            # [v1.22.4] No B3 dividends.db at all — the DDM merge below
-            # still fills what the agenda source knows (graceful, not
-            # an empty tab).
-            conn = None
-        rows: list[dict] = []
-        if conn is not None:
-            try:
-                rows = [dict(r) for r in conn.execute(
-                    "SELECT label, isin_code, approved_on, last_date_prior, "
-                    "       rate, related_to, payment_date, remarks "
-                    "FROM cash_dividends WHERE ticker=? "
-                    "ORDER BY COALESCE(last_date_prior, payment_date, approved_on) ASC",
-                    (tk,),
-                ).fetchall()]
-            finally:
-                conn.close()
+        """The canonical events for `tk` + the webui chip pair.
 
-        if not rows:
-            # Still run the pipeline (the DDM merge + enrichment) — an
-            # empty B3 answer is not the end of the events.
-            dates: list[str] = []
-            closes: list[float] = []
-            try:
-                dates, closes = self._price_map(tk, "1990-01-01",
-                                                date.today().isoformat())
-            except Exception as e:
-                _log_err("proventos price map", e)
-            events = self._merge_ddm(tk, [], dates, closes,
-                                     date.today().isoformat())
-            events.sort(key=lambda e: e["event_date"] or "")
-            return events
-
-        # ── dedupe across share classes ──
-        groups: dict[tuple, list[dict]] = {}
-        order: list[tuple] = []
-        for r in rows:
-            key = (r.get("label"), r.get("approved_on"), r.get("last_date_prior"),
-                   r.get("payment_date"), r.get("related_to"))
-            if key not in groups:
-                groups[key] = []
-                order.append(key)
-            groups[key].append(r)
-
-        merged: list[tuple[dict, int]] = []
-        for key in order:
-            grp = groups[key]
-            rates = {_num_or_none(r.get("rate")) for r in grp}
-            rates.discard(None)
-            # [v2.1.14] deepseek 2 — a UNIT ticker's group resolves
-            # through _pick_class_row EVEN when the two class rates are
-            # EQUAL (the common case: 1,00 ON + 1,00 PN): the old
-            # len(rates) <= 1 branch kept grp[0] and understated the
-            # unit's provento 2× (the unit holds BOTH shares — the
-            # combine applies to equal rates just the same).
-            if len(rates) <= 1 and not (
-                    len(tk) >= 2 and tk[-2:] == "11"
-                    and self._unit_pair_rows(grp) is not None):
-                keep, classes = grp[0], len({r.get("isin_code") for r in grp})
-            else:
-                keep, classes = self._pick_class_row(grp, tk), 1
-            merged.append((keep, classes))
-
-        # ── price context for yield-at-ex (one scan, graceful when missing) ──
-        today = date.today().isoformat()
-        dates: list[str] = []
-        closes: list[float] = []
-        try:
-            dates, closes = self._price_map(tk, "1990-01-01", today)
-        except Exception as e:
-            _log_err("proventos price map", e)
-
-        # ── normalize + enrich ──
-        events: list[dict] = []
-        for keep, classes in merged:
-            label_raw = (keep.get("label") or "").strip().upper()
-            type_pt, type_key = _TYPES.get(label_raw,
-                                           (label_raw.title() or "—", "outros"))
-            ex_date = keep.get("last_date_prior") or ""
-            pay_date = keep.get("payment_date") or ""
-            approved = keep.get("approved_on") or ""
-            event_date = ex_date or pay_date or approved
-            rate = _num_or_none(keep.get("rate"))
-            yield_ex = None
-            if rate is not None and dates and ex_date:
-                px = self._last_close_before(dates, closes, ex_date)
-                if px is not None and px > 0:
-                    yield_ex = rate / px
-            events.append({
-                "ex_date": ex_date,
-                "pay_date": pay_date,
-                "approved_on": approved,
-                "event_date": event_date,
-                "year": int(event_date[:4]) if event_date[:4].isdigit() else None,
-                "type": type_pt,
-                "type_key": type_key,
-                "rate": rate,
-                "rate_color": _dpa_color(rate),
-                "yield_ex": yield_ex,
-                # [v1.28.10] the dividend-yield ladder chip (the same
-                # scheme the KPI + anual table wear) for the histórico's
-                # Yield Ex column — mirrors rate_color's contract.
-                "yield_color": _divyield_chip(yield_ex),
-                "related_to": keep.get("related_to") or "",
-                "remarks": keep.get("remarks") or "",
-                # [v2.1.15] deepseek 3 — the unit-combine flag rides the
-                # event (the client paints ⚠ on the rate cell).
-                "unit_composed": bool(keep.get("unit_composed")),
-                "classes": classes,
-                "future": bool(pay_date and pay_date > today),
-                "source": "b3",
-            })
-        events = self._merge_ddm(tk, events, dates, closes, today)
-        events.sort(key=lambda e: e["event_date"] or "")
-        return events
-
-    # ── [v1.22.4] second source: DDM agenda ─────────
-
-    _DDM_TYPES = {"Dividendo": ("Dividendo", "div"),
-                  "JCP": ("JCP", "jcp"),
-                  "Rendimento": ("Rendimento", "rend"),
-                  "Atualização Monetária": ("Atualização Monetária", "at_monetaria"),
-                  "Restituição": ("Restituição de Capital", "rest")}
-
-    def _merge_ddm(self, tk: str, events: list[dict],
-                   dates: list[str], closes: list[float],
-                   today_iso: str) -> list[dict]:
-        """Merge the DDM agenda rows into the B3 events — no duplicates.
-
-        The two sources disagree on coverage (the B3 provents API misses
-        recent/odd events the agenda publishes and vice-versa — the
-        user-visible "proventos limitados"). B3 rows WIN on collision
-        (they carry approved_on + remarks + the share-class detail);
-        a DDM row is a duplicate when the type matches AND the ex-dates
-        are within 5 days AND the per-share rates are within 2% (the
-        sources follow slightly different date conventions — data com vs
-        ex-date — and rounding).
+        Sorted by event date ASC; see the engine module's model block —
+        the shapes the tab reads (ex_date, pay_date, event_date, year,
+        type, type_key, rate, rate_adj, yield_ex, related_to, remarks,
+        classes, future, source, and the new date trio data_com/data_ex/
+        pagamento) all ride the canonical build.
         """
-        try:
-            from data_sources.ddm.dividends.catalog import connect as ddm_connect
-        except Exception:
-            return events
-        try:
-            conn = ddm_connect(read_only=True)
-            rows = [dict(r) for r in conn.execute(
-                "SELECT tipo, value, record_date, ex_date, payment_date "
-                "FROM dividends WHERE ticker = ?", (tk,)).fetchall()]
-            conn.close()
-        except Exception:
-            return events
-        if not rows:
-            return events
-
-        def _iso(v: Any) -> str:
-            s = str(v or "")
-            return s[:10] if len(s) >= 10 else ""
-
-        for r in rows:
-            type_pt, type_key = self._DDM_TYPES.get(
-                (r.get("tipo") or "").strip(),
-                ((r.get("tipo") or "").strip().title() or "—", "outros"))
-            rate = _num_or_none(r.get("value"))
-            ex_date = _iso(r.get("ex_date")) or _iso(r.get("record_date"))
-            pay_date = _iso(r.get("payment_date"))
-            event_date = ex_date or pay_date
-            if not event_date or rate is None:
-                continue
-            dup = False
-            for ev in events:
-                if ev.get("type_key") != type_key:
-                    continue
-                ev_ex = ev.get("ex_date") or ev.get("event_date") or ""
-                near_date = (abs(_days_between(ev_ex, ex_date)) <= 5
-                             or (pay_date and ev.get("pay_date") == pay_date))
-                ev_rate = ev.get("rate")
-                close_rate = (ev_rate is not None and
-                              abs(ev_rate - rate) <= max(0.0005, abs(ev_rate) * 0.02))
-                if near_date and (close_rate or ev_rate is None or rate == 0):
-                    # [v2.1.14] openai P1 1.4 — ENRICH, don't discard:
-                    # the B3 twin carries NO rate (ev_rate is None) while
-                    # the DDM row HAS one — "B3 wins" used to drop BOTH
-                    # (a B3 row with no per-share value AND the DDM row
-                    # that carried it). The B3 row keeps its approved_on /
-                    # remarks / share-class detail and GAINS the DDM rate
-                    # (+ its yield-at-ex, recomputed on the same price
-                    # map) — the merge's whole point is the two sources
-                    # disagreeing on COVERAGE, not on truth.
-                    if ev_rate is None and rate is not None and rate != 0:
-                        ev["rate"] = rate
-                        ev["rate_color"] = _dpa_color(rate)
-                        if dates and ex_date:
-                            px = self._last_close_before(dates, closes, ex_date)
-                            if px is not None and px > 0:
-                                ev["yield_ex"] = rate / px
-                                ev["yield_color"] = _divyield_chip(ev["yield_ex"])
-                        rem = (ev.get("remarks") or "").strip()
-                        if "Dados de Mercado" not in rem:
-                            ev["remarks"] = (
-                                (rem + " · " if rem else "")
-                                + "valor por ação: Dados de Mercado (agenda)")
-                    dup = True
-                    break
-            if dup:
-                continue
-            yield_ex = None
-            if dates and ex_date:
-                px = self._last_close_before(dates, closes, ex_date)
-                if px is not None and px > 0:
-                    yield_ex = rate / px
-            events.append({
-                "ex_date": ex_date,
-                "pay_date": pay_date,
-                "approved_on": "",
-                "event_date": event_date,
-                "year": int(event_date[:4]) if event_date[:4].isdigit() else None,
-                "type": type_pt,
-                "type_key": type_key,
-                "rate": rate,
-                "rate_color": _dpa_color(rate),
-                "yield_ex": yield_ex,
-                "yield_color": _divyield_chip(yield_ex),
-                "related_to": "",
-                "remarks": "fonte: Dados de Mercado (agenda)",
-                "classes": 1,
-                "future": bool(pay_date and pay_date > today_iso),
-                "source": "ddm",
-            })
+        events = _engine_build_events(tk, price_map=self._price_map)
+        for e in events:
+            e["rate_color"] = _dpa_color(e.get("rate"))
+            e["yield_color"] = _divyield_chip(e.get("yield_ex"))
         return events
+
+    # [v2.2.1.16] _pick_class_row/_unit_pair_rows/_UNIT_COMPOSE_NOTE/_DDM_TYPES
+    # /_merge_ddm MOVED to the dividends engine with the canonical builder —
+    # the class keeps the SAME name bound to the engine's SAME function
+    # (the suite's class-level calls keep working; the rule and the
+    # builder resolve groups through ONE implementation).
+    _pick_class_row = staticmethod(_engine_pick_class_row)
+
 
     # ── shared helpers ──────────────────────────────────────────────────────
 
@@ -1123,7 +696,10 @@ class ProventosService:
                       "ficam de fora (estão no Próximo Pagamento). [v2.1.14] "
                       "Renda apenas: exclui Restituição de Capital (devolução "
                       "de capital, não renda — está no card ao lado quando "
-                      "houver); DPA ajustado por desdobramentos/grupamentos."),
+                      "houver); DPA ajustado por desdobramentos/grupamentos. "
+                      "[v2.2.1.16] JCP entra pelo valor BRUTO por ação — a "
+                      "mesma base documentada no motor de DPA (a janela de "
+                      "12M que o Valuation lê)."),
             # [v2.0.9] The honest 5A label (the external review round's
             # finding): the average rides the EVENT-BEARING years (a
             # no-dividend year is indistinguishable from a coverage
@@ -1225,13 +801,30 @@ class ProventosService:
             if not ev:
                 return [{"label": "Data de pagamento", "value": "—"}]
             tipo_chip = _tipo_chip(ev.get("type_key"))
+            # [v2.2.1.16] THE DATE TRIO ON THE SURFACE (the roadmap's
+            # model ask): Data de pagamento (pagamento), Data com (the
+            # B3 last_date_prior) and Data-ex read SEPARATE fields — the
+            # data-ex is the RESOLVED next session after the data com
+            # (the event's own data_ex), "—" when the calendar can't see
+            # past the data com yet (an announced-but-unscheduled event).
+            rate_row = {"label": "Valor por ação", "value": _fmt_rate(ev["rate"]),
+                        "chip": _dpa_color(ev["rate"])}
+            # [v2.2.1.16] the GROSS-BASIS LABEL rides the JCP rate row
+            # (the roadmap's gross-vs-net ask — the same jcp_gross flag
+            # the canonical model carries): the value shown is BRUTO.
+            if ev.get("jcp_gross") or \
+                    (ev.get("type_key") or "") == "jcp":
+                rate_row["tooltip"] = (
+                    "JCP: valor BRUTO por ação — o líquido desconta o "
+                    "IRRF de 15% na nota da corretora.")
             rows = [
-                {"label": "Data de pagamento", "value": _fmt_date(ev["pay_date"])},
-                {"label": "Data-ex", "value": _fmt_date(ev["ex_date"])},
+                {"label": "Data de pagamento", "value": _fmt_date(ev.get("pay_date"))},
+                {"label": "Data com", "value": _fmt_date(ev.get("data_com")
+                                                          or ev.get("ex_date"))},
+                {"label": "Data-ex", "value": _fmt_date(ev.get("data_ex"))},
                 {"label": "Tipo", "value": ev["type"], "chip": tipo_chip,
                  "tooltip": _TYPE_TOOLTIPS.get(ev["type"], "")},
-                {"label": "Valor por ação", "value": _fmt_rate(ev["rate"]),
-                 "chip": _dpa_color(ev["rate"])},
+                rate_row,
                 {"label": "Relativo a", "value": ev["related_to"] or "—"},
             ]
             if ev.get("yield_ex") is not None:

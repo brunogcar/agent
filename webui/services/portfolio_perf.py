@@ -631,11 +631,22 @@ def cash_ledger(scope: str, offline: bool = False,
         cash += amt
         acc_cash[acc_id] = cash
         acc_points.setdefault(acc_id, []).append((d, round(cash, 2)))
-        _run += amt
-        events.append({"date": d, "kind": kind, "amount": round(amt, 2),
-                       "account_id": acc_id,
-                       "balance": round(_run, 2)})
+        # [v2.2.1.16] deepseek 1 — THE AUDIT TRAIL IS SETTLED-ONLY: the
+        # per-account curve still extends past today (balance_at's
+        # "as of" bisect owns every read — a scheduled aporte is the
+        # projection layer's business), but the LEDGER the 💰 Caixa
+        # view renders and its running saldo now book ONLY settled
+        # lines — the old unconditional block appended the future leg
+        # with a future-inclusive "balance", a settled-looking line
+        # for money that never happened (the walk's audit reads as a
+        # reconciliation against the broker, and tomorrow's aporte
+        # does not reconcile against today's statement).
         if settled:
+            _run += amt
+            events.append({"date": d, "kind": kind,
+                           "amount": round(amt, 2),
+                           "account_id": acc_id,
+                           "balance": round(_run, 2)})
             if kind == "deposit":
                 totals["deposits"] += amt
             elif kind == "withdraw":
@@ -714,12 +725,19 @@ def cash_ledger(scope: str, offline: bool = False,
         "implicit_by_account": {k: round(v, 2) for k, v in
                                  sorted(implicit_by_acc.items())},
         "implicit_total": round(sum(implicit.values()), 2),
-        # [v2.2.0.1] the audit ledger — every walk line, chronological,
-        # with the consolidated running saldo after each (the implicit
-        # fills included, kind "implicit").
+        # [v2.2.0.1] the audit ledger — every SETTLED walk line,
+        # chronological, with the consolidated running saldo after each
+        # (the implicit fills included, kind "implicit"; [v2.2.1.16] the
+        # future legs stay out — the funds table and future_movs carry
+        # the scheduled rows).
         "events": events,
         "dividends_meta": div_meta,
-        "first_date": movs[0][0] if movs else None,
+        # [v2.2.1.16] openai 2 — first_date answers the book's first
+        # SETTLED movement (a scheduled-only book owns none): the
+        # resumo's has_movs gate and the Caixa view's no_txs gate both
+        # ask "has anything happened", never "is anything scheduled"
+        # (the funds table still carries the scheduled rows below).
+        "first_date": next((m[0] for m in movs if m[0] <= today), None),
     }
 
 
@@ -861,8 +879,12 @@ def resumo_report(scope: str = "all") -> dict[str, Any]:
                  "value_br": zero, "due_br": "sem posições em carteira"},
             ]
             return out
+        # [v2.2.1.16] openai 2 — the empty now also owns the
+        # SCHEDULED-ONLY book (a future aporte on the books, nothing
+        # settled): has_movs reads cash_ledger's SETTLED first_date,
+        # so the six cells never answer money that never happened.
         out["empty"] = ("Posição zerada — o resumo acende com a primeira "
-                        "posição aberta.")
+                        "posição aberta ou movimentação liquidada.")
         return out
     svc._refresh_quotes(set(held))
     # [v2.2.1.14] THE TRUE 21-MARKET-SESSION BASELINE (the roadmap's
@@ -1837,16 +1859,32 @@ def performance_report(scope: str) -> dict[str, Any]:
     # no transactions AND no cash movements; a fund-only book walks
     # the same aporte-first window the aporte-before-buy book already
     # rides ([v2.0.10] mistral B3).
+    today = _brazil_today().isoformat()   # [v2.1.15.7] mistral F3
     fund_dates_all = [f.get("date") for f in (snap.get("funds") or [])
                       if f.get("account_id") in account_ids and f.get("date")]
-    if not txs and not fund_dates_all:
+    # [v2.2.1.16] openai 2 — THE WINDOW READS SETTLED DATES ONLY: the
+    # measurement period (first_date · perf_start · the days counters)
+    # is money that HAS happened — a movement dated AFTER today is a
+    # scheduled flow (the same settled/future seam the TWR chain, the
+    # ledger and today's balance already own). The old gate answered
+    # a FUTURE-ONLY book (no txs, one aporte dated next week) with a
+    # live report whose window started in the future — price_days and
+    # total_days NEGATIVE, perf_start after today, the monthly grid's
+    # ``perf_start <= g <= today`` filter emptying every point — the
+    # scheduled money moved the measurement itself. A scheduled-only
+    # book owns no window at all: the honest not-yet-started empty
+    # (the Caixa tab still shows the scheduled rows — the funds
+    # table never filtered them).
+    fund_dates_settled = [d for d in fund_dates_all if str(d) <= today]
+    tx_dates_settled = [str(t.get("date") or today) for t in txs
+                        if str(t.get("date") or today) <= today]
+    if not tx_dates_settled and not fund_dates_settled:
         return {"ok": True, "empty": "no_txs"}
-
-    today = _brazil_today().isoformat()   # [v2.1.15.7] mistral F3
-    # [v2.0.13] no trades → the window starts at the first fund date
-    # (the cash-only book above); with trades it stays the first tx.
-    first_date = (min(t.get("date") or today for t in txs)
-                  if txs else min(fund_dates_all))
+    # [v2.0.13] no SETTLED trades → the window starts at the first
+    # settled fund date (the cash-only book above); with settled
+    # trades it stays the first settled tx.
+    first_date = (min(tx_dates_settled) if tx_dates_settled
+                  else min(fund_dates_settled))
     # [v2.0.10] The days counter starts HERE, before either TWR branch
     # (the external review round's P1, openai 1.4): ``days`` used to be
     # assigned only inside the price-TWR branch — a book with ONLY corp
@@ -1867,7 +1905,9 @@ def performance_report(scope: str) -> dict[str, Any]:
     # mtime-cached duplicate made perf_start and fund_dates disagree
     # whenever the background metadata thread wrote between the two
     # calls (rare, but the pattern was one extra snapshot per report).
-    fund_dates = fund_dates_all
+    # [v2.2.1.16] openai 2 — the benchmark base is the SETTLED list
+    # (the window never rides a scheduled aporte's date).
+    fund_dates = fund_dates_settled
     perf_start = min([first_date, *fund_dates]) if fund_dates else first_date
     total_days = (date.fromisoformat(today) -
                   date.fromisoformat(perf_start)).days
@@ -3590,6 +3630,32 @@ def intraday_report(scope: str) -> dict[str, Any]:
         base_prev = math.fsum(held[tk] * tk_ff[tk][times[0]]
                               for tk in tk_series) or 1.0
 
+    # [v2.2.1.16] THE DIÁRIO WALK'S DIVIDEND CREDITS (the caixa item):
+    # a pay-date DURING the session steps the walk once — the day's net
+    # provento credit for THIS book (the events whose PAGAMENTO equals
+    # the session's own date). The read reuses _dividend_cashflows's
+    # entitlement × net-rate walk VERBATIM (the same ex-date ladder +
+    # the same _net_rate JCP netting the 💰 Caixa ledger rides — never
+    # a forked entitlement): called with today=book_date it answers
+    # every PAID flow, and the pay_date == book_date filter keeps only
+    # today's credits (offline: local SQLite, the same grid-speed
+    # contract the walk's other reads own). The settlement point is
+    # the session's CLOSE — the B3 payout lands at fechamento — so the
+    # credit rides the LAST slot of the grid: the curve steps ONCE at
+    # the end (a cash event, never a price move; a series that ends
+    # before the close still lands the credit at its own last known
+    # point — the grid's own close).
+    day_credit = 0.0
+    try:
+        if book_date:
+            flows, _prov_meta = _dividend_cashflows(accounts, txs,
+                                                    book_date,
+                                                    offline=True)
+            day_credit = math.fsum(cash for pay, cash, _acc in flows
+                                   if pay == book_date)
+    except Exception:
+        day_credit = 0.0
+
     profit: list[float] = []
     bench_gain: dict[str, list[float]] = {n: [] for n in bench}
     bench_gain.update({n: [] for n in bench_flat})
@@ -3603,6 +3669,12 @@ def intraday_report(scope: str) -> dict[str, Any]:
     for t in times:
         v = math.fsum(held[tk] * tk_ff[tk].get(t, prevs[tk])
                       for tk in tk_series)
+        # [v2.2.1.16] the credit lands at FECHAMENTO — the last slot
+        # of the grid steps once by the day's net credit (see the
+        # day_credit block above); value_now/day_gain follow, so the
+        # day's read owns the credit that actually landed today.
+        if day_credit and t == times[-1]:
+            v += day_credit
         value_now = v
         profit.append(round(v - base_prev, 2))
         for n in list(bench) + list(bench_flat):
@@ -3744,6 +3816,14 @@ def intraday_report(scope: str) -> dict[str, Any]:
         notes.append("Há transações com data deste pregão — o ganho do "
                      "dia as lê como se mantidas desde o fechamento "
                      "anterior (a transação não carrega hora).")
+    # [v2.2.1.16] the day's dividend credit disclosure — a provento
+    # whose pagamento landed ON this session steps the walk once at the
+    # close (the credit rides the curve); the note names the number so
+    # the step at the last slot reads for what it is.
+    if day_credit:
+        notes.append("💰 Proventos creditados hoje: "
+                     + (_sbrl(day_credit) or "")
+                     + " (a curva do dia inclui o crédito)")
 
     # [v2.1.15.2] THE DAILY.PNG CONTRACT — the carteira's day gain as
     # COLUMNS + the index twins as STEPPED AREAS (the BOVA/SP500

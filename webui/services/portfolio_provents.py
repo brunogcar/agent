@@ -26,8 +26,14 @@ position-detail drawer. The Carteira txs × dividends.db events join:
 
 Boundaries surfaced in the payload: JCP rates are GROSS (the 15% IRRF
 shows on the nota); rates are per-share NET-of-nothing values from
-dividends.db (the proventos tab's own source); a missing dividends.db
-degrades to the empty report with the sync hint.
+the canonical proventos event model ([v2.2.1.16] the ONE pipeline the
+Proventos tab and the DPA engine read — ProventosService._fetch_events
+delegates to the dividends engine's build_canonical_events); the
+jcp_gross flag rides the event itself and the Carteira's OWN NET
+conversion (rate × 0,85 below) stays EXPLICIT — the surfaces that show
+net say so, the surfaces that show gross label bruto (the Proventos tab's
+tooltips). A missing dividends.db degrades to the empty report with the
+sync hint.
 """
 from __future__ import annotations
 
@@ -975,9 +981,14 @@ def adjusted_cost_by_ticker(scope: str) -> dict[str, dict[str, Any]]:
                 def _attribute(ev: dict) -> None:
                     """Pay one event to every lot alive NOW (at its ex)."""
                     rate = float(ev.get("rate"))
+                    # [v2.2.1.16] the canonical model's jcp_gross flag
+                    # names the GROSS basis (the type_key twin); the NET
+                    # conversion the cash ledger books stays EXPLICIT
+                    # here — never a silent basis switch.
                     rate_net = (
                         rate * (1.0 - _JCP_IRRF)
                         if str(ev.get("type_key") or "") == "jcp"
+                        or ev.get("jcp_gross")
                         else rate)
                     for lot in lots:
                         lot["r"] += rate_net * lot["q"]

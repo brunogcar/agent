@@ -229,9 +229,36 @@ _fp_cache: dict[str, tuple[str | None, float]] = {}  # key → (fingerprint, tim
 
 
 def _get_cached_fingerprint(engine_name: str, company: str) -> str | None:
-    """Get fingerprint with 60s in-memory TTL."""
-    key = f"{engine_name}|{company}"
-    now = _threading.get_ident()  # not used for time, just to get module
+    """Get fingerprint with 60s in-memory TTL.
+
+    [v2.2.1.16] ITEM 2 (dados) — THE MEMO IS PER SOURCE, NOT PER ENGINE.
+    The old key was f"{engine_name}|{company}": ~30 distinct DFP-sourced
+    engine functions (revenue_at, earnings_at, ebit_at, …) each triggered
+    its OWN DFP+ITR fingerprint refresh per company per TTL window —
+    ~120 fingerprint queries (each a connect + MAX/SUM/COUNT over contas)
+    for what is 4-5 queries' worth of information. The memo key is now
+    the RESOLVED SOURCE (dfp/cotahist/dividends/sgs/fre) + company —
+    two engines that share a source share ONE refresh. SGS keys carry
+    the series code (different series = different MAX(ref_date) — they
+    must not collide). Thread-safety unchanged (_aux_lock).
+
+    [v2.2.0.9 G15 — the root-isolation contract] THE RESOLVED DATA ROOT
+    JOINS THE KEY: the fingerprint reads the root's OWN DBs, so a
+    data-root switch mid-process must never be answered by the previous
+    root's memoized fingerprint (a stale fp silently served wrong
+    generation data for the full TTL window).
+    """
+    source = _ENGINE_SOURCE_MAP.get(engine_name, "dfp")
+    series = (_SGS_ENGINE_TO_SERIES.get(engine_name, 11)
+              if source == "sgs" else None)
+    root = ""
+    try:
+        from data_sources._base.catalog import resolve_data_root
+        root = str(resolve_data_root()[0])
+    except Exception:
+        root = ""
+    key = (f"{root}|{source}|{company}|{series}" if series is not None
+           else f"{root}|{source}|{company}")
     import time as _time
     now = _time.time()
 
@@ -241,7 +268,8 @@ def _get_cached_fingerprint(engine_name: str, company: str) -> str | None:
             if now - ts < _FP_TTL:
                 return fp
 
-    fp = get_current_fingerprint_uncached(engine_name, company)
+    fp = get_current_fingerprint_uncached(engine_name, company,
+                                            source=source, series=series)
 
     with _aux_lock:
         _fp_cache[key] = (fp, now)
@@ -276,6 +304,12 @@ def resolve_cnpj(company: str) -> str | None:
     sandbox profile). Negatives now live 60s (a sync landing mid-TTL
     repairs within a minute); positives stay cached forever as before.
 
+    [v2.2.0.9 G15 — the root-isolation contract] THE RESOLVED DATA ROOT
+    JOINS THE CACHE KEY: the bridge/FCA reads answer from the root's own
+    DBs, so a root switch mid-process must never serve the previous
+    root's resolution (a root-scoped bridge can hold a ticker the other
+    root never heard of — and vice versa).
+
     Returns None if the company can't be resolved.
     """
     if not company or not company.strip():
@@ -288,11 +322,20 @@ def resolve_cnpj(company: str) -> str | None:
     if len(digits) == 14:
         return digits
 
+    # [v2.2.0.9 G15] the resolved root rides the key (see docstring).
+    root = ""
+    try:
+        from data_sources._base.catalog import resolve_data_root
+        root = str(resolve_data_root()[0])
+    except Exception:
+        root = ""
+    key = f"{root}|{company}"
+
     # Check in-process cache
     import time as _time
     now = _time.time()
     with _cnpj_cache_lock:
-        hit = _cnpj_cache.get(company)
+        hit = _cnpj_cache.get(key)
         if hit is not None:
             val, exp = hit
             if val is not None or now < exp:
@@ -307,14 +350,14 @@ def resolve_cnpj(company: str) -> str | None:
             cnpj_digits = "".join(c for c in cnpj if c.isdigit())
             if len(cnpj_digits) == 14:
                 with _cnpj_cache_lock:
-                    _cnpj_cache[company] = (cnpj_digits, None)
+                    _cnpj_cache[key] = (cnpj_digits, None)
                 return cnpj_digits
     except Exception:
         pass
 
     # Negative: short-TTL (a later sync may make it resolvable)
     with _cnpj_cache_lock:
-        _cnpj_cache[company] = (None, now + 60.0)
+        _cnpj_cache[key] = (None, now + 60.0)
     return None
 
 
@@ -560,7 +603,9 @@ def _get_dividends_fingerprint(ticker: str) -> str | None:
     return "|".join(parts) if parts else None
 
 
-def get_current_fingerprint_uncached(engine_name: str, company: str) -> str | None:
+def get_current_fingerprint_uncached(engine_name: str, company: str,
+                                     source: str | None = None,
+                                     series: int | None = None) -> str | None:
     """Get the current data fingerprint for an engine + company (no TTL cache).
 
     Returns a string like "g2|3|2025-12-31|47|1250" (DFP) or "g2|2026-08-09"
@@ -572,8 +617,13 @@ def get_current_fingerprint_uncached(engine_name: str, company: str) -> str | No
     computed values — e.g. the v1.28.7 DFC '6.%' scope fix — makes every old
     untagged row miss exactly once and get rewritten with the tag.
     Returns None if the fingerprint can't be determined (→ cache miss).
+
+    [v2.2.1.16] ITEM 2 — ``source``/``series`` may be PRE-RESOLVED by the
+    caller (``_get_cached_fingerprint`` resolves them once to memo per
+    SOURCE); omitted, they resolve from the engine name exactly as before.
     """
-    source = _ENGINE_SOURCE_MAP.get(engine_name, "dfp")
+    if source is None:
+        source = _ENGINE_SOURCE_MAP.get(engine_name, "dfp")
 
     if source == "dfp":
         cnpj = resolve_cnpj(company)
@@ -585,7 +635,9 @@ def get_current_fingerprint_uncached(engine_name: str, company: str) -> str | No
     elif source == "dividends":
         fp = _get_dividends_fingerprint(company.strip().upper())
     elif source == "sgs":
-        fp = _get_sgs_fingerprint(_SGS_ENGINE_TO_SERIES.get(engine_name, 11))
+        fp = _get_sgs_fingerprint(
+            series if series is not None
+            else _SGS_ENGINE_TO_SERIES.get(engine_name, 11))
     elif source == "fre":
         cnpj = resolve_cnpj(company)
         if not cnpj:
@@ -788,6 +840,139 @@ def set_cached(engine_name: str, company: str, date: str, value: float | None) -
         _isvalid_memo_invalidate(engine_name, cnpj)
 
 
+def set_cached_batch(rows) -> None:
+    """[v2.2.1.16] ITEM 1 (dados) — write N engine rows in ONE transaction.
+
+    A cold build used to write the engine cache one row at a time (every
+    @engine_cached miss → one set_cached → its own connect + journal +
+    commit + close under the global _lock) — O(10²) cache-DB ops per
+    Financeiro/Valuation build. engine_cache_scope now COLLECTS the
+    (engine_name, company, date, value) rows of the whole scope and
+    flushes here at exit: one _lock, one connect, two executemany
+    (the engine_cache rows + one engine_cache_meta row per
+    (engine_name, cnpj)), one commit, one close.
+
+    Same drop rules as set_cached: disabled cache → nothing; None
+    values never stored; pairs whose cnpj or fingerprint resolves None
+    are dropped; the per-pair _isvalid_memo invalidations ride the
+    finally. Never raises (a cache write failure degrades to no cache).
+    """
+    if not is_enabled():
+        return
+    # Group once per (engine_name, company): resolve cnpj + fingerprint
+    # ONE time per pair (the ITEM 2 source-keyed memo makes the second+
+    # engine of the same source a TTL hit).
+    pairs: dict[tuple[str, str], tuple[str, str]] = {}
+    value_rows: list[tuple] = []
+    now = datetime.now().isoformat()
+    for engine_name, company, date, value in rows:
+        if value is None:          # set_cached's contract — None never stored
+            continue
+        pair = (engine_name, str(company))
+        if pair not in pairs:
+            cnpj = resolve_cnpj(company)
+            if not cnpj:
+                pairs[pair] = ("", "")      # sentinel — dropped
+                continue
+            fp = get_current_fingerprint(engine_name, company)
+            pairs[pair] = (cnpj, fp or "")
+        cnpj, fp = pairs[pair]
+        if not cnpj or not fp:               # unresolvable — same as today
+            continue
+        value_rows.append((engine_name, cnpj, str(date), value, now))
+    meta_rows = [(e, c, fp, now)
+                 for (e, _c), (c, fp) in pairs.items() if c and fp]
+    if not value_rows and not meta_rows:
+        return
+    try:
+        with _lock:
+            conn = connect(read_only=False)
+            try:
+                if value_rows:
+                    conn.executemany(
+                        "INSERT OR REPLACE INTO engine_cache "
+                        "(engine_name, cnpj, date, value, computed_at) "
+                        "VALUES (?, ?, ?, ?, ?)",
+                        value_rows)
+                if meta_rows:
+                    conn.executemany(
+                        "INSERT OR REPLACE INTO engine_cache_meta "
+                        "(engine_name, cnpj, source_version, cached_at) "
+                        "VALUES (?, ?, ?, ?)",
+                        meta_rows)
+                conn.commit()
+            finally:
+                conn.close()
+    except Exception:
+        pass  # never break the engine call on cache write failure
+    finally:
+        for (engine_name, cnpj), _ in pairs.items():
+            if cnpj:
+                _isvalid_memo_invalidate(engine_name, cnpj)
+
+
+def set_cached_periods_batch(rows) -> None:
+    """[v2.2.1.16] ITEM 1 — the engine_periods twin of set_cached_batch.
+
+    rows: iterable of (engine_name, company, args_suffix, periods). One
+    _lock + one connect + executemany over the serialized periods + one
+    meta row per (engine_name, cnpj) + one commit. A period payload that
+    fails the strict JSON encoder drops that row (never raises).
+    """
+    if not is_enabled():
+        return
+    pairs: dict[tuple[str, str], tuple[str, str]] = {}
+    value_rows: list[tuple] = []
+    now = datetime.now().isoformat()
+    for engine_name, company, args_suffix, periods in rows:
+        try:
+            periods_json = json.dumps(periods, cls=_StrictJSONEncoder)
+        except Exception:
+            continue
+        pair = (engine_name, str(company))
+        if pair not in pairs:
+            cnpj = resolve_cnpj(company)
+            if not cnpj:
+                pairs[pair] = ("", "")
+                continue
+            fp = get_current_fingerprint(engine_name, company)
+            pairs[pair] = (cnpj, fp or "")
+        cnpj, fp = pairs[pair]
+        if not cnpj or not fp:
+            continue
+        value_rows.append(
+            (engine_name, cnpj, str(args_suffix or ""), periods_json, now))
+    meta_rows = [(e, c, fp, now)
+                 for (e, _c), (c, fp) in pairs.items() if c and fp]
+    if not value_rows and not meta_rows:
+        return
+    try:
+        with _lock:
+            conn = connect(read_only=False)
+            try:
+                if value_rows:
+                    conn.executemany(
+                        "INSERT OR REPLACE INTO engine_periods "
+                        "(engine_name, cnpj, args_suffix, periods_json, "
+                        "computed_at) VALUES (?, ?, ?, ?, ?)",
+                        value_rows)
+                if meta_rows:
+                    conn.executemany(
+                        "INSERT OR REPLACE INTO engine_cache_meta "
+                        "(engine_name, cnpj, source_version, cached_at) "
+                        "VALUES (?, ?, ?, ?)",
+                        meta_rows)
+                conn.commit()
+            finally:
+                conn.close()
+    except Exception:
+        pass
+    finally:
+        for (engine_name, cnpj), _ in pairs.items():
+            if cnpj:
+                _isvalid_memo_invalidate(engine_name, cnpj)
+
+
 # ── Cache read/write — *_periods() (JSON-serialized lists) ───────────────────
 
 def get_cached_periods(engine_name: str, company: str, args_suffix: str = "") -> list | dict | None:
@@ -906,7 +1091,12 @@ _PAYLOAD_GEN = "gen7"
 # (set_cached / set_cached_periods), so old untagged rows invalidate
 # exactly once and are rewritten tagged. Bump on every release that
 # changes engine math.
-_ENGINE_GEN = "g3"
+# [v2.2.1.16] g3 → g4 — the MOEDA guard (ITEM 5): the DFP/ITR engine
+# fetch loops now DROP non-REAL rows (a foreign-currency amount never
+# enters the math as BRL — the engine reads None). For BRL filers the
+# values are bit-identical; for a foreign-currency filer every old row
+# must miss exactly once and recompute under the guard.
+_ENGINE_GEN = "g4"
 
 
 def webui_fingerprint(ticker: str) -> str | None:

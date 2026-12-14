@@ -243,6 +243,77 @@ def parse_escala(escala: str | None) -> float:
         return 1.0  # unknown escala = treat as units (safe default)
 
 
+# ── [v2.2.1.16] ITEM 5 (dados) — the MOEDA currency guard ───────────────────
+# The financial calculation pipeline applied ESCALA_MOEDA but never
+# interpreted MOEDA: a filer whose contas rows carry a foreign currency
+# (e.g. USD) had its amounts scale-multiplied and silently presented as
+# BRL. The helpers below centralize the one honest policy available
+# TODAY: REAL (or empty/NULL — the historical default every synced row
+# used) normalizes with the scale; any other currency carries the code
+# and normalizes to NOTHING (no local FX source exists — a silent BRL
+# assumption is exactly the bug this guard exists to kill).
+
+
+def parse_moeda(moeda: str | None) -> str:
+    """Normalize a CVM MOEDA column value to a currency code.
+
+    'REAL' / '' / None → 'BRL' (CVM's default; unmarked rows behaved as
+    REAL since the first sync — kept). Any other value → itself,
+    uppercased and stripped ('USD', 'EUR', 'DOLAR' …) — the code the
+    surfaces disclose.
+
+    Examples:
+        parse_moeda('REAL')  -> 'BRL'
+        parse_moeda(None)    -> 'BRL'
+        parse_moeda('')      -> 'BRL'
+        parse_moeda('USD')   -> 'USD'
+    """
+    if not moeda:
+        return "BRL"
+    key = str(moeda).strip().upper()
+    if key == "REAL":
+        return "BRL"
+    return key
+
+
+def moeda_is_brl(moeda: str | None) -> bool:
+    """True when a contas row's MOEDA may normalize to BRL (REAL/empty/
+    NULL — today's behavior). The engines' hot loops use this one-liner
+    to DROP foreign rows before they enter any arithmetic."""
+    return parse_moeda(moeda) == "BRL"
+
+
+def _normalize_amount(raw, escala: str | None, moeda: str | None) -> dict:
+    """One contas row → {raw_value, currency, scale, normalized_value}.
+
+    REAL (or empty/NULL): normalized_value = raw * scale — EXACTLY the
+    pre-guard behavior (raw None reads 0 * scale, as float(x or 0) did).
+    A foreign currency: normalized_value is None and the code rides
+    ``currency`` — the consumers render "—" and disclose the currency;
+    never a silent BRL assumption. Unknown currencies behave like
+    foreign.
+
+    FX POLICY (the contract a future FX source must apply to convert):
+      - BPA/BPP (snapshots): the CLOSING rate of the period's
+        data_fim_exerc (balance-sheet items are point-in-time stocks).
+      - DRE/DFC/DVA (flows): the PERIOD-AVERAGE rate over the statement's
+        window (income/cash-flow items are period aggregates).
+      - DVA is disclosed per-exercise — the average of the exercise year.
+    Until such a source exists the guard's answer is None + the code.
+    """
+    scale = parse_escala(escala)
+    currency = parse_moeda(moeda)
+    try:
+        raw_value = float(raw) if raw is not None else None
+    except (TypeError, ValueError):
+        raw_value = None
+    if currency != "BRL":
+        return {"raw_value": raw_value, "currency": currency,
+                "scale": scale, "normalized_value": None}
+    return {"raw_value": raw_value, "currency": "BRL", "scale": scale,
+            "normalized_value": (raw_value or 0.0) * scale}
+
+
 # =============================================================================
 # Pydantic V2 Models (For Structured Data / API Validation)
 # =============================================================================

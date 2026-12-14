@@ -23,6 +23,14 @@ market cap, shares). The registration tables live in the Visão Geral tab.
     <div class="metric">
       <div class="label">Último Fechamento</div>
       <div class="value price">R$ {{ header.last_close_str }}</div>
+      {# [v2.2.1.16] THE SESSION STAMP (the roadmap's snapshot ask): the
+         price's OWN session date rides NEXT TO the price — "fechamento:
+         dd/mm/aaaa" — the canonical snapshot's price_date (the same
+         two-tier price the Valuation tab reads); no date on the price →
+         the stamp simply doesn't render (never an invented session). #}
+      {% if header.price_date_br %}
+      <div class="label" style="opacity:.65;margin-top:2px">fechamento: {{ header.price_date_br }}</div>
+      {% endif %}
     </div>
     {% endif %}
     {% if header.market_cap_str %}

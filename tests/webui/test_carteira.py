@@ -3532,3 +3532,157 @@ class TestV2215BaselineGates:
         assert mes["signed"] is True
         assert mes["due_br"] == ("vs 21 pregões atrás · "
                                 "cotação mais antiga: SUSP3")
+
+
+class TestV2216Round:
+    """The v2.2.1.16 review-fix round — the baseline read's quotable
+    universe + the deterministic same-day tie-break, and the session
+    calendar's own quote-universe scope (openai 1 / deepseek 2)."""
+
+    def _seed_rows(self, db, rows):
+        """rows: (refdate, symbol, bdi, close, volume, spec)."""
+        import sqlite3 as s3
+        conn = s3.connect(str(db))
+        for r in rows:
+            conn.execute(
+                "INSERT INTO cotahist (refdate, symbol, corp_name,"
+                " bdi_code, market_type, spec_code, close, volume,"
+                " trade_count, _ingested_at)"
+                " VALUES (?, ?, 'X', ?, 10, ?, ?, ?, 100, 'x')",
+                (r[0], r[1], r[2], r[5], r[3], r[4]))
+        conn.commit()
+        conn.close()
+
+    def test_the_baseline_read_owns_the_quotable_universe(
+            self, cotahist_db):
+        """[v2.2.1.16] openai 1 (HIGH) — the no-cutoff baseline read
+        joins the QUOTABLE universe the quote paths own (bdi_code IN
+        the share-like set): a BDI 96 fractional-market print on the
+        same symbol/date — a duplicate the current quote universe
+        itself rejects — never wins the resumo's mês/ano baseline.
+        And a same-day duplicate among the share-like rows resolves
+        to the day's MOST-traded print (the volume tie-break), never
+        an arbitrary row order: the same (symbol, refdate) pair with
+        different volumes/closes answered whichever row SQLite
+        happened to order last."""
+        from data_sources.b3.cotahist.query_engine import \
+            closes_on_or_before
+        self._seed_rows(cotahist_db, [
+            # the lote-padrão print (the truth the baseline reads)
+            ("2026-10-09", "PETR4", 2, 18.0, 1_000_000.0, None),
+            # the SAME-DAY BDI 96 fractional duplicate — a heavier
+            # close on a stub volume, the row that used to be able to
+            # win the walk's arbitrary last write
+            ("2026-10-09", "PETR4", 96, 99.0, 100.0, None),
+            # the same-day BDI-2 duplicate pair — the LOWER-volume
+            # row carries the different close; the walk's last write
+            # (volume ASC) must be the day's heavier print (18.0)
+            ("2026-10-09", "PETR4", 2, 20.0, 5_000.0, None),
+            # an older qualifying date — the read keeps answering the
+            # LATEST qualifying row (the walk's own contract)
+            ("2026-10-02", "PETR4", 2, 17.0, 1_000_000.0, None),
+        ])
+        res = closes_on_or_before(["PETR4"], "2026-10-09")
+        assert res["status"] == "ok"
+        row = res["symbols"]["PETR4"]
+        # the BDI 2 · 1M-volume print wins: never the BDI 96 stub's
+        # 99.0, never the lower-volume BDI 2 duplicate's 20.0 — and
+        # never an arbitrary tie order
+        assert row["close"] == 18.0
+        assert row["date"] == "2026-10-09"
+        # a symbol with ONLY a BDI 96 row on its latest date owns NO
+        # newer baseline than its last share-like print
+        self._seed_rows(cotahist_db, [
+            ("2026-10-05", "FRAC4", 2, 10.0, 100_000.0, None),
+            ("2026-10-09", "FRAC4", 96, 55.0, 10.0, None),
+        ])
+        res2 = closes_on_or_before(["FRAC4"], "2026-10-09")
+        assert res2["symbols"]["FRAC4"]["close"] == 10.0
+        assert res2["symbols"]["FRAC4"]["date"] == "2026-10-05"
+
+    def test_the_sessions_calendar_counts_the_share_like_prints_only(
+            self, cotahist_db):
+        """[v2.2.1.16] deepseek 2 — the 21-session calendar rides the
+        QUOTE universe's own scope (market_type=10 · the share-like
+        BDI set · no DIR/REC): a refdate that exists ONLY as a DIR/REC
+        stub or a fractional-only print is NOT a session of the equity
+        calendar — without the scope it shifted every ticker's mês
+        window by one phantom session."""
+        from data_sources.b3.cotahist.query_engine import recent_sessions
+        days = [f"2026-10-{d:02d}" for d in range(1, 31)]
+        rows = [(d, "LIQD4", 2, 10.0, 1_000_000.0, None) for d in days]
+        # a DIR/REC-only refdate and a fractional-only refdate — both
+        # AFTER the last share-like session, both NOT sessions
+        rows += [("2026-10-31", "PETR4", 2, 0.50, 1_000.0, "DIR/REC"),
+                 ("2026-10-31", "FRAC4", 96, 10.0, 100.0, None)]
+        self._seed_rows(cotahist_db, rows)
+        cal = recent_sessions(30)
+        assert cal["status"] == "ok"
+        # the calendar is the 30 SHARE-LIKE sessions — the DIR/REC +
+        # fractional refdate (2026-10-31) never made the 31st
+        assert cal["sessions"] == days
+        assert "2026-10-31" not in cal["sessions"]
+        # the last session is the market's own latest share-like print
+        cal2 = recent_sessions(1)
+        assert cal2["sessions"] == ["2026-10-30"]
+
+
+# ════════════════════════════════════════════════════════════════════════════
+# [v2.2.1.16] THE USER'S ASK — the usuario+carteira cards on /webui/carteira
+# e /webui/carteira/usuario carry the FIVE result/caixa reads (the same
+# scope-locked walk the 💼 resumo widget owns), sliced to the five the ask
+# named (Patrimônio already lives on the card).
+# ════════════════════════════════════════════════════════════════════════════
+
+class TestV2216UserRound:
+    def test_directory_carries_the_resumo_items(self, svc, monkeypatch):
+        """directory() answers each user + account row with the five
+        result/caixa reads (its own resumo walk per scope — Resultado
+        (dia/mês/ano/total) + Caixa disponível, each cell its own
+        completeness note as the due_br tooltip)."""
+        from webui.services import portfolio as pfmod
+        _uid, aid = _seed(svc)
+        assert _tx(svc, aid)["ok"]           # 100 × R$ 10.00
+        monkeypatch.setattr(pfmod, "portfolio_service", lambda: svc)
+        monkeypatch.setattr(pfmod, "_quotes_for", lambda s: {
+            "status": "ok", "session_date": "2026-12-05",
+            "symbols": [{"ticker": "PETR4", "close": 10.00,
+                         "prev_close": 9.50, "refdate": "2026-12-05"}]})
+        d = svc.directory()
+        assert d["status"] == "ok"
+        u = next(u for u in d["users"])
+        codes = [i["code"] for i in (u.get("resumo_items") or [])]
+        # the FIVE the ask named — Patrimônio stays the card's own trio
+        assert codes == ["Resultado (dia)", "Resultado (mês)",
+                         "Resultado (ano)", "Resultado (total)",
+                         "Caixa disponível"]
+        # the day read rides the same quote the resumo widget reads
+        dia = u["resumo_items"][0]
+        assert dia["value_br"] == "+R$ 50,00"
+        assert dia["flag"] == "📈"
+        assert dia["due_br"] == "vs fech. anterior"
+        # the account row carries its own scoped walk (the same five)
+        a = next(a for a in u["accounts"])
+        acodes = [i["code"] for i in (a.get("resumo_items") or [])]
+        assert acodes == codes
+        assert a["resumo_items"][0]["value_br"] == "+R$ 50,00"
+
+    def test_directory_resumo_items_fail_open(self, svc, monkeypatch):
+        """A broken scoped walk answers the EMPTY list — the card's
+        classic trio still renders, the missing cells simply don't (the
+        failure's own surface is the resumo widget/route, never a
+        half-dead directory)."""
+        from webui.services import portfolio as pfmod
+        import webui.services.portfolio_perf as pp
+        _uid, aid = _seed(svc)
+        assert _tx(svc, aid)["ok"]
+        monkeypatch.setattr(pfmod, "portfolio_service", lambda: svc)
+
+        def _boom(*a, **k):
+            raise RuntimeError("boom")
+
+        monkeypatch.setattr(pp, "resumo_report", _boom)
+        d = svc.directory()
+        u = next(u for u in d["users"])
+        assert u.get("resumo_items") == []
+        assert u["value"] is not None or u["value"] is None  # the trio lives

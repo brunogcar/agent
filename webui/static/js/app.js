@@ -14324,48 +14324,12 @@ function homeMacroCard(k, width) {
   return h;
 }
 
-// [v2.2.1.15] THE MACRO COMPOSITE — the user's ask: the 📈 KPIs macro
-// render as ONE card now, every enabled KPI inside it (a 2–3 column
-// grid that reflows with the card's own width — small cards answer 2
-// columns, medium/large answer 3). The FIRST macro layout entry owns
-// the card's grid identity (its data-painel-id answers the ⠿ drag and
-// the ◢ resize; the other macro entries render nothing — the packer
-// skips them via the _mc flag set in renderHome). No ✕ handle: the
-// macro family's visibility is PER KPI in the ⚙️ Gerenciar Painel (the
-// 🗑️ there removes the cell; hiding every KPI retires the card).
-function homeMacroCompositeCard(kpis, width, entry) {
-  var firstKey = String(entry && entry.id ? entry.id.slice(6) : '');
-  var h = '<div class="home-card home-macro-card painel-w-' +
-    valEsc(width || 'medium') +
-    '" data-painel-key="macro" data-painel-id="macro:' + esc(firstKey) +
-    '" data-painel-composite="macro">' +
-    painelDragHandle() +
-    painelResizeHandle() +
-    '<div class="home-card-head"><div class="home-card-title">' +
-    ((window._pnlIcons && window._pnlIcons.macro) || '📈') +
-    ' KPIs macro</div></div>' +
-    '<div class="home-macro-grid">';
-  (kpis || []).forEach(function(k) {
-    var tip = k.tooltip || '';
-    var liveDot = k.live
-      ? '<span class="live-dot" title="cotação ao vivo"></span>'
-      : '<span class="live-dot is-nolive" title="Sem cotação ao vivo — dado síncrono (BCB/fechamento)"></span>';
-    h += '<div class="kpi-card home-macro-cell"' +
-      (tip ? ' title="' + valEsc(tip) + '"' : '') + '>' +
-      '<div class="kpi-label">' + liveDot +
-        '<span class="kpi-label-txt">' + valEsc(k.label) + '</span>' +
-        (tip ? ' <span class="val-info">ⓘ</span>' : '') + '</div>' +
-      '<div class="kpi-value">' + valChipHtml(k.chip, k.value) +
-      (k.delta && k.delta.text
-        ? ' <span class="kpi-delta ' +
-          (k.delta.dir === 1 ? 'val-pos'
-            : (k.delta.dir === -1 ? 'val-neg' : 'val-zero')) + '" ' +
-          'title="vs mês anterior">' + valEsc(String(k.delta.text)) + '</span>'
-        : '') +
-      '</div></div>';
-  });
-  return h + '</div></div>';
-}
+// [v2.2.1.16] THE MACRO COMPOSITE — RETIRED (the user's call: "remove
+// that monstruosity"). The 📈 KPIs macro family renders its INDIVIDUAL
+// cards again (homeMacroCard — one widget per enabled KPI, the pre-
+// v2.2.1.15 contract); the curated TR/juros/inflação widget the user
+// asked for lives in the ⚠️ Avisos family now (homeMacroWidgetCard —
+// a key of the _ALERT_CATALOG, not a macro-layout mutation).
 
 // [v2.1.0] THE GRID'S ALERT CARD — mistral's ⚠️ DARF card (the fourth
 // widget family): the ranking card's own shape, one compact line per
@@ -14512,6 +14476,57 @@ function homeAlertBodyHtml(card, list) {
   }
   return '<div class="home-alert-empty">' +
     valEsc((list && list.empty) || card.empty || '—') + '</div>';
+}
+
+// [v2.2.1.16] THE USER'S MACRO WIDGET — the ⚠️ Avisos family's own
+// curated read: the twelve macro indicators the user named (TR ·
+// Meta Selic · Selic mercado 12m on the first row, then the IPCA /
+// IGP-M / INPC families — each its mês · 12m · ano row), in a
+// purpose-built 2-column widget (the medium painel width) whose rows
+// carry THREE indicators each with the smaller fonts — NOT the old
+// KPI cards recycled into a box (the widget owns its own cell
+// shape), and NOT a mutation of the 📈 KPIs macro family (those
+// render individually, per the user's revert — both can coexist).
+function homeMacroWidgetCard(card, width) {
+  var rows = card.rows || [];
+  var h = '<div class="home-card home-macro-widget painel-w-' +
+    valEsc(width || 'medium') +
+    '" data-painel-key="alert" data-painel-id="alert:macro"' +
+    (card.tooltip ? ' title="' + valEsc(card.tooltip) + '"' : '') + '>' +
+    painelDragHandle() +
+    painelResizeHandle() +
+    painelHideHandle() +
+    '<div class="home-card-head"><div class="home-card-title">' +
+    valEsc(card.title || '📊 Indicadores macro') + '</div>';
+  if (card.subtitle) {
+    h += '<div class="home-card-sub">' + valEsc(card.subtitle) + '</div>';
+  }
+  h += '</div><div class="home-macro-widget-body">';
+  if (!rows.length) {
+    h += '<div class="home-alert-empty">' +
+      valEsc(card.empty || 'Sem leituras macro disponíveis.') + '</div>';
+  }
+  rows.forEach(function(row) {
+    h += '<div class="home-macro-widget-row">';
+    (row || []).forEach(function(k) {
+      var tip = (k.label || '') + ': ' + (k.value || '—') +
+        (k.tooltip ? ' · ' + k.tooltip : '');
+      h += '<div class="home-macro-widget-cell" title="' + valEsc(tip) + '">' +
+        '<span class="home-macro-widget-lbl">' + valEsc(k.label || '') +
+        '</span>' +
+        '<span class="home-macro-widget-val">' +
+        valEsc(k.value || '—') +
+        (k.delta && k.delta.text
+          ? ' <span class="home-macro-widget-delta ' +
+            (k.delta.dir === 1 ? 'val-pos'
+              : (k.delta.dir === -1 ? 'val-neg' : 'val-zero')) + '">' +
+            valEsc(String(k.delta.text)) + '</span>'
+          : '') +
+        '</span></div>';
+    });
+    h += '</div>';
+  });
+  return h + '</div></div>';
 }
 
 function homeAlertCard(card, width) {
@@ -15519,13 +15534,12 @@ function homePortCard(card, width) {
   return h;
 }
 
-// the 💼 body — the account select + THE THREE METRIC GROUPS
-// (the user's v2.2.1.15 ask): 💼 Patrimônio and 💰 Caixa as the hero
-// pair on top (each its own icon + label + the big value), 📈 Resultados
-// as its own titled section under them (the four result cells —
-// dia · mês · ano · total — in the 2-column grid). Each cell keeps
-// the item's own due_br as the tooltip (the user's earlier ask:
-// "instead of text after value, just use it as tooltip").
+// the 💼 body — the account select + THE FLAT SIX-CELL GRID (the
+// user's v2.2.1.16 revert: the v2.2.1.15 three-metric-groups take —
+// the hero pair + the titled Resultados section — read as the
+// opposite of the ask and is retired; the pre-v2.2.1.15 contract
+// restores: one home-port-grid, every cell the same shape, each
+// item's own due_br as the tooltip).
 function homePortRenderBody(cardData) {
   var body = document.getElementById('home-port-body');
   if (!body) return;
@@ -15558,46 +15572,20 @@ function homePortRenderBody(cardData) {
     _hsWirePortBody(cardData);
     return;
   }
-  // [v2.2.1.15] THE THREE GROUPS — the hero pair (Patrimônio + Caixa)
-  // rides the payload's own code names; the four Resultado cells own
-  // their section. Anything unrecognized flows the classic grid (a
-  // future server field never breaks the card).
-  var byCode = {};
-  items.forEach(function(it) { byCode[it.code] = it; });
-  var heroes = [byCode['Patrimônio'], byCode['Caixa disponível']]
-    .filter(function(x) { return !!x; });
-  var results = items.filter(function(it) {
-    return it.code !== 'Patrimônio' && it.code !== 'Caixa disponível';
-  });
-  var _tip = function(it) {
-    return (it.code || '') + ': ' + (it.value_br || '—') +
+  h += '<div class="home-port-grid">' + items.map(function(it) {
+    var v = valEsc(it.value_br || '—');
+    if (it.signed && it.value_br) {
+      v = '<span class="' + (String(it.value_br).charAt(0) === '+'
+        ? 'val-pos' : (String(it.value_br).charAt(0) === '−'
+        ? 'val-neg' : 'val-zero')) + '">' + v + '</span>';
+    }
+    var tip = (it.code || '') + ': ' + (it.value_br || '—') +
       (it.due_br ? ' · ' + it.due_br : '');
-  };
-  if (heroes.length) {
-    h += '<div class="home-port-hero-row">' + heroes.map(function(it) {
-      return '<div class="home-port-hero" title="' + valEsc(_tip(it)) + '">' +
-        '<span class="home-port-hero-lbl">' + (it.flag || '') + ' ' +
-        valEsc(it.code || '') + '</span>' +
-        '<span class="home-port-hero-val">' +
-        valEsc(it.value_br || '—') + '</span></div>';
-    }).join('') + '</div>';
-  }
-  if (results.length) {
-    h += '<div class="home-port-sec-title">' +
-      '<span>📈 Resultados</span></div>' +
-      '<div class="home-port-grid">' + results.map(function(it) {
-        var v = valEsc(it.value_br || '—');
-        if (it.signed && it.value_br) {
-          v = '<span class="' + (String(it.value_br).charAt(0) === '+'
-            ? 'val-pos' : (String(it.value_br).charAt(0) === '−'
-            ? 'val-neg' : 'val-zero')) + '">' + v + '</span>';
-        }
-        return '<div class="home-port-cell" title="' + valEsc(_tip(it)) + '">' +
-          '<span class="home-port-lbl">' + (it.flag || '') + ' ' +
-          valEsc(it.code || '') + '</span>' +
-          '<span class="home-port-val">' + v + '</span></div>';
-      }).join('') + '</div>';
-  }
+    return '<div class="home-port-cell" title="' + valEsc(tip) + '">' +
+      '<span class="home-port-lbl">' + (it.flag || '') + ' ' +
+      valEsc(it.code || '') + '</span>' +
+      '<span class="home-port-val">' + v + '</span></div>';
+  }).join('') + '</div>';
   body.innerHTML = h;
   _hsWirePortBody(cardData);
 }
@@ -15931,51 +15919,15 @@ function renderHome(grid, data) {
   }
   var notesEl = document.getElementById('home-notes');
   if (notesEl) notesEl.innerHTML = notes;
-  // [v2.2.1.15] THE MACRO COMPOSITE — every macro entry but the
-  // FIRST gets the client-only _mc flag: it renders nothing (its KPI
-  // cell lives INSIDE the composite card) and the packer skips it (no
-  // phantom occupancy, no holes in the grid). The flag never persists
-  // — the server's layout validator rebuilds the fixed field set, and
-  // the drag-commit PUT strips it client-side too (belt + suspenders).
-  var _macroFirst = null;
-  layout.forEach(function(e) {
-    if (e && String(e.id || '').indexOf('macro:') === 0) {
-      if (!_macroFirst) { _macroFirst = e; return; }
-      e._mc = true;
-    }
-  });
+  // [v2.2.1.16] THE COMPOSITE MACHINERY RETIRED WITH THE MONSTER —
+  // no _mc child flags, no one-time fit migration, no fit's own PUT:
+  // every macro layout entry renders its INDIVIDUAL card again, the
+  // packer packs them all, and the user's arrangement is the
+  // arrangement (the grid writeback underneath keeps the placements
+  // saved). The curated macro widget rides the ⚠️ Avisos family.
   layout.forEach(function(e) {
     var m = byId[e.id];
-    if (m.w === 'macro') {
-      // [v2.2.1.15] ONE composite card — the first macro entry renders
-      // it with EVERY enabled KPI inside; the flagged children render
-      // nothing (their cells are inside the card).
-      // THE FIRST-SIZE MIGRATION (one-time, the Focus-split precedent):
-      // the saved width/height were PER-KPI defaults (small × 1) that
-      // described N separate cards — not the ONE composite that
-      // replaced them. On the composite's first render the owner entry
-      // grows to a shape that HOLDS its grid (the height capped at the
-      // system's 9-unit limit; small bumps to medium so the 2–3 column
-      // ask reads), the client-only _mcFit marker makes it ONE-TIME (a
-      // later manual resize always wins — never re-grown), and the
-      // next commit persists the grown size.
-      if (e === _macroFirst && !_macroFirst._mc) {
-        if (!e._mcFit) {
-          e._mcFit = true;
-          var _cells = (data.kpis || []).length || 1;
-          var _w = e.width || 'small';
-          var _innerCols = _w === 'small' ? 2
-            : (_w === 'medium' ? 3
-            : (_w === 'full' ? 6 : 5));
-          var _rows = Math.max(1, Math.ceil(_cells / _innerCols));
-          var _fit = Math.min(9,
-            Math.round(((0.55 * _rows) + 1.5) * 2) / 2);
-          if (!(e.height > 1) || e.height < _fit) e.height = _fit;
-          if (e.width === 'small') e.width = 'medium';
-        }
-        html += homeMacroCompositeCard(data.kpis || [], e.width, e);
-      }
-    }
+    if (m.w === 'macro') html += homeMacroCard(m.d, e.width);
     else if (m.w === 'ticker') html += homeTickerCard(m.d, e.width);
     // [v2.1.5 · F4] the ENTRY rides the ranking call (its opts.rows
     // slices the list — see homeCard).
@@ -15995,9 +15947,19 @@ function renderHome(grid, data) {
       html += homePortCard(m.d, e.width);
     else if (m.w === 'alert' && m.d && m.d.key === 'div_heat')
       html += homeHeatCard(m.d, e.width);
+    // [v2.2.1.16] THE USER'S MACRO WIDGET — a key of the ⚠️ Avisos
+    // family: the curated TR · juros · inflação reads in the
+    // dedicated 2-col widget (3 indicators per row, the smaller
+    // fonts) — NOT a mutation of the 📈 KPIs macro cards (those stay
+    // individual, per the user's revert).
+    else if (m.w === 'alert' && m.d && m.d.key === 'macro')
+      html += homeMacroWidgetCard(m.d, e.width);
     else if (m.w === 'alert') html += homeAlertCard(m.d, e.width);
   });
   grid.innerHTML = html || '<div class="muted home-card-empty">Nenhum widget — gerencie pelo ⚙️.</div>';
+  // [v2.2.1.16] THE FIT'S OWN SAVE — RETIRED WITH THE COMPOSITE (no
+  // fit migration exists to save a marker for; the writeback + the
+  // drag commit own every placement PUT that remains).
   // [v2.2.0.13] the 🧪 widget's own boot — the shell landed above;
   // the interactive body (rows + results) wires itself NOW (the
   // saved rows and the standing read restore with it).
@@ -16161,11 +16123,10 @@ function packPainelLayout(entries, cols, keepPositions) {
   entries = (entries || []).map(function(e) {
     return Object.assign({}, e);
   });
-  // [v2.2.1.15] THE MACRO COMPOSITE'S CHILDREN never pack — their
-  // cells render INSIDE the one composite card (no phantom occupancy,
-  // no holes in the grid where a child "sits" invisibly). The flag
-  // is client-only (set in renderHome; stripped from every save).
-  entries = entries.filter(function(e) { return !e._mc; });
+  // [v2.2.1.16] THE COMPOSITE'S CHILD-SKIP — RETIRED WITH THE
+  // COMPOSITE: every macro entry is a real, visible card again and
+  // packs on its own box (no client-only _mc flag exists anywhere —
+  // the pre-v2.2.1.15 packer contract, restored).
   cols = Math.max(2, parseInt(cols, 10) || 8);
   var occ = {};                       // row -> {col: true}
   function free(row, col, span, rspan) {
@@ -16234,6 +16195,24 @@ function packPainelLayout(entries, cols, keepPositions) {
     occupy(e);
   });
   return entries;
+}
+
+// [v2.2.1.16] openai 6 — ONE CLEANER OWNS EVERY LAYOUT PUT: the drag
+// commit, putLayout and the ✕ hide path all ride the same door (the
+// hide path used to ship `window._homeData.layout` straight — whatever
+// the render loop had written onto the live entries rode the PUT; the
+// server's validator rebuilds the fixed field set anyway, but the
+// claim "every save path ships a clean layout" is true only when ONE
+// shared door normalizes). [v2.2.1.16] the composite's client-only
+// flags retired with the monster — the cleaner stays as the one door:
+// a shallow copy per entry, the canonical place a future client-only
+// key strips. Paste/undo build their entries through parseLayoutJson's
+// fixed key set and reset PUTs [] — already clean by construction.
+function cleanPainelLayout(layout) {
+  return (layout || []).map(function(e) {
+    if (!e) return e;
+    return Object.assign({}, e);
+  });
 }
 
 // The first free cell AT OR AFTER a target (row, col) — the placement
@@ -16516,16 +16495,11 @@ function painelDragCommit() {
       if (el) grid2.appendChild(el);
     });
   }
-  // [v2.2.1.15] the PUT body never ships the composite's client-only
-  // _mc flag (the children are real layout entries — their positions
-  // are just advisory now; the server's validator rebuilds the fixed
-  // field set anyway — this is the belt under that suspenders).
-  var body = layout.map(function(e) {
-    if (!e._mc) return e;
-    var c = {};
-    for (var k in e) { if (k !== '_mc' && k !== '_mcFit') c[k] = e[k]; }
-    return c;
-  });
+  // [v2.2.1.16] the PUT body rides the shared cleaner (openai 6's one
+  // door — every layout PUT normalizes through cleanPainelLayout; the
+  // composite's client-only flags retired with the monster, so the
+  // cleaner's job today is the normalization itself).
+  var body = cleanPainelLayout(layout);
   fetch('/api/webui/settings', {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
@@ -16777,7 +16751,8 @@ function initPainelDrag() {
     var id = card ? (card.getAttribute('data-painel-id') || '') : '';
     var layout = (window._homeData && window._homeData.layout) || [];
     if (!id || !layout.length) return;
-    var kept = layout.filter(function(x) { return x && x.id !== id; });
+    var kept = cleanPainelLayout(
+      layout.filter(function(x) { return x && x.id !== id; }));
     // [v2.1.5 · F3] the pre-hide arrangement rides the one-level undo
     // stack (the ✕ is a layout save too).
     window.__pnlPushUndo(layout);
@@ -17522,7 +17497,37 @@ var PageGrids = (function() {
   // very saved placements the reset meant to drop. A pending
   // whole-replace DOMINATES: the pending list carries every card, so
   // a later card edit rides it and the sentinel stays null.
-  function setEntries(key, entries, dirtyIds, whole) {
+  // [v2.2.1.16] openai 3 — THE LIVE GRID FOR A VIEW: the initiating
+  // grid first (it was interactive — visible by construction), else
+  // the first VISIBLE grid carrying the key. A querySelector's first
+  // match can be a HIDDEN pane (two live grids CAN share a key — the
+  // company subtabs do), and a hidden pane's clientWidth folds to the
+  // 600px fallback (2 cols) — packing a 6-col arrangement against it
+  // would write garbage placements. Only when nothing is visible does
+  // the first match answer (its last-applied count — the pre-2.1.16
+  // behavior, the best available guess).
+  function _pgGridFor(key, grid) {
+    if (grid && grid.clientWidth) return grid;
+    var all = document.querySelectorAll(
+      '.pg-grid[data-pg-key="' + key + '"]');
+    var best = null;
+    Array.prototype.forEach.call(all, function(g) {
+      if (!best && g.clientWidth) best = g;
+    });
+    return best || (all.length ? all[0] : null) || grid || null;
+  }
+  // [v2.2.1.16] openai 3 — THE COMMIT-TIME COLUMN COUNT: colsOf(grid)
+  // reads the live container's own width SYNCHRONOUSLY — the cached
+  // _pgCols can be stale for a whole rAF window (a container resize —
+  // the side panel opening/closing — commits between the width change
+  // and the ResizeObserver's callback, packing against the PREVIOUS
+  // count). The cache answers only for a hidden grid (no live width).
+  function _pgColsFor(grid) {
+    if (!grid) return 6;
+    if (grid.clientWidth) return colsOf(grid);
+    return grid._pgCols || 6;
+  }
+  function setEntries(key, entries, dirtyIds, whole, grid) {
     if (_layouts == null || _resetting) {
       _pending[key] = entries;
       if (whole || _dirty[key] === null) {
@@ -17538,9 +17543,12 @@ var PageGrids = (function() {
     // own column count packs the arrangement ONCE and the placements
     // persist into the saved entries — never the raw "never placed"
     // coordinates that re-flowed the neighbors on the next visit.
-    var grid = document.querySelector(
-      '.pg-grid[data-pg-key="' + key + '"]');
-    if (grid) packInto(entries, grid._pgCols || 6);
+    // [v2.2.1.16] openai 3 — the packer reads the INITIATING grid (the
+    // callers pass it: a drag/resize/hide owns its own grid) and the
+    // LIVE width at commit time — never the first querySelector match
+    // (a hidden pane's 2-col fallback) and never a stale cached count.
+    var g = _pgGridFor(key, grid);
+    if (g) packInto(entries, _pgColsFor(g));
     _layouts[key] = entries;
     scheduleSave();
   }
@@ -17649,7 +17657,7 @@ var PageGrids = (function() {
         ? _live.entries : null;
       _live = null;
       if (entries) {
-        setEntries(d.key, entries, [d.id]);
+        setEntries(d.key, entries, [d.id], false, d.grid);
         applyGrid(d.grid);
         refreshManager();
       }
@@ -17681,7 +17689,8 @@ var PageGrids = (function() {
       });
       // [v2.2.0.9] G2 — the hidden card is the only dirty one (the
       // whole default-derived list must not win the load merge)
-      setEntries(key, entries, [id]);
+      // [v2.2.1.16] openai 3 — the hide's OWN grid drives the writeback.
+      setEntries(key, entries, [id], false, grid);
       item.style.display = 'none';
       refreshManager();
     });
@@ -17763,7 +17772,10 @@ var PageGrids = (function() {
         // commit through the gate — queued into _pending when the
         // layouts haven't loaded (the resize-before-load gesture).
         // [v2.2.0.9] G2 — the resized card is the only dirty one.
-        setEntries(_rs.key, _rs.entries, [_rs.entry.id]);
+        // [v2.2.1.16] openai 3 — the resize's OWN grid drives the
+        // writeback (never a hidden twin pane's column count).
+        setEntries(_rs.key, _rs.entries, [_rs.entry.id], false,
+                  _rs.grid);
         refreshManager();
       }
       _live = null;
@@ -17953,7 +17965,9 @@ var PageGrids = (function() {
       // list is default-derived pre-load; only the touched entry may
       // win the merge). [v2.2.0.9] G6 — null the signature so the
       // next sweep repaints (this write changes entries, not views)
-      setEntries(key, entries, [id]);
+      // [v2.2.1.16] openai 3 — the manager's edit resolves the view's
+      // LIVE grid (the first VISIBLE pane — never the first DOM match).
+      setEntries(key, entries, [id], false, null);
       invalidate(key);
       if (vis) { host.innerHTML = managerHtml(); _mgrKeys = null; }
     });
@@ -17965,7 +17979,7 @@ var PageGrids = (function() {
         // [v2.2.0.9] G2 — `whole`: the pending reset REPLACES the view
         // (a null dirty record is the merge's whole-replace case); the
         // same _mgrKeys null as above
-        setEntries(key, [], null, true);
+        setEntries(key, [], null, true, null);
         invalidate(key);
         host.innerHTML = managerHtml();
         _mgrKeys = null;
@@ -18045,6 +18059,18 @@ var PageGrids = (function() {
                 && (!cards.length || reg[e.id]);
             }));
         });
+        // [v2.2.1.16] openai 4 — THE PRE-LOAD MUTATIONS RIDE THE
+        // WRITEBACK TOO: a drop/resize/hide committed while the settings
+        // GET was still in flight parked in _pending (setEntries' early
+        // return never reached packInto), and the merge above used to
+        // clear _pending/_dirty and stop — the merged entries kept the
+        // gesture's RAW coordinates, nothing scheduled a save, and the
+        // edit only persisted if the user made a LATER edit. The merged
+        // views now pack against the LIVE grid (the visible pane for
+        // the key — applyGrid below has just refreshed its columns) and
+        // the whole merged state saves: the pre-load edit is the
+        // persisted truth on its own, never a passenger.
+        var _mergedKeys = Object.keys(_pending);
         _pending = {};
         _dirty = {};
         _loadFailed = false;
@@ -18053,6 +18079,13 @@ var PageGrids = (function() {
           document.querySelectorAll('.pg-grid'), function(g) {
             applyGrid(g);
           });
+        _mergedKeys.forEach(function(k) {
+          var g = _pgGridFor(k, null);
+          if (g && _layouts[k] && _layouts[k].length) {
+            packInto(_layouts[k], _pgColsFor(g));
+          }
+        });
+        if (_mergedKeys.length) scheduleSave();
         if (cb) cb();
       })
       .catch(function() {
@@ -19340,6 +19373,27 @@ function initCarteiraPage() {
   }
 
   function userCard(u) {
+    // [v2.2.1.16] THE USER'S ASK — the usuario+carteira cards on
+    // /webui/carteira e /webui/carteira/usuario carry the FIVE
+    // result/caixa reads (📈 dia · 🗓️ mês · 📅 ano · 🎯 total ·
+    // 💰 caixa) beside the classic trio, and the trio gains its icons
+    // (💼 patrimônio · 📊 lucro não realizado · 📐 lucro %) — the
+    // same honest reads the 💼 resumo widget owns (the scope-locked
+    // resumo_report walk, its completeness notes as tooltips).
+    var _rs = u.resumo_items || [];
+    var _byCode = {};
+    _rs.forEach(function(it) { _byCode[it.code] = it; });
+    var _stat = function(code, label, tip) {
+      var it = _byCode[code];
+      if (!it) return '';
+      var v = (it.value_br == null || it.value_br === '') ? null : it.value_br;
+      var cell = statCell((it.flag || '') + ' ' + (it.code || label),
+                          v, (it.due_br || '') + (tip ? ' · ' + tip : ''));
+      if (!v) return cell;
+      var neg = String(v).charAt(0) === '-' || String(v).charAt(0) === '−';
+      return cell.replace('<span class="cart-stat-v">',
+        '<span class="cart-stat-v ' + (neg ? 'val-neg' : 'val-pos') + '">');
+    };
     return '<div class="cart-ucard" data-user="' + esc(u.id) + '" role="button" tabindex="0">' +
       '<div class="cart-ucard-head">' +
         '<span class="cart-ucard-name" title="' + esc(u.name) + '">👤 ' + esc(u.name) + '</span>' +
@@ -19349,9 +19403,14 @@ function initCarteiraPage() {
             '" title="🗑️ Excluir usuário (contas e transações junto)">🗑️</button>' +
         '</span></div>' +
       '<div class="cart-ucard-stats">' +
-        statCell('Patrimônio', u.value, 'Soma das contas deste usuário ao último pregão com cotação') +
-        statCellSigned('Lucro não realizado', u.profit, 'Patrimônio − custo das posições abertas') +
-        statCell('Lucro %', u.profit_pct, 'Lucro sobre o custo (PM)') +
+        statCell('💼 Patrimônio', u.value, 'Soma das contas deste usuário ao último pregão com cotação') +
+        statCellSigned('📊 Lucro não realizado', u.profit, 'Patrimônio − custo das posições abertas') +
+        statCell('📐 Lucro %', u.profit_pct, 'Lucro sobre o custo (PM)') +
+        _stat('Resultado (dia)', null, null) +
+        _stat('Resultado (mês)', null, null) +
+        _stat('Resultado (ano)', null, null) +
+        _stat('Resultado (total)', null, null) +
+        _stat('Caixa disponível', null, null) +
       '</div>' +
       '<div class="cart-ucard-meta">🏦 ' + esc(String(u.account_count)) + ' conta(s) · 📋 ' +
         esc(String(u.asset_count)) + ' ativo(s) · 🧾 ' + esc(String(u.tx_count)) +
@@ -19384,19 +19443,30 @@ function initCarteiraPage() {
     }
     showNote(d);
     var kpis = [
-      { label: 'Patrimônio', value: u.value,
+      { label: '💼 Patrimônio', value: u.value,
         tooltip: 'Soma das contas deste usuário ao último pregão com cotação' },
       { label: 'Custo (PM)', value: u.cost,
         tooltip: 'Total original — quantidade × preço médio (taxas incluídas)' },
       // [v2.2.0.8] the user's ask — Lucro não realizado/Lucro realizado
       // wear the sign's color: green positive (NO plus), red negative
-      signedKpi('Lucro não realizado', u.profit,
+      signedKpi('📊 Lucro não realizado', u.profit,
         'Patrimônio − custo das posições abertas'),
-      { label: 'Lucro %', value: u.profit_pct,
+      { label: '📐 Lucro %', value: u.profit_pct,
         tooltip: 'Lucro não realizado sobre o custo' },
       signedKpi('Lucro realizado', u.realized,
         'Vendas já efetuadas: (preço de venda − PM) × quantidade − taxas'),
     ];
+    // [v2.2.1.16] THE USER'S ASK — the five result/caixa reads join the
+    // user page's own KPI row (📈 dia · 🗓️ mês · 📅 ano · 🎯 total ·
+    // 💰 caixa), each read the resumo walk's own honest completeness
+    // note as its tooltip; the trio above gains its icons (💼 · 📊 ·
+    // 📐). Fail-open: no resumo_items → the classic five stand alone.
+    (u.resumo_items || []).forEach(function(it) {
+      if (!it || !it.code) return;
+      var k = signedKpi((it.flag || '') + ' ' + it.code,
+                       it.value_br, it.due_br || '');
+      kpis.push(k);
+    });
     var html = kpiCardsHtml('carteira:usuario', kpis);
     // the subtab bar — Contas (the default) · IR (the v1.22.2
     // collapsible's own content, lazily fetched on first open exactly
@@ -19457,12 +19527,18 @@ function initCarteiraPage() {
     }
     // [v2.2.1.3] 🔎 Tickers Observados BELOW THE GRID (the user's ask —
     // the same ⭐ table the Painel renders, under the accounts grid;
-    // it rides every subtab of the user page — the watchlist is a
-    // page-level read, not a tab's content; the account-level page
+    // it rides the Contas/IR subtabs of the user page — the watchlist
+    // is a page-level read, not a tab's content; the account-level page
     // keeps its own book-only read).
-    html += '<div id="cart-watch-box" class="cart-watch-below"></div>';
+    // [v2.2.1.16] THE USER'S ASK — the 💰 Caixa subtab DROPS the ⭐
+    // box ("no need to have 🔎 Tickers Observados here"): a cash view
+    // is a cash view — the observados read stays where the positions
+    // live (Contas · IR) and on the users wall, never under the caixa.
+    if (tab !== 'caixa') {
+      html += '<div id="cart-watch-box" class="cart-watch-below"></div>';
+    }
     box.innerHTML = html;
-    loadCartWatch();
+    if (tab !== 'caixa') loadCartWatch();
     if (tab === 'ir') loadIR();
     if (tab === 'caixa') loadCaixa('cart-user-caixa');
   }
@@ -20258,6 +20334,25 @@ function initCarteiraPage() {
   }
 
   function accountCard(a) {
+    // [v2.2.1.16] THE USER'S ASK — the account cards join the five
+    // result/caixa reads with their icons (the trio's icons too:
+    // 💼 · 📊 · 📐), each read its own honest completeness note as the
+    // tooltip (the scope-locked resumo walk, fail-open when the
+    // payload doesn't carry the reads yet).
+    var _rs = a.resumo_items || [];
+    var _byCode = {};
+    _rs.forEach(function(it) { _byCode[it.code] = it; });
+    var _stat = function(code) {
+      var it = _byCode[code];
+      if (!it) return '';
+      var v = (it.value_br == null || it.value_br === '') ? null : it.value_br;
+      var cell = statCell((it.flag || '') + ' ' + (it.code || ''),
+                          v, it.due_br || '');
+      if (!v) return cell;
+      var neg = String(v).charAt(0) === '-' || String(v).charAt(0) === '−';
+      return cell.replace('<span class="cart-stat-v">',
+        '<span class="cart-stat-v ' + (neg ? 'val-neg' : 'val-pos') + '">');
+    };
     return '<div class="cart-ucard" data-acc="' + esc(a.id) + '" role="button" tabindex="0">' +
       '<div class="cart-ucard-head">' +
         '<span class="cart-ucard-name" title="' +
@@ -20274,9 +20369,14 @@ function initCarteiraPage() {
         '</span></div>' +
       (a.broker ? '<div class="cart-ucard-broker">🏢 ' + esc(a.broker) + '</div>' : '') +
       '<div class="cart-ucard-stats">' +
-        statCell('Patrimônio', a.value, 'Posições desta conta ao último pregão com cotação') +
-        statCellSigned('Lucro não realizado', a.profit, 'Patrimônio − custo das posições abertas') +
-        statCell('Lucro %', a.profit_pct, 'Lucro sobre o custo (PM)') +
+        statCell('💼 Patrimônio', a.value, 'Posições desta conta ao último pregão com cotação') +
+        statCellSigned('📊 Lucro não realizado', a.profit, 'Patrimônio − custo das posições abertas') +
+        statCell('📐 Lucro %', a.profit_pct, 'Lucro sobre o custo (PM)') +
+        _stat('Resultado (dia)') +
+        _stat('Resultado (mês)') +
+        _stat('Resultado (ano)') +
+        _stat('Resultado (total)') +
+        _stat('Caixa disponível') +
       '</div>' +
       '<div class="cart-ucard-meta">📋 ' + esc(String(a.asset_count)) + ' ativo(s) · 🧾 ' +
         esc(String(a.tx_count)) + ' transação(ões) · 💰 custo ' + esc(a.cost || '—') + '</div>' +
@@ -28991,15 +29091,10 @@ function initHomeManage(fromPanel) {
     // contract.
     window.__pnlPushUndo(st._lastSaved || st.layout);
     st._lastSaved = cloneLayout(st.layout);
-    // [v2.2.1.15] the _mc composite-children flag is CLIENT-ONLY — it
-    // never rides a save (the server's validator would strip it anyway;
-    // this keeps the PUT body honest at the source).
-    var _cleanLayout = st.layout.map(function(e) {
-      if (!e || !e._mc) return e;
-      var c = {};
-      for (var k in e) { if (k !== '_mc' && k !== '_mcFit') c[k] = e[k]; }
-      return c;
-    });
+    // [v2.2.1.16] openai 6 — the shared cleanPainelLayout() owns the
+    // normalization (one door for every layout PUT in the file; the
+    // composite's client-only flags retired with the monster).
+    var _cleanLayout = cleanPainelLayout(st.layout);
     fetch('/api/webui/settings', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
@@ -29473,11 +29568,16 @@ function initHomeManage(fromPanel) {
       fam: 'alerts', icon: iconFor('alert'), label: 'Avisos',
       listName: 'alerts',
       blurb: '💡 Os avisos do Painel — ⚠️ Alertas de preço (cada alerta ' +
-        'do book com a cotação ao vivo), 📅 Caixa — próximos 30 dias, ' +
-        '🌐 Alertas de mercado (as regras de limite), 🏢 Registros de ' +
-        'compra (insiders) e ⚠️ Proventos que pararam. Leitura local ' +
-        '(sem sincronizar pela rede). Arraste no grid para onde ' +
-        'fizer sentido.'
+        'do book com a cotação ao vivo), 📊 Indicadores macro (o widget ' +
+        'curado do usuário: TR · Meta Selic · Selic mercado 12m e as ' +
+        'famílias IPCA/IGP-M/INPC — mês · 12m · ano, três leituras por ' +
+        'linha), 📅 Caixa — próximos 30 dias, 🌐 Alertas de mercado ' +
+        '(as regras de limite), 🏢 Registros de compra (insiders), ⚠️ ' +
+        'Proventos que pararam, ⚠️ Corte de dividendo (o pagador que ' +
+        'pagou ≥30% abaixo da média dos 4 anteriores) e 📡 Radar de ' +
+        'resultados (a demonstração nova do book, receita e margem vs ' +
+        'o ano anterior). Leitura local (sem sincronizar pela rede). ' +
+        'Arraste no grid para onde fizer sentido.'
     });
 
     // ⭐ Tickers Observados — the watchlist, IN the Painel

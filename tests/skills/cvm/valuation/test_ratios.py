@@ -166,14 +166,21 @@ class TestRatiosMode:
         assert result["status"] == "error"
 
     def test_ratios_missing_price(self, valuation_env, monkeypatch):
-        """If _get_price returns no usable price, ratios() returns
-        outer status=ok but ratios.status=error with 'Price unavailable'."""
-        # Override the fixture's price mock to simulate a price-source failure.
-        def mock_get_price_fail(ticker):
-            return {"status": "error", "source": "all_failed",
-                    "error": "all price sources unavailable"}
+        """[v2.2.1.16] If the SNAPSHOT carries no usable price, ratios()
+        returns outer status=ok but ratios.status=error with 'Price
+        unavailable' (the snapshot absorbed the two-tier read — the old
+        _get_price failure path is now the snapshot's price=None path)."""
+        # Override the fixture's snapshot mock: no price resolved at all.
+        def mock_snapshot_no_price(ticker):
+            return {"ticker": ticker, "price": None, "price_source": None,
+                    "price_date": None, "price_date_br": "",
+                    "shares": None, "shares_date": None,
+                    "market_cap": None, "market_cap_source": "none",
+                    "enterprise_value": None, "unit_ticker": False,
+                    "class_prices": {"on": None, "pn": None}}
         monkeypatch.setattr(
-            "skills.cvm.valuation.modes.ratios._get_price", mock_get_price_fail)
+            "skills.cvm.valuation.modes.ratios.resolve_snapshot",
+            mock_snapshot_no_price)
 
         from skills.cvm.valuation.modes.ratios import ratios
         result = ratios(company="PETR4")
@@ -221,18 +228,60 @@ class TestRatiosV215Round:
     pins on the real DBs (KLBN11) — here on the mocked-engine fixture."""
 
     def test_ev_none_when_net_debt_incomplete(self, valuation_env, monkeypatch):
-        """[v2.1.5] minimax VF-3 — with caixa missing, ev must be None, NOT
-        the old silent fallback to market_cap (a fabricated unlevered EV
-        that flowed into ev_ebitda/ev_sales/ev_fcf as if real)."""
+        """[v2.2.1.16] the SNAPSHOT's EV path: when the net-debt identity is
+        incomplete the resolver answers enterprise_value=None — and the
+        mode passes None THROUGH (never the old silent fallback to
+        market_cap, a fabricated unlevered EV that flowed into
+        ev_ebitda/ev_sales/ev_fcf as if real). The net-debt RATIO
+        (divida_liquida_ebitda) still computes from the walk's own debt -
+        cash — it never depended on the cap."""
         # Kill ONE side of the net-debt identity on top of the fixture.
         monkeypatch.setattr(
             "skills.cvm.valuation.modes.ratios.cash_at", lambda c, d: None)
+        # ...and the snapshot answers ev=None for the same incompleteness
+        # (the resolver only builds an EV when both sides exist).
+        def mock_snapshot_no_ev(ticker):
+            unit = (ticker or "").strip().upper().endswith("11")
+            return {"ticker": ticker, "price": 38.5,
+                    "price_source": "cotahist", "price_date": "2024-01-01",
+                    "price_date_br": "01/01/2024", "shares": 13e9,
+                    "shares_date": "2023-12-31",
+                    "market_cap": None if unit else 38.5 * 13e9,
+                    "market_cap_source": "none" if unit else "computed",
+                    "enterprise_value": None,
+                    "unit_ticker": unit,
+                    "class_prices": {"on": None, "pn": None}}
+        monkeypatch.setattr(
+            "skills.cvm.valuation.modes.ratios.resolve_snapshot",
+            mock_snapshot_no_ev)
 
         from skills.cvm.valuation.modes.ratios import ratios
         r = ratios(company="PETR4")["ratios"]
         assert r["ev"] is None
-        # the manual net-debt ratio dies with it (no divida_liquida)
-        assert r["divida_liquida_ebitda"] is None
+        # market_cap survives (the snapshot's own block) — only the EV dies
+        assert r["market_cap"] == pytest.approx(500.5e9)
+        # the net-debt ratio still reads debt - cash from the walk
+        assert r["divida_liquida_ebitda"] is None  # cash killed above
+
+    def test_ratios_consume_the_one_snapshot(self, valuation_env):
+        """[v2.2.1.16] THE SNAPSHOT BASIS: price / price_date / price_source
+        / market_cap / ev / unit_ticker all read the ONE block the
+        resolver answered (the same basis the company header card and the
+        identity card's session stamp ride) — the mode adds nothing of its
+        own on top."""
+        from skills.cvm.valuation.modes.ratios import ratios
+        out = ratios(company="PETR4")
+        snap = out["snapshot"]
+        r = out["ratios"]
+        assert r["price"] == snap["price"] == 38.5
+        assert r["price_date"] == snap["price_date"] == "2024-01-01"
+        assert r["price_source"] == snap["price_source"] == "cotahist"
+        assert r["market_cap"] == snap["market_cap"]
+        assert r["ev"] == snap["enterprise_value"]
+        assert r["unit_ticker"] == snap["unit_ticker"] is False
+        # the dual-class disclosure rides the payload too (each class's
+        # OWN last-trade date — never implying one shared session)
+        assert snap["class_prices"]["on"]["date"] == "2024-01-01"
 
     def test_registry_ratio_keys_survive_per_share_restore(self, valuation_env):
         """[v2.1.5] minimax VF-5 — the registry's Type-1 PRICE RATIOS land

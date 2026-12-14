@@ -95,6 +95,13 @@ def build_company_header(company: str) -> dict:
         "last_close_str": "",
         "market_cap_str": "",
         "total_shares_str": "",
+        # [v2.2.1.16] the snapshot's own riders — the price's OWN session
+        # date (the identity card's "fechamento: dd/mm/aaaa" stamp), the
+        # two-tier source and the dual-class class prices.
+        "price_date": None,
+        "price_date_br": "",
+        "price_source": None,
+        "class_prices": {},
     }
 
     ticker = (company or "").strip().upper()
@@ -273,7 +280,7 @@ def build_company_header(company: str) -> dict:
     except Exception:
         pass
 
-    # ── COTAHIST lookup: ISIN + latest close price ──
+    # ── COTAHIST lookup: ISIN + the ONE snapshot (price · date · cap) ──────
     try:
         from data_sources.b3.cotahist.catalog import db_path as cotahist_path
         import sqlite3
@@ -296,18 +303,41 @@ def build_company_header(company: str) -> dict:
                     header["isin_label"] = isin_type_label(header["isin"])
                 except Exception:
                     pass
-            close_row = conn.execute(
-                # [WebUI v1.5] Aligned with valuation fetchers._get_price_cotahist:
-                # market_type=10 (equity spot PVista) + close>0, so an odd
-                # market-type record can't become the identity-card price.
-                "SELECT close FROM cotahist "
-                "WHERE symbol=? AND market_type=10 AND close IS NOT NULL AND close>0 "
-                "ORDER BY refdate DESC LIMIT 1",
-                (ticker,),
-            ).fetchone()
-            if close_row and close_row["close"] is not None:
-                header["last_close"] = float(close_row["close"])
+            # [v2.2.1.16] the CLOSE read MOVED to the snapshot resolver
+            # below (the ONE price basis per response — the old own read
+            # could disagree with the Valuation tab's two-tier price for
+            # the same page).
             conn.close()
+    except Exception:
+        pass
+
+    # ── [v2.2.1.16] THE ONE MARKET SNAPSHOT (price · price_date · shares ──
+    #    · market_cap · class prices) — skills/cvm/calculations/snapshot.py
+    #    The identity card's price/date/cap/shares and the class-aware
+    #    market cap ALL derive from THIS block now (the roadmap's "One
+    #    canonical valuation snapshot"): the same two-tier price the
+    #    Valuation tab's ratios mode reads (b3_trades -> cotahist), the
+    #    same shares engine count, the same class-aware cap (on_n x
+    #    preço(ON) + pn_n x preço(PN) — the snapshot's own class_prices,
+    #    replacing this file's v2.2.1.4 inline block). Honest: a missing
+    #    piece reads None and the card renders "—".
+    try:
+        from skills.cvm.calculations.snapshot import resolve_snapshot
+        snap = resolve_snapshot(ticker)
+        if snap.get("price"):
+            header["last_close"] = snap["price"]
+        # the SESSION STAMP — the identity card's "fechamento: dd/mm/aaaa"
+        # (the price's OWN date, formatted; "" when the tier carried none).
+        header["price_date"] = snap.get("price_date")
+        header["price_date_br"] = snap.get("price_date_br") or ""
+        header["price_source"] = snap.get("price_source")
+        if snap.get("shares"):
+            header["total_shares"] = snap["shares"]
+        if snap.get("market_cap"):
+            header["market_cap"] = snap["market_cap"]
+        # the dual-class disclosure (each class's OWN last-trade date —
+        # never implying one shared session).
+        header["class_prices"] = snap.get("class_prices") or {}
     except Exception:
         pass
 
@@ -353,54 +383,11 @@ def build_company_header(company: str) -> dict:
         pass
 
     # ── Shares + Market Cap (current values for the identity card) ──
-    # [v2.2-header] Fetches current shares from FRE via the calculations
-    # shares engine, then computes market_cap = last_close × shares.
-    # This makes the header self-contained (works for all dashboards
-    # including historical, which doesn't compute ratios).
-    try:
-        from skills.cvm.calculations.engines.shares import shares_at
-        from datetime import date
-        today = date.today().isoformat()
-        shares = shares_at(company, today)
-        if shares and shares > 0:
-            header["total_shares"] = shares
-            if header["last_close"]:
-                header["market_cap"] = shares * header["last_close"]
-                # [WebUI v2.2.1.4] CLASS-AWARE MARKET CAP (the roadmap's
-                # carried P1 — "ON×total understates PETR4 ~4,4%"): the
-                # page-class price × the TOTAL count understates a
-                # dual-class issuer whose other class trades at a
-                # different price (PETR4's PN price over the ON+PN
-                # total misses the ON premium). The FRE class lanes
-                # exist (shares_at share_class) — the cap now weights
-                # each class by its OWN class price: ON × preço(ON) +
-                # PN × preço(PN). Fail-open everywhere: any miss (a
-                # single-class issuer, a sibling that doesn't trade,
-                # FRE without class columns) keeps the total × page
-                # price read above.
-                try:
-                    on_n = shares_at(company, today, share_class="on") or 0
-                    pn_n = shares_at(company, today, share_class="pn") or 0
-                    suf = company[-1] if (company and
-                                         company[-1].isdigit()) else ""
-                    root = company[:-1] if suf else company
-                    if on_n > 0 and pn_n > 0 and root and len(root) >= 4:
-                        from skills.cvm.calculations.engines.price import (
-                            price_at,
-                        )
-                        on_px = (header["last_close"] if suf == "3"
-                                 else price_at(root + "3", today))
-                        pn_px = (header["last_close"] if suf == "4"
-                                 else price_at(root + "4", today))
-                        if (on_px and on_px > 0 and pn_px and pn_px > 0
-                                and abs(on_n + pn_n - shares)
-                                <= max(1, shares * 0.01)):
-                            header["market_cap"] = (on_n * on_px
-                                                   + pn_n * pn_px)
-                except Exception:
-                    pass
-    except Exception:
-        pass
+    # [v2.2.1.16] RETIRED — the block (shares_at + last_close x shares +
+    # the inline class-aware upgrade) was REPLACED by the snapshot
+    # resolver above (ONE price/date/shares/cap basis per response — the
+    # roadmap's "One canonical valuation snapshot"; the class-aware cap
+    # now derives from the snapshot's own class_prices).
 
     # ── Formatted strings for the template ──
     if header["last_close"]:

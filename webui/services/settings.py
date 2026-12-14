@@ -1278,8 +1278,12 @@ class SettingsService:
                 except (TypeError, ValueError):
                     continue
                 # [v2.1.5] the opts field — "k:v+k:v" back to a dict
-                # (the known key today: rows 1..20 for the ranking
+                # (the known keys today: rows 1..20 for the ranking
                 # cards; unknown keys drop, never fail the save).
+                # [v2.2.1.16] the fit:1 vocabulary LEFT with the macro
+                # composite it served (the user's revert — no fit
+                # migration exists anymore; the key drops silently
+                # again, the pre-v2.2.1.15 contract).
                 opts: dict[str, Any] = {}
                 for pair in (opts_s.split("+") if opts_s else []):
                     if ":" not in pair:

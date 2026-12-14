@@ -969,26 +969,46 @@ a:hover { text-decoration: underline; }
   border-bottom: 1px solid var(--color-border);
 }
 .home-card-title { font-size: 13px; font-weight: 700; }
-/* [v2.2.1.15] THE MACRO COMPOSITE — the 📈 KPIs macro render as ONE
-   card: every enabled KPI rides its own cell inside (the classic
-   kpi-card cell — label + live dot + chip value + delta), flowing in
-   a 2–3 column grid (auto-fill over a 150px floor: a small card
-   answers 2 columns, a medium/large answers 3+). The composite owns
-   ONE grid identity (⠿ drag + ◢ resize; visibility is per KPI in
-   the ⚙️ Gerenciar Painel). */
-.home-macro-card { padding-bottom: var(--space-2); }
-/* the inner grid scrolls when the user resizes the card BELOW its
-   content (the ranking cards' own pattern — the manual resize is the
-   rule; the scroll keeps every cell reachable, never clipped). */
-.home-macro-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-3) 0;
-  flex: 1 1 auto; min-height: 0; overflow-y: auto;
-  overscroll-behavior: contain;
+/* [v2.2.1.16] THE MACRO COMPOSITE — RETIRED (the user's revert): the
+   📈 KPIs macro family renders its individual cards again; the rules
+   left with the card. In their place, THE USER'S ⚠️ Avisos WIDGET —
+   the curated macro read (TR · Meta Selic · Selic mercado 12m + the
+   IPCA/IGP-M/INPC families), a 2-column widget whose rows carry
+   THREE indicators each (the user's spec: "2 col widget, 3 indicators
+   per row, smaller fonts" — purpose-built cells, not the old KPI
+   cards recycled into a box). */
+.home-macro-widget-body {
+  display: flex; flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3) var(--space-2);
 }
-.home-macro-cell { padding: var(--space-2) var(--space-3); }
+.home-macro-widget-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-1) var(--space-2);
+}
+/* the family row's own divider — the four groups read as bands */
+.home-macro-widget-row + .home-macro-widget-row {
+  border-top: 1px dotted var(--color-border);
+  padding-top: var(--space-1);
+}
+.home-macro-widget-cell { min-width: 0; }
+.home-macro-widget-lbl {
+  display: block;
+  font-size: 10px; color: var(--color-text-sec);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.home-macro-widget-val {
+  display: block;
+  font-family: var(--font-mono); font-size: 12.5px; font-weight: 600;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.home-macro-widget-delta { font-size: 10.5px; font-weight: 600; }
+/* a narrow card folds the three-per-row band to two + one */
+.home-macro-widget { container-type: inline-size; }
+@container (max-width: 380px) {
+  .home-macro-widget-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 .home-card-sub {
   font-size: 11px;
   color: var(--color-text-sec);
@@ -4407,6 +4427,15 @@ dialog.cart-modal h3 { margin-bottom: var(--space-4); font-size: 15px; }
 .cart-ucard-stats {
   display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--space-2);
 }
+/* [v2.2.1.16] THE USER'S ASK — the usuario+carteira cards carry EIGHT
+   reads now (the trio + the five result/caixa cells): the grid answers
+   4 columns so the eight read as two clean rows on a wide card (3+3+2
+   ragged reads worse); the mobile rule below keeps its own 3). */
+.cart-ucard-stats.eight,
+.cart-ucard[data-user] .cart-ucard-stats,
+.cart-ucard[data-acc] .cart-ucard-stats {
+  grid-template-columns: repeat(4, 1fr);
+}
 .cart-stat { min-width: 0; }
 .cart-stat-l {
   display: block; font-size: 10px; text-transform: uppercase;
@@ -4557,7 +4586,7 @@ dialog.cart-modal h3 { margin-bottom: var(--space-4); font-size: 15px; }
   .cart-scope-label { max-width: 180px; }
   .cart-head-actions { width: 100%; justify-content: flex-start; }
   .cart-head-actions .cart-btn { padding: 8px 10px; font-size: 12.5px; }
-  .cart-ucard-stats { grid-template-columns: repeat(3, 1fr); gap: var(--space-1); }
+  .cart-ucard-stats { grid-template-columns: repeat(2, 1fr); gap: var(--space-1); }
   .cart-stat-v { font-size: 12px; }
   .company-tabs { flex-wrap: wrap; }
   .company-watch-slot { margin-left: 0; }
@@ -6058,46 +6087,11 @@ ul.cart-manage-list > li.hm-dragging {
   font-family: var(--font-mono); font-size: 13px; font-weight: 600;
   white-space: nowrap;
 }
-/* [v2.2.1.15] THE THREE METRIC GROUPS (the user's ask): the hero pair —
-   💼 Patrimônio | 💰 Caixa — two equal tiles with the big value, and
-   the 📈 Resultados section title above the four result cells. The
-   hero values read one notch larger than the result cells (the
-   "headline metrics" the user asked for). */
-.home-port-hero-row {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-2);
-  margin-bottom: var(--space-2);
-}
-.home-port-hero {
-  display: flex; flex-direction: column; gap: 2px; min-width: 0;
-  padding: var(--space-2);
-  background: var(--color-bg);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-}
-.home-port-hero-lbl {
-  font-size: 11px; color: var(--color-text-sec);
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
-.home-port-hero-val {
-  font-family: var(--font-mono); font-size: 15px; font-weight: 700;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
-.home-port-sec-title {
-  display: flex; align-items: center; gap: var(--space-2);
-  font-size: 11px; font-weight: 600; color: var(--color-text-sec);
-  margin: var(--space-1) 0;
-}
-.home-port-sec-title span {
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
-.home-port-sec-title::after {
-  content: ""; flex: 1; border-bottom: 1px dotted var(--color-border);
-}
-@container (max-width: 320px) {
-  .home-port-hero-row { grid-template-columns: minmax(0, 1fr); }
-}
+/* [v2.2.1.16] THE THREE METRIC GROUPS — RETIRED (the user's revert:
+   the v2.2.1.15 hero-pair take read as the opposite of the ask; the
+   flat home-port-grid above is the resumo's contract again — every
+   cell the same shape, flags + tooltips). The hero/section rules
+   left with the layout. */
 .home-sim-acc { flex: 1; min-width: 0; font-size: 12px; }
 /* [v2.2.1.7] the widget's results block rides closer under the strip:
    the empty actions row (it only carries the hidden status span now)

@@ -131,10 +131,15 @@ def desc_snapshots(conn, empresa_ids: list[int], code_prefix: str,
     never double-count).
 
     Returns rows shaped like the engines' primary queries
-    (codigo, valor, escala, descricao, data_fim_exerc, meses, ano),
+    (codigo, valor, escala, moeda, descricao, data_fim_exerc, meses, ano),
     query-ordered (ano DESC, date DESC), one row per date.
+
+    [v2.2.1.16] ITEM 5 — the MOEDA guard rides here too: a non-REAL row
+    is skipped (the engine's loop then never sees it — the guard the
+    engines' own sites apply), so the fallback never reads a foreign
+    amount as BRL either.
     """
-    from core.br_validator import parse_escala
+    from core.br_validator import parse_escala, moeda_is_brl
 
     if not empresa_ids:
         return []
@@ -142,7 +147,7 @@ def desc_snapshots(conn, empresa_ids: list[int], code_prefix: str,
     mes_ph = ",".join("?" * len(meses))
     clause, params = desc_like_clause(stems)
     rows = conn.execute(
-        f"""SELECT c.codigo, c.valor, c.escala, c.descricao,
+        f"""SELECT c.codigo, c.valor, c.escala, c.moeda, c.descricao,
                    c.data_fim_exerc, c.meses, e.ano
             FROM contas c JOIN empresas e ON c.id_empresa = e.id
             WHERE c.id_empresa IN ({emp_ph})
@@ -157,6 +162,8 @@ def desc_snapshots(conn, empresa_ids: list[int], code_prefix: str,
 
     best: dict[str, tuple[str, object]] = {}
     for r in rows:
+        if not moeda_is_brl(r["moeda"]):        # [v2.2.1.16] ITEM 5
+            continue
         try:
             valor = float(r["valor"] or 0) * parse_escala(r["escala"])
         except (TypeError, ValueError):
@@ -207,8 +214,12 @@ deduped per period by taking the FIRST matching row — no preference
     Returns {} when nothing matches. parse_escala is applied (values in
     BRL). Shaped like the engines' existing fallback results, so an
     engine's _by_desc function becomes a thin wrapper.
+
+    [v2.2.1.16] ITEM 5 — the MOEDA guard: non-REAL rows are skipped (a
+    foreign amount never wins a period — same drop rule the engines'
+    own sites apply).
     """
-    from core.br_validator import parse_escala
+    from core.br_validator import parse_escala, moeda_is_brl
 
     if not empresa_ids:
         return {}
@@ -216,7 +227,7 @@ deduped per period by taking the FIRST matching row — no preference
     mes_ph = ",".join("?" * len(meses))
     clause, params = desc_like_clause(stems)
 
-    sql = f"""SELECT c.codigo, c.valor, c.escala, c.descricao,
+    sql = f"""SELECT c.codigo, c.valor, c.escala, c.moeda, c.descricao,
                      c.data_fim_exerc, c.meses, e.ano
               FROM contas c JOIN empresas e ON c.id_empresa = e.id
               WHERE c.id_empresa IN ({emp_ph})
@@ -242,6 +253,8 @@ deduped per period by taking the FIRST matching row — no preference
 
     result: dict[str, dict] = {}
     for r in rows:
+        if not moeda_is_brl(r["moeda"]):        # [v2.2.1.16] ITEM 5
+            continue
         try:
             valor = float(r["valor"] or 0) * parse_escala(r["escala"])
         except (TypeError, ValueError):
