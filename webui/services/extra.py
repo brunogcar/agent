@@ -230,6 +230,29 @@ _FUT_SHAPE = re.compile(r"^[A-Z]{3,6}[A-Z][FGHJKMNQUVXZ]\d{2}$")
 # and rejects a two-letter drift — PETRRQ26 is not PETR's).
 _FUT_REST = re.compile(r"^[A-Z][FGHJKMNQUVXZ]\d{2}$")
 
+# [v2.2.2.0] U6 — THE MONTH THE TICKER IS FOR (the user's ask on the
+# stock-future page: "instead of ultimo, say the month the ticker is
+# for based on the info i already provided with leters and months" +
+# "on Instrumentos table, add after vencimento a column with month as
+# well"): the B3 month-code letters (F..Z, the user's own table) → the
+# PT-BR month; the label rides the chart legend AND the Instrumentos
+# Mês column ("ago/26").
+_FUT_MONTHS = {"F": "jan", "G": "fev", "H": "mar", "J": "abr",
+               "K": "mai", "M": "jun", "N": "jul", "Q": "ago",
+               "U": "set", "V": "out", "X": "nov", "Z": "dez"}
+
+
+def _fut_month_label(ticker: str) -> str:
+    """The stock-future ticker's own MONTH ("ago/26") — the month-code
+    letter + the two-digit year ("based on the info i already provided
+    with letters and months"); '' when the ticker doesn't carry the
+    future shape (block lots · rights — those keep their own labels)."""
+    t = (ticker or "").strip().upper()
+    if not _FUT_SHAPE.match(t):
+        return ""
+    m = _FUT_MONTHS.get(t[-3])
+    return f"{m}/{t[-2:]}" if m else ""
+
 
 def _root_of(ticker: str) -> str:
     """PETR4 → PETR (the issuer's root — the options/forwards
@@ -1197,8 +1220,15 @@ class ExtraService:
         # wears the SctyCtgyNm vocabulary pill; Exercício/Tipo/Estilo
         # are GONE from every company-Extra table (Vencimento stays —
         # it was not in the removal list).
+        # [v2.2.2.0] U6 — the STOCK-FUTURE page carries its own MÊS
+        # column right after Vencimento ("add after vencimento a column
+        # with month as well" — the ticker's month-code letter + YY,
+        # e.g. PETR4Q26 → ago/26); the other families keep the shared
+        # set (their tickers carry no month code).
+        _fut_cols = bucket_id == "stock_futures"
         columns = ["Ticker", "Segmento", "Categoria", "Mercado",
-                   "Vencimento", "Ativo-objeto", "ISIN", "Início",
+                   "Vencimento"] + (["Mês"] if _fut_cols else []) + \
+                  ["Ativo-objeto", "ISIN", "Início",
                    "Fim", "Último", "Osc.", "Vol. (R$)", "Empresa"]
         trows = []
         for r in rows:
@@ -1291,6 +1321,20 @@ class ExtraService:
                  if tr.get("vol") is not None else "—"),
                 nm,
             ]
+            if _fut_cols:
+                # [v2.2.2.0] U6 — the futures' own MÊS cell (right after
+                # Vencimento): the month-code letter + YY the ticker
+                # itself carries (PETR4Q26 → ago/26 — "the info i
+                # already provided with leters and months"); the honest
+                # '—' when the row's ticker doesn't carry the future
+                # shape.
+                m_lbl = _fut_month_label(row_tk)
+                row.insert(5, (
+                    {"text": m_lbl,
+                     "tooltip": "O MÊS de vencimento que o próprio ticker "
+                                "carrega (a letra do código de meses da "
+                                "B3 + o YY — ex.: Q26 = ago/26)."}
+                    if m_lbl else "—"))
             trows.append(row)
         if trows:
             sections.append(table_section(
@@ -1384,7 +1428,7 @@ class ExtraService:
         # those extra") — the family's own per-session history from
         # trades.db: Σ Vol. R$ per pregão (the family's activity) +
         # Último lines for the top-3 traded symbols of the last session.
-        chart = self._trades_history_chart(rows, trades)
+        chart = self._trades_history_chart(rows, trades, bucket_id)
         if chart:
             sections.append(chart)
 
@@ -1840,7 +1884,8 @@ class ExtraService:
                 pass
 
     def _trades_history_chart(
-            self, rows: list[dict], trades: dict[str, dict]) -> dict | None:
+            self, rows: list[dict], trades: dict[str, dict],
+            bucket_id: str = "") -> dict | None:
         """The catalog subtab's evolution chart — Σ Vol. R$ per pregão
         (the family's activity line) + the top-3 traded symbols' Último
         lines (one hue each).
@@ -1859,6 +1904,20 @@ class ExtraService:
         of its own: the Σ Vol line, the Último lines AND the session
         window read the non-fraction family only (the TABLE keeps
         every row — the fraction stays listed, just never charted).
+
+        [v2.2.2.0] U4/U6 — THE VOLUME IS A STEPPED AREA NOW (the
+        user's ask on the block-trading page: "instead of line to
+        volume, do stepped area"): the Σ Vol. dataset rides stepped +
+        fill (a session's total holds across the day — the step is the
+        honest shape for a per-pregão total, a smooth curve invented
+        readings between sessions). On the STOCK-FUTURE page the
+        per-ticker volumes ride as stepped areas TOO (one per
+        top-3 instrument, each a TRANSLUCENT lighter shade of that
+        instrument's own line color — the user's "add volumn as
+        stepped area, per ticker, use lighter shade of line for each
+        ticker"), and the price lines' labels read the MONTH the
+        ticker is for ("ago/26 — PETR4Q26", the month-code letters
+        the user already provided) instead of the bare "Último —".
         """
         # the odd-lot shape — a digit immediately before the final F
         # (the same rule tkFamilyColor's F variant rides)
@@ -1910,34 +1969,78 @@ class ExtraService:
             key=lambda p: -p[1])
         top = [s for s, _v in ranked[:3]]
         labels = [_iso2br(d) for d in dates]
-        datasets: list[dict[str, Any]] = [{
-            "label": "Σ Vol. (R$) da família",
-            "data": [round(sum((v.get("vol") or 0.0)
-                               for v in hist[d].values()), 2)
-                     for d in dates],
-            "borderColor": "#0d9488", "borderWidth": 2,
-            "pointRadius": 0, "tension": 0.25, "fill": False,
-            "yAxisID": "y",
-        }]
+        # [v2.2.2.0] U4 — the STEPPED AREA shape shared by every volume
+        # dataset below: stepped + fill + a translucent background of
+        # the line's own hue (the "lighter shade" the user asked for on
+        # the per-ticker ones); Chart.js paints the border at the same
+        # hue so the step reads as the area's own edge.
+        def _vol_dataset(label: str, data: list, hue: str,
+                         rgba: str, width: float = 2.0) -> dict:
+            return {
+                "label": label, "data": data,
+                "borderColor": hue, "borderWidth": width,
+                "backgroundColor": rgba, "stepped": True, "fill": True,
+                "pointRadius": 0, "yAxisID": "y",
+            }
+        datasets: list[dict[str, Any]] = [
+            _vol_dataset("Σ Vol. (R$) da família",
+                         [round(sum((v.get("vol") or 0.0)
+                                    for v in hist[d].values()), 2)
+                          for d in dates],
+                         "#0d9488", "rgba(13,148,136,0.16)"),
+        ]
+        # [v2.2.2.0] U6 — the stock-future price lines' labels read the
+        # MONTH the ticker is for ("ago/26 — PETR4Q26"); the other
+        # families keep their own "Último —" label.
+        _fut = bucket_id == "stock_futures"
         palette = ["#f59e0b", "#6366f1", "#e11d48"]
+        # [v2.2.2.0] U6 — the PER-TICKER VOLUME stepped areas (the
+        # stock-future page's own read: one per top-3 instrument, each
+        # a translucent lighter shade of that instrument's line color,
+        # on the SAME left R$ axis as the Σ — the user's "add volumn
+        # as stepped area, per ticker, use lighter shade of line for
+        # each ticker").
+        if _fut:
+            for i, s in enumerate(top):
+                hue = palette[i % len(palette)]
+                r, g, b = (int(hue[j:j + 2], 16) for j in (1, 3, 5))
+                datasets.append(_vol_dataset(
+                    f"Vol. (R$) — {s}",
+                    [round((hist[d].get(s) or {}).get("vol") or 0.0, 2)
+                     for d in dates],
+                    hue, f"rgba({r},{g},{b},0.10)", width=1.0))
         for i, s in enumerate(top):
+            lbl = (f"{_fut_month_label(s)} — {s}"
+                   if _fut and _fut_month_label(s) else f"Último — {s}")
             datasets.append({
-                "label": f"Último — {s}",
+                "label": lbl,
                 "data": [((hist[d].get(s) or {}).get("last"))
                          for d in dates],
                 "borderColor": palette[i % len(palette)], "borderWidth": 1.5,
                 "pointRadius": 0, "tension": 0.25, "fill": False,
                 "yAxisID": "y1",
             })
+        desc = (
+            "A atividade da família nos últimos pregões sincronizados "
+            "da fonte b3-api-trades (trades.db) — Σ Vol. R$ (eixo "
+            "esq., ÁREA ESCALONADA — o total do pregão vale o pregão "
+            "inteiro) e o Último dos instrumentos mais negociados da "
+            "última sessão (eixo dir.). Linhas quebradas = sem "
+            "negócio no pregão.")
+        if _fut:
+            desc = (
+                "A atividade da família nos últimos pregões sincronizados "
+                "da fonte b3-api-trades (trades.db) — Σ Vol. R$ e o Vol. "
+                "R$ de cada contrato do top-3 (eixo esq., ÁREAS "
+                "ESCALONADAS em tons claros da própria cor de cada linha) "
+                "e o Último dos contratos mais negociados da última "
+                "sessão (eixo dir. — cada linha rotulada com o MÊS de "
+                "vencimento do contrato, ex. ago/26 = letra Q + 26). "
+                "Linhas quebradas = sem negócio no pregão.")
         return {
             "type": "chart",
             "title": "Evolução por pregão",
-            "description": (
-                "A atividade da família nos últimos pregões sincronizados "
-                "da fonte b3-api-trades (trades.db) — Σ Vol. R$ (eixo "
-                "esq.) e o Último dos instrumentos mais negociados da "
-                "última sessão (eixo dir.). Linhas quebradas = sem "
-                "negócio no pregão."),
+            "description": desc,
             "chart_data": {
                 "type": "line",
                 "data": {"labels": labels, "datasets": datasets},
@@ -2864,8 +2967,15 @@ class ExtraService:
         # Extra page: "you didnt add charts to show evolution of those
         # extra") — Σ Vol. (R$) per sessão pós-pregão + the most-traded
         # class's Último line (eixo dir.).
+        # [v2.2.2.0] U5 (the user's ask: "make volum as stepped area and
+        # add line to preço medio") — the Σ Vol. dataset is a STEPPED
+        # AREA now (a sessão's total holds the whole sessão) and the
+        # PREÇO MÉDIO of the page's own class rides as its own dashed
+        # line on the right axis, beside the Último (the average is the
+        # honest read the table's own 'Preço médio' column owns).
         vol_by_date: dict[str, float] = {}
         last_by_date: dict[str, dict[str, float]] = {}
+        avg_by_date: dict[str, dict[str, float]] = {}
         for r in rows:
             d = str(r.get("d") or "")[:10]
             if not d:
@@ -2873,6 +2983,8 @@ class ExtraService:
             vol_by_date[d] = vol_by_date.get(d, 0.0) + (r.get("vol") or 0.0)
             if r.get("last") is not None:
                 last_by_date.setdefault(d, {})[r["tk"]] = r["last"]
+            if r.get("avg") is not None:
+                avg_by_date.setdefault(d, {})[r["tk"]] = r["avg"]
         dates = sorted(vol_by_date.keys())
         if len(dates) >= 2:
             # the most consistent class across the window (the mode of
@@ -2888,8 +3000,9 @@ class ExtraService:
                 "label": "Σ Vol. (R$) pós-pregão",
                 "data": [round(vol_by_date[d], 2) for d in dates],
                 "borderColor": "#0d9488", "borderWidth": 2,
-                "pointRadius": 0, "tension": 0.25, "fill": False,
-                "yAxisID": "y",
+                "backgroundColor": "rgba(13,148,136,0.16)",
+                "stepped": True, "fill": True,
+                "pointRadius": 0, "yAxisID": "y",
             }]
             if top_cls:
                 datasets.append({
@@ -2900,6 +3013,15 @@ class ExtraService:
                     "pointRadius": 0, "tension": 0.25, "fill": False,
                     "yAxisID": "y1",
                 })
+                datasets.append({
+                    "label": f"Preço médio — {top_cls}",
+                    "data": [((avg_by_date.get(d) or {}).get(top_cls))
+                             for d in dates],
+                    "borderColor": "#64748b", "borderWidth": 1.5,
+                    "borderDash": [6, 4],
+                    "pointRadius": 0, "tension": 0.25, "fill": False,
+                    "yAxisID": "y1",
+                })
             sections.append({
                 "type": "chart",
                 "title": "Evolução do after-market por sessão",
@@ -2907,8 +3029,10 @@ class ExtraService:
                     "A sessão pós-pregão do ticker da página ("
                     + tk + ") em cada pregão "
                     "sincronizado (after_hours.db) — Σ Vol. R$ (eixo "
-                    "esq.) e o Último do próprio ticker (eixo "
-                    "dir.). Linhas quebradas = sem negócio na sessão."),
+                    "esq., ÁREA ESCALONADA — o total vale a sessão "
+                    "inteira) e o Último + o Preço médio do próprio "
+                    "ticker (eixo dir., o médio tracejado). Linhas "
+                    "quebradas = sem negócio na sessão."),
                 "chart_data": {
                     "type": "line",
                     "data": {"labels": labels, "datasets": datasets},

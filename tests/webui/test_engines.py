@@ -361,6 +361,55 @@ def test_negative_cache_short_circuits_the_dead_chain(monkeypatch):
     assert calls["n"] == n_after_first
 
 
+def test_successful_fallback_retires_its_negative_stamp(monkeypatch):
+    """[v2.2.2.0] openai M2 (on the .18 round) — a successful
+    TradingView fallback must RETIRE the negative stamp its earlier
+    miss left. iron has NO Yahoo symbol and soy rides a dead Yahoo:
+    both answer through the TV batch, but the .18 publication left
+    ``_neg[key]`` stamped BESIDE the fresh ``_cache[key]`` row — once
+    the positive TTL (60s) expired, the still-fresh negative TTL
+    (120s) held the miss and quotes() reported the key MISSING for
+    the gap even though its fallback source answers."""
+    calls = {"tv": 0}
+
+    def tv_ok(syms):
+        calls["tv"] += 1
+        return {s: _row(100.0, 98.0, "tradingview") for s in syms}, None
+
+    monkeypatch.setattr(live, "_yahoo", lambda sym: (None, "HTTP 429"))
+    monkeypatch.setattr(live, "_tradingview_batch", tv_ok)
+    live._cache.clear()
+    live._neg.clear()
+
+    # iron: phase 1 misses by CONSTRUCTION (no Yahoo symbol — the
+    # no-symbol diag path); soy: phase 1 misses by FAILURE — both
+    # succeed through the batch
+    r1 = live.quotes(["iron", "soy"])
+    assert r1["missing"] == []
+    assert [q["key"] for q in r1["quotes"]] == ["iron", "soy"]
+    # THE FIX'S OWN PIN: the publication retired both negative stamps
+    # (the .18 bug left them stamped beside the fresh rows)
+    assert "iron" not in live._neg and "soy" not in live._neg
+
+    # THE OBSERVABLE GAP openai described: age the POSITIVE stamps past
+    # the 60s TTL while the .18-era negative stamps would still be
+    # fresh — the retry must actually happen (never "missing")
+    for k in ("iron", "soy"):
+        t, row = live._cache[k]
+        live._cache[k] = (t - live._TTL_SECONDS - 1.0, row)
+    r2 = live.quotes(["iron", "soy"])
+    assert r2["missing"] == []
+    assert calls["tv"] >= 2    # the batch re-ran (the .18 code skipped it)
+
+    # the late-straggler half of the same race is fenced at the source
+    # (a closure inside quotes() — unreachable from here): the failure
+    # path's fresh-row guard + the pop are pinned by text
+    assert "_neg.pop(k, None)" in Path(
+        live.__file__).read_text(encoding="utf-8")
+    assert "a fresh row already won this key's chain" in Path(
+        live.__file__).read_text(encoding="utf-8")
+
+
 def test_positive_cache_serves_the_second_call(monkeypatch):
     """A successful key is cached: the second call does not refetch."""
     calls = {"n": 0}

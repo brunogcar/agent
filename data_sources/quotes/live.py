@@ -538,12 +538,30 @@ def quotes(keys: list[str], ttl: float | None = None) -> dict[str, Any]:
     t0 = time.monotonic()
 
     def _done(k: str, res: tuple) -> None:
-        """Cache the row (or the miss) whatever the caller collected."""
+        """Cache the row (or the miss) whatever the caller collected.
+
+        [v2.2.2.0] openai M2 (on the .18 round) — the publication is
+        TWO-SIDED now, so a successful fallback can never coexist with
+        its own stale negative stamp: iron/pulp (and any key whose
+        Yahoo phase misses while TradingView answers) used to leave
+        ``_neg[k]`` stamped beside the fresh ``_cache[k]`` row — the
+        positive TTL (60s) expired first, the negative TTL (120s) was
+        still fresh, and quotes() skipped the fetch to report the key
+        MISSING for the gap even though its fallback source answers.
+        A row now RETIRES the negative stamp; and the late-failure
+        half of the same race is fenced too — a straggler Yahoo failure
+        landing AFTER a successful TV fallback must not poison a fresh
+        positive entry (the chain already produced a row after that
+        failure — the phases are best-effort sources, not a verdict)."""
         row, diag = res
         with _lock:
             if row:
                 _cache[k] = (time.monotonic(), row)
+                _neg.pop(k, None)
             else:
+                hit = _cache.get(k)
+                if hit and time.monotonic() - hit[0] < ttl:
+                    return    # a fresh row already won this key's chain
                 _neg[k] = (time.monotonic(), "; ".join(diag) or "sem fonte")
 
     def _parallel(fn, keys: list[str]) -> None:

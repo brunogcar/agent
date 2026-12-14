@@ -15499,18 +15499,21 @@ function _hsSaveScope(storeKey, val) {
 // where the eye goes). "Todas as contas" keeps the first slot.
 // [v2.2.1.18] U1 (the user's report: "💼 Carteira (resumo) still
 // displays all the users, i just want ⭐ carteiras"): the resumo's
-// select is starOnly — ONLY "Todas as contas" + the ⭐-starred
-// accounts (no 👤 user scopes, no unstarred accounts); the 🔥 heatmap
-// keeps the full catalog (both widgets share this builder, the mode
-// picks the set).
+// select is starOnly — ONLY the ⭐-starred accounts (no 👤 user scopes,
+// no unstarred accounts); the 🔥 heatmap keeps the full catalog (both
+// widgets share this builder, the mode picks the set).
+// [v2.2.2.0] U2 — "remove the option Todas as contas": starOnly mode
+// no longer offers 'all' AT ALL — the resumo's select is ONLY the ⭐
+// accounts (the heatmap keeps its own 'all' + full catalog untouched).
 function _hsScopeOptions(cur, accounts, users, starOnly) {
   var starFirst = (accounts || []).slice().sort(
     function(a, b) { return (b.watch ? 1 : 0) - (a.watch ? 1 : 0) ||
       String(a.name || '').localeCompare(String(b.name || '')); });
   if (starOnly) starFirst = starFirst.filter(function(a) { return a.watch; });
-  var h = '<option value="all"' + (cur === 'all' ? ' selected' : '') +
-    '>Todas as contas</option>';
+  var h = '';
   if (!starOnly) {
+    h = '<option value="all"' + (cur === 'all' ? ' selected' : '') +
+      '>Todas as contas</option>';
     (users || []).forEach(function(u) {
       var k = 'user:' + u.id;
       h += '<option value="' + esc(k) + '"' + (cur === k ? ' selected' : '') +
@@ -15537,10 +15540,36 @@ function _hsScopeOptions(cur, accounts, users, starOnly) {
 // 'all'), and an account-scope must still BE starred — a lost ⭐
 // fences back too (the select never offers what it can't render).
 function _hsNormScope(cur, accounts, users, starOnly) {
+  // [v2.2.2.0] U2 ("remove the option Todas as contas") + openai M1 on
+  // the .18 round, in one fast path: starOnly mode NEVER fences to
+  // 'all' — the option no longer exists in the resumo's select. A
+  // valid ⭐ account-scope survives; anything else (a user-scope, a
+  // lost ⭐, a deleted account, 'all' itself, garbage) lands on the
+  // FIRST ⭐ account (the options' own order). With ZERO starred
+  // accounts the 'all' consolidated read stays — the select itself
+  // hides (nothing to offer) and the card still answers the honest
+  // consolidated numbers. The openai M1 pin rides the same path: the ⭐
+  // check runs on the MATCHING account only — the .18 bug reset a
+  // valid starred selection to 'all' whenever ANY unrelated unstarred
+  // sibling followed it in the loop ("it doesn't keep the carteira
+  // selected" — the selection flicked back to Todas as contas after
+  // every render on mixed portfolios).
+  if (starOnly) {
+    var stars = (accounts || []).filter(function(a) { return a.watch; })
+      .slice().sort(function(a, b) {
+        return String(a.name || '').localeCompare(String(b.name || ''));
+      });
+    if (cur && cur.indexOf('account:') === 0) {
+      var want = cur.slice(8);
+      for (var i = 0; i < stars.length; i++) {
+        if (String(stars[i].id) === String(want)) return cur;
+      }
+    }
+    return stars.length ? 'account:' + stars[0].id : 'all';
+  }
   if (!cur || cur === 'all') return 'all';
   var ok = false;
   if (cur.indexOf('user:') === 0) {
-    if (starOnly) return 'all';
     var uid = cur.slice(5);
     (users || []).forEach(function(u) {
       if (String(u.id) === String(uid)) ok = true;
@@ -15549,8 +15578,6 @@ function _hsNormScope(cur, accounts, users, starOnly) {
     var aid = cur.slice(8);
     (accounts || []).forEach(function(a) {
       if (String(a.id) === String(aid)) ok = true;
-      // starOnly: the account must still carry the ⭐
-      if (starOnly && !a.watch) ok = false;
     });
   }
   return ok ? cur : 'all';
@@ -15587,18 +15614,23 @@ function homePortRenderBody(cardData) {
   var items = (cardData && cardData.items) || [];
   var empty = (cardData && cardData.empty) || '';
   // [v2.2.1.13] the persisted scope normalizes against the offered set
-  // (a deleted account / a lost ⭐ reads 'all', never a phantom scope).
-  // [v2.2.1.18] U1 — the resumo's set is the ⭐ accounts, so a lost ⭐
-  // (or a persisted user-scope from the .17 catalog) fences to 'all'.
+  // (a deleted account / a lost ⭐ never rides a phantom scope).
+  // [v2.2.1.18] U1 — the resumo's set is the ⭐ accounts.
+  // [v2.2.2.0] U2 — no 'Todas as contas' in the set at all: a lost ⭐
+  // fences to the FIRST ⭐ account (never back to 'all' — the option
+  // is gone), and with zero ⭐ accounts the select hides entirely (the
+  // consolidated read stays the honest answer).
   _homePortScope = _hsNormScope(_homePortScope, accounts, users, true);
+  var starAccs = accounts.filter(function(a) { return a.watch; });
   var h = '';
-  if (accounts.length) {
+  if (starAccs.length) {
     h += '<div class="home-sim-scope"><label for="home-port-acc" ' +
       'class="home-sim-scope-l">Conta:</label>' +
       '<select class="cart-select home-port-acc" id="home-port-acc" ' +
       'aria-label="Conta do resumo">' +
-      // [v2.2.1.18] U1 — starOnly: the resumo's select offers ONLY the
-      // ⭐ accounts (+ Todas as contas) — the user's explicit ask.
+      // [v2.2.2.0] U2 — starOnly: the resumo's select offers ONLY the
+      // ⭐ accounts (no 'Todas as contas', no 👤 user scopes, no
+      // unstarred accounts) — the user's explicit ask, completed.
       _hsScopeOptions(_homePortScope, accounts, users, true) +
       '</select></div>';
   }
@@ -16037,13 +16069,17 @@ function renderHome(grid, data) {
   if (_portCardData && document.getElementById('home-port-body')) {
     // [v2.2.1.14] openai 1 — NORMALIZE BEFORE THE BOOT FLIGHT: the
     // persisted scope checks itself against THIS payload's offered
-    // set first (a lost ⭐ / a deleted account reads 'all' NOW), so a
-    // phantom scope never fetches its own numbers under the select
-    // the render would then relabel "Todas as contas" — the boot
-    // either re-reads a LIVE scope or paints the consolidated seed.
+    // set first, so a phantom scope never fetches its own numbers
+    // under a select the render would then relabel — the boot either
+    // re-reads a LIVE scope or paints the consolidated seed.
+    // [v2.2.2.0] the normalization is STAR-ONLY now (the resumo's own
+    // contract — the .18 boot called _hsNormScope without the flag, so
+    // a persisted user-scope survived the boot and fetched under a
+    // select that never offered it): a persisted ⭐ account re-reads,
+    // anything else lands on the first ⭐ account.
     _homePortScope = _hsNormScope(_homePortScope,
                                    _portCardData.accounts || [],
-                                   _portCardData.users || []);
+                                   _portCardData.users || [], true);
     if (_homePortScope && _homePortScope !== 'all')
       _hsScopeRead(_portCardData, 'port');
     else homePortRenderBody(_portCardData);
@@ -29397,6 +29433,16 @@ function initHomeManage(fromPanel) {
       // [v2.2.1.15] U7 — the hidden KPIs BY CATEGORY: the keys ride
       // the catalog's own order (first-appearance), every category a
       // labeled row of its own (+ buttons unchanged — data-hm-showm).
+      // [v2.2.2.0] U3 ("organize 🧩 Outros into the other existing
+      // categories") — the category now rides the PAYLOAD row itself
+      // (the backend's own _KPI_CATEGORY map — ONE source of truth, the
+      // same catalog that feeds the ⚙️ box); the inline map below is
+      // the FALLBACK for older payloads only. The 'Outros' bucket is
+      // GONE: every catalog key carries a real family (Juros ·
+      // Inflação · Câmbio · Índices · Cripto · Commodities), and a
+      // future key whose category is somehow missing renders its ➕
+      // buttons WITHOUT a bucket label — never a catch-all "Outros"
+      // row again.
       var KPI_CATEGORY = {
         selic_aa: 'Juros', selic_mercado_mes: 'Juros',
         selic_mercado_12m: 'Juros', cdi_aa: 'Juros',
@@ -29420,20 +29466,26 @@ function initHomeManage(fromPanel) {
         iron: 'Commodities', soy: 'Commodities', corn: 'Commodities',
         coffee: 'Commodities', pulp: 'Commodities'
       };
+      // the payload's own category map (key → category), when present
+      var rowCat = {};
+      (st.kpiCatalog || []).forEach(function(c) {
+        if (c && c.category) rowCat[c.key] = c.category;
+      });
       var CAT_ICON = { 'Juros': '🏦', 'Inflação': '📈', 'Câmbio': '🌎',
                        'Índices': '📊', 'Cripto': '🪙',
-                       'Commodities': '🛢️', 'Outros': '🧩' };
+                       'Commodities': '🛢️' };
       var catOrder = [];
       var catKeys = {};
       hiddenKpis.forEach(function(k) {
-        var c = KPI_CATEGORY[k] || 'Outros';
+        var c = rowCat[k] || KPI_CATEGORY[k] || '';
         if (!catKeys[c]) { catKeys[c] = []; catOrder.push(c); }
         catKeys[c].push(k);
       });
       h += '<div class="hm-hidden-block">' +
         catOrder.map(function(c) {
-          return '<div class="hm-hidden-row"><span class="hm-hidden-title">' +
-            (CAT_ICON[c] || '') + ' ' + esc(c) + ':</span>' +
+          return '<div class="hm-hidden-row">' +
+            (c ? '<span class="hm-hidden-title">' +
+             (CAT_ICON[c] || '') + ' ' + esc(c) + ':</span>' : '') +
             catKeys[c].map(function(k) {
               return '<button class="cart-btn hm-enable" data-hm-showm="' +
                 esc(k) + '" title="Mostrar no Painel">+ ' +

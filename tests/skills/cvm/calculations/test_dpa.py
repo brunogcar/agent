@@ -579,28 +579,75 @@ class TestTheV2218Round:
         adjustment for the ticker until restart (a transient locked
         dividends.db during the first Proventos read). The failure rides
         a SHORT negative TTL (60s): an immediate re-read retries, and a
-        SUCCESSFUL read after the failure caches the real chain."""
+        SUCCESSFUL read after the failure caches the real chain.
+
+        [v2.2.2.0] deepseek BLOCKER pin — the .18 gate shipped INVERTED
+        (``elapsed > NEG_TTL`` == "fresh"): inside the window the miss
+        re-hit the DB on EVERY call, and past the window the cached
+        EMPTY chain served forever (the poison, delayed by 60s). This
+        rewrite is BEHAVIORAL: it counts the reader's actual DB hits
+        (the miss must HOLD inside the window and RETRY once it
+        doesn't) and proves a successful read after a failed one caches
+        the real chain."""
         from skills.cvm.calculations.engines import dividends as _div
         key = (_div._data_root_key(), "POISN4")
         _div._SPLIT_FACTOR_CACHE.clear()
         _div._SPLIT_CHAIN_AT.clear()
+        # the real chain the recovery read must find
+        c = sqlite3.connect(str(seeded_root / "b3" / "dividends.db"))
+        c.execute(
+            "INSERT INTO stock_dividends (ticker, label, isin_code, "
+            "approved_on, last_date_prior, factor) VALUES (?,?,?,?,?,?)",
+            ("POISN4", "DESDOBRAMENTO", "BRPOISACNPR6", "2024-05-01",
+             "2024-06-02", 100.0))
+        c.commit()
+        c.close()
+
+        hits = {"n": 0}
 
         def _boom(*_a, **_kw):
+            hits["n"] += 1
             raise RuntimeError("locked DB")
 
         monkeypatch.setattr(
             "data_sources.b3.dividends.catalog.connect", _boom)
-        # the failed read answers [] AND stamps the negative TTL — but
-        # never caches for the process: an age-bent negative stamp
-        # (past the 60s window) reads as STALE, so the next call retries
+        # the failed read answers [] AND stamps the negative TTL
         assert _div._split_factor_chain("POISN4") == []
+        assert hits["n"] == 1
         assert key in _div._SPLIT_FACTOR_CACHE
         assert key in _div._SPLIT_CHAIN_AT and _div._SPLIT_CHAIN_AT[key] < 0
-        # bend the stamp past the negative window: the cache entry is
-        # stale now (the read retries instead of serving the poison)
+        # INSIDE the window the miss HOLDS — the cached empty chain
+        # serves WITHOUT another DB hit (the inverted .18 gate re-raised
+        # per event here)
+        assert _div._split_factor_chain("POISN4") == []
+        assert hits["n"] == 1
+        assert _div._split_chain_fresh(key) is True
+        # age the stamp past the 60s window (t0 moves BACK, not forward:
+        # at = -(t_now - NEG_TTL - 1) -> elapsed = NEG_TTL + 1)
         _div._SPLIT_CHAIN_AT[key] = -(
-            _time.monotonic() + 2.0 * _div._SPLIT_CHAIN_NEG_TTL)
+            _time.monotonic() - _div._SPLIT_CHAIN_NEG_TTL - 1.0)
         assert _div._split_chain_fresh(key) is False
+        # the stale miss RETRIES the DB read (still failing -> re-stamp,
+        # the window restarts — never a process-lifetime poison)
+        assert _div._split_factor_chain("POISN4") == []
+        assert hits["n"] == 2
+        assert _div._SPLIT_CHAIN_AT[key] < 0
+        # the lock lifts: age past the window again and the SUCCESSFUL
+        # read caches the REAL chain (the honest recovery path)
+        def _real_connect(**_kw):
+            c = sqlite3.connect(str(seeded_root / "b3" / "dividends.db"))
+            c.row_factory = sqlite3.Row
+            return c
+        monkeypatch.setattr(
+            "data_sources.b3.dividends.catalog.connect", _real_connect)
+        _div._SPLIT_CHAIN_AT[key] = -(
+            _time.monotonic() - _div._SPLIT_CHAIN_NEG_TTL - 1.0)
+        ch = _div._split_factor_chain("POISN4")
+        assert ch and ch[0][0] == "2024-06-02"
+        assert ch[0][1] == pytest.approx(2.0)
+        # the success is a positive stamp now — a 10min TTL hit
+        assert _div._SPLIT_CHAIN_AT[key] > 0
+        assert _div._split_chain_fresh(key) is True
 
     def test_chain_refreshes_after_ttl_for_new_announcement(self, seeded_root,
                                                             monkeypatch):
@@ -667,8 +714,24 @@ class TestTheV2218Round:
         assert got == sp_now.date().isoformat()
         assert (sp_now.date() - datetime.fromisoformat(got).date()
                 ).days == 0
-        # an explicit as_of path is untouched (the caller's own bound)
-        assert True
+        # an explicit as_of path is untouched (the caller's own bound):
+        # a split effective 2024-06-02 must NOT compound when the
+        # explicit as_of predates it, and MUST when it postdates it —
+        # whatever TODAY's Brasília date is (the default path's seam
+        # must never override an explicit bound)
+        key = (_div._data_root_key(), "BNDR4")
+        _div._SPLIT_FACTOR_CACHE.clear()
+        _div._SPLIT_CHAIN_AT.clear()
+        _div._SPLIT_FACTOR_CACHE[key] = [("2024-06-02", 2.0)]
+        # before the split: the explicit bound caps the chain -> raw rate
+        assert _div._split_adjusted_rate(
+            "BNDR4", "2024-03-15", 10.0, as_of="2024-05-31") == 10.0
+        # after the split: the explicit bound includes it -> halved
+        assert _div._split_adjusted_rate(
+            "BNDR4", "2024-03-15", 10.0, as_of="2024-12-31") == pytest.approx(5.0)
+        # a future split never compounds on the default path either
+        _div._SPLIT_FACTOR_CACHE[key] = [("2099-06-02", 2.0)]
+        assert _div._split_adjusted_rate("BNDR4", "2024-03-15", 10.0) == 10.0
 
     def test_ddm_only_event_keeps_its_own_data_ex(self, seeded_root):
         """[v2.2.1.18] deepseek HIGH 1 — THE FALSE-POSITIVE PIN: the DDM

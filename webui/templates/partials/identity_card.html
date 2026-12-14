@@ -12,21 +12,33 @@ market cap, shares). The registration tables live in the Visão Geral tab.
        logo rides LEFT of the ticker pill; onerror hides it cleanly
        (a ticker with no icon in the community base degrades to the
        plain card — no broken-image glyph). #}
+    {# [v2.2.2.0] U7 — THE ICON/TICKER/NAME STACK (the user's ask:
+       "make it display the ticker - full name / icon - name. at the
+       moment its one in front of the other adding icon broke css"):
+       the icon sits LEFT as its own column and the ticker pill + the
+       full name STACK to its right (ticker on top, full name below,
+       one line with ellipsis) — the old single inline row (icon in
+       front of ticker in front of the name) wrapped/broke beside the
+       44px logo. The stack keeps the header the SAME height (the
+       two compact lines ride the icon's own 44px box — "no need to
+       make header higher, it should fit just fine"). #}
     <div class="identity-icon-row">
       {% if header.icon_url %}
       <img class="identity-icon" src="{{ header.icon_url }}" alt=""
            loading="lazy" width="44" height="44"
            onerror="this.style.display='none'">
       {% endif %}
-      {% if header.ticker_color %}
-      <div class="ticker"><span class="v-pill v-pill-lg" style="border-color:{{ header.ticker_color }};color:{{ header.ticker_color }};background:{{ header.ticker_color }}14"{% if header.ticker_label %} title="{{ header.ticker }} — {{ header.ticker_label }}"{% endif %}>{{ header.ticker }}</span></div>
-      {% else %}
-      <div class="ticker">{{ header.ticker }}</div>
-      {% endif %}
-      <div class="name">{{ header.name }}</div>
-      {% if header.trade_name and header.trade_name != header.name %}
-      <div class="trade-name">{{ header.trade_name }}</div>
-      {% endif %}
+      <div class="identity-tk-block">
+        {% if header.ticker_color %}
+        <div class="ticker"><span class="v-pill v-pill-lg" style="border-color:{{ header.ticker_color }};color:{{ header.ticker_color }};background:{{ header.ticker_color }}14"{% if header.ticker_label %} title="{{ header.ticker }} — {{ header.ticker_label }}"{% endif %}>{{ header.ticker }}</span></div>
+        {% else %}
+        <div class="ticker">{{ header.ticker }}</div>
+        {% endif %}
+        <div class="name">{{ header.name }}</div>
+        {% if header.trade_name and header.trade_name != header.name %}
+        <div class="trade-name">{{ header.trade_name }}</div>
+        {% endif %}
+      </div>
     </div>
   </div>
   <div class="identity-right">

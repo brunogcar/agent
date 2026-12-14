@@ -261,13 +261,25 @@ def _split_chain_fresh(key: tuple[str, str]) -> bool:
     entry is fresh forever; a reader-cached entry is fresh for
     _SPLIT_CHAIN_TTL; a failed read's negative stamp only holds the
     miss for _SPLIT_CHAIN_NEG_TTL (then the read retries — never a
-    process-lifetime poison)."""
+    process-lifetime poison).
+
+    [v2.2.2.0] deepseek BLOCKER on the .18 round: the negative-stamp
+    gate shipped INVERTED (``> NEG_TTL``), so a failed read re-hit the
+    DB on EVERY call inside the 60s window (the hot-loop re-raise the
+    negative TTL exists to stop) and served the cached EMPTY chain
+    FOREVER once 60s passed (the stamp never refreshes because the
+    read never retries — the process-lifetime poison restored, delayed
+    by 60s). The gate is ``elapsed < NEG_TTL``: hold the miss while the
+    elapsed window is short, retry once it isn't; a FAILED retry
+    re-stamps, so the window restarts."""
     at = _SPLIT_CHAIN_AT.get(key)
     if at is None:
         return True
     now = _time.monotonic()
     if at < 0.0:      # the negative stamp — a failed read's short miss
-        return (now + at) > _SPLIT_CHAIN_NEG_TTL
+        # at = -t0 (the monotonic at the failure) -> now + at = elapsed;
+        # fresh (hold the miss) only while the elapsed window is short.
+        return (now + at) < _SPLIT_CHAIN_NEG_TTL
     return (now - at) < _SPLIT_CHAIN_TTL
 
 

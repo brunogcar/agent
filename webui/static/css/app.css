@@ -131,7 +131,11 @@ a:hover { text-decoration: underline; }
   display: flex;
   align-items: center;
   gap: var(--space-4);
-  padding: var(--space-3) var(--space-5);
+  /* [v2.2.2.0] U8 — the vertical padding is a notch tighter (12 → 8px
+     per side): the 52px logo from the v2.2.1.15 2× ask grew the topbar
+     beyond the chrome it used to read as — the user's "reduce the gap
+     to the top and botton of that top header just a little bit". */
+  padding: var(--space-2) var(--space-5);
 }
 .topbar-brand {
   display: flex;
@@ -176,12 +180,16 @@ a:hover { text-decoration: underline; }
 }
 .drawer-toggle-label { line-height: 1; }
 /* [v2.0.9] The brand title wears the ACCENT — the one always-visible
-   piece of chrome that changes when the Cor de destaque changes (the
-   rest — section titles, active tabs, links, focus rings — already
-   rode --color-brand; the title was the missing billboard). */
+   piece of chrome that changes when the Cor de destaque changes.
+   [v2.2.2.0] U8 — THE USER'S TWO-TONE WORDMARK: "Bra" reads the mark's
+   own green (#008d7c) and "Fin" reads the red (#f13839) — the user's
+   own pair, fixed (never themed: the wordmark is the brand, not a
+   billboard for the accent). */
 .topbar-brand .brand-title {
-  font-weight: 700; font-size: 15px; color: var(--color-brand);
+  font-weight: 700; font-size: 15px;
 }
+.topbar-brand .brand-title .brand-bra { color: #008d7c; }
+.topbar-brand .brand-title .brand-fin { color: #f13839; }
 .search-box { position: relative; flex: 1; max-width: 400px; }
 .search-box input {
   width: 100%;
@@ -206,6 +214,12 @@ a:hover { text-decoration: underline; }
   overflow-y: auto;
   z-index: 20;
 }
+/* [v2.2.2.0] U8 — THE IDLE LINE IS GONE (the user's report: "below
+   the box to search tickers, there is a line — remove it"): the
+   container is ALWAYS in the DOM, so its own 1px border + margin
+   read as a stray line under the search box whenever it held no
+   results; :empty takes the whole frame out until a search lands. */
+.search-results:empty { display: none; }
 .search-list { list-style: none; }
 .search-list li a {
   display: flex;
@@ -1558,13 +1572,19 @@ tr.ir-subnote-row > td { padding: 0 !important; border-bottom: 1px solid var(--c
 }
 .identity-card .ticker { font-size: 11px; font-family: var(--font-mono); letter-spacing: 2px; color: var(--color-brand); }
 /* [v2.2.1.18] THE COMPANY ICON ROW (the user's ask — icones-b3): the
-   logo + the ticker pill + the name read as ONE flex row (the icon a
-   44px rounded square, shrink-safe, hidden by the <img>'s own
-   onerror when the ticker has no icon in the base). */
-.identity-icon-row { display: flex; align-items: flex-start; gap: var(--space-3); }
+   logo rides LEFT as its own column; onerror hides it cleanly. */
+/* [v2.2.2.0] U7 — THE STACK LAYOUT (the user's report: "adding icon
+   broke css — one in front of the other"): the ticker pill and the
+   full name now STACK beside the icon (ticker on top, name below,
+   one line each — the name truncates with ellipsis instead of
+   wrapping under the metrics); the icon centers itself against the
+   two-line block so the header keeps its own height ("no need to
+   make header higher, it should fit just fine"). */
+.identity-icon-row { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
+.identity-tk-block { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .identity-icon {
   width: 44px; height: 44px; border-radius: var(--radius-md);
-  object-fit: contain; flex: 0 0 auto; margin-top: var(--space-1);
+  object-fit: contain; flex: 0 0 auto;
   background: var(--color-bg-inset, transparent);
   border: 1px solid var(--color-border);
 }
@@ -1572,7 +1592,10 @@ tr.ir-subnote-row > td { padding: 0 !important; border-bottom: 1px solid var(--c
    card's own scale (13px mono, no letter-spacing — the pill has its own
    padding rhythm; the hue comes inline from ticker_suffix_color). */
 .identity-card .ticker .v-pill-lg { font-size: 13px; letter-spacing: normal; padding: 2px 10px; }
-.identity-card .name { font-size: 20px; font-weight: 700; margin: var(--space-1) 0; }
+.identity-card .name {
+  font-size: 20px; font-weight: 700; margin: 0;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 .identity-card .trade-name { color: var(--color-text-sec); font-size: 13px; }
 .identity-right { display: flex; gap: var(--space-5); align-items: flex-start; text-align: right; }
 .identity-right .metric .label { font-size: 10px; text-transform: uppercase; color: var(--color-text-sec); }

@@ -33,6 +33,13 @@
 > rejections), and the guard-hardening findings stay SCHEDULED — the
 > round keeps its scope (the user's directive: ground work + docs + the
 > source option now, migration later).
+>
+> v2.2.2.0 adds THE READINESS ROUND (§11 — the review-fix + organize
+> pass): the .18 commit's openai+deepseek findings fixed with BEHAVIORAL
+> tests (the node-executed JS harness openai's coverage note asked
+> for), the KPI category consolidated into the backend payload (one
+> source of truth), and the future-month vocabulary homed in pure
+> Python — pure groundwork, nothing moves, `main` stays green.
 
 ---
 
@@ -750,3 +757,99 @@ generator — `git show 4bc430e:scripts/regen_boundary_inventory.py`
 brings the walk back; the paste is the human act, the frozen blocks
 are the gate). Any change to the moving surface must update BOTH this
 document and `tests/webui/test_boundary.py` — they mirror each other.*
+
+## 11 · The v2.2.2.0 readiness round (the review-fix + organize pass)
+
+The user's directive: "lets focus on getting ready to make the spin off,
+we wont do it yet, we wont break agent repo — but we can organize the
+files, functions to be more effective in order to make the spinoff
+easier in the future." This round is pure groundwork: every change is
+inside the moving surface or the pure template/CSS layer, `main` stays
+green, nothing moves.
+
+### 11.1 What landed in code (each one a cut-easer)
+
+1. **The KPI category is ONE source of truth now** — `_KPI_CATEGORY`
+   rides the backend's `kpi_catalog[].category` payload (home.py);
+   the ⚙️ Gerenciar Painel hidden-KPIs block reads it from the payload
+   with the old JS map as a legacy fallback only, and the 🧩 "Outros"
+   catch-all bucket is GONE (an unmapped key renders unlabeled, never
+   a phantom category). At the cut the standalone ships ONE category
+   list instead of two that can drift — the exact drift a stale JS map
+   showed the user this round.
+2. **The split-chain cache's negative TTL is correct** — and pinned by
+   a BEHAVIORAL test (see §11.2); the v2.2.1.18 fix shipped with an
+   inverted comparison (`elapsed > NEG_TTL`), which deepseek's review
+   of the .18 commit caught (openai's read of the same line passed it
+   — see the lesson below).
+3. **The future-month vocabulary has a Python home** — `_FUT_MONTHS`
+   + `_fut_month_label()` live in extra.py beside the shape fences
+   (`_FUT_SHAPE`), pure Python with zero seam imports; the chart
+   legends and the Instrumentos Mês column read them. The JS twin
+   (`FUT_MONTH_CODES`) stays a DOCUMENTED mirror — the vocab.py
+   precedent — and is a Phase-1 consolidation candidate (one JSON
+   vocab served to both sides, same as the color vocabularies already
+   ride).
+4. **The identity card / topbar chrome is pure template + CSS** — the
+   icon|ticker|name stack, the two-tone BraFin wordmark (Bra #008d7c ·
+   Fin #f13839), the idle-search-line removal (`:empty`), the tighter
+   topbar padding: nothing here touches a service; they port verbatim
+   with the templates.
+5. **The evolution charts' volume datasets are stepped areas** — the
+   shape lives in the server JSON (`stepped + fill + backgroundColor`),
+   rendered by the generic mountValCharts path; no client code owns a
+   per-chart quirk to port.
+
+### 11.2 The other LLMs' opinions (openai + deepseek on the .18
+commit) — what was adopted, what was already clean
+
+- **deepseek BLOCKER (accepted, fixed)**: the negative-TTL gate's
+  comparison was inverted — inside the 60s window the miss re-hit the
+  DB on every call, and past the window the cached empty chain served
+  forever (the process-lifetime poison, delayed). The gate now reads
+  `elapsed < NEG_TTL`; a failed retry re-stamps so the window
+  restarts.
+- **openai M1 (accepted, fixed)**: the ⭐-only selector's validity
+  check ran for EVERY sibling (`starOnly && !a.watch → ok = false`),
+  so a valid starred selection reset to 'all' whenever any unrelated
+  unstarred account followed it — the user's "it doesn't keep the
+  carteira selected" report.
+- **openai M2 (accepted, fixed)**: a successful TradingView fallback
+  left the Yahoo-phase negative stamp beside the fresh positive row —
+  when the positive TTL (60s) expired the still-fresh negative (120s)
+  held the miss for the gap. `_done` now retires the negative on
+  publication AND fences the late-straggler failure against a fresh
+  row.
+- **deepseek's confirmed-clean list (no action)**: the union
+  isolation, the radar per-ticker parse, the CNPJ dedupe, the KPI
+  migration, the seeded-entry immortality — the .18 round's five code
+  fixes were the right list.
+- **openai's test-gap note (adopted as policy)**: "the new
+  scope-normalization coverage checks source strings, not actual
+  JavaScript behavior — that allowed finding 1 to escape." The round
+  answers with `_node()`: tests/webui/test_static_assets.py now
+  EXTRACTS the shipped function from app.js and EXECUTES it under
+  node with mock data (both sibling orderings, both star modes, the
+  zero-star fallback). That harness is the standalone's own
+  JS-behavior test kit in miniature — at the cut it becomes
+  `tests/static/` with the same extraction pattern, no browser
+  needed.
+- **The recorded lesson** (deepseek caught it, openai passed it): a
+  freshness predicate's comparison direction is only proven by
+  calling the READER again — `fresh is False` on an aged stamp means
+  nothing until the next `_split_factor_chain()` actually re-reads
+  the DB (the .18 test checked the predicate, not the retry; the
+  v2.2.2.0 test counts the reader's DB hits through the whole
+  hold/retry/recover sequence).
+
+### 11.3 What this round deliberately did NOT do (the no-break contract)
+
+- No file moves, no renames, no new boundary inventory entries: every
+  change is inside the already-frozen moving surface (webui/*,
+  data_sources/quotes/live.py, skills/cvm/calculations/engines).
+- No `webui/ports.py` repoint, no packaging trial, no app.js split —
+  the phases own those (§6); the round is zero-risk groundwork.
+- The two runtime-memo seams the reviews asked about (the
+  `_SPLIT_CHAIN_AT` stamp map, the live quotes' `_neg` side) stay
+  in-module dicts — module-level state is part of what the wholesale
+  move carries; no registry abstraction was invented mid-stream.

@@ -220,8 +220,8 @@ def test_css_and_asset_versions():
     # SIM-FIX + TERMO/AFTER-HOURS + INDICATOR-GROUPS round.
     # [v2.2.1.8] v=169 (JS) · v=172 (CSS) — the TAB-BAR-RETIRE +
     # CART-PILL-UNIFY + SCOPED-RISCO round.
-    assert "app.js?v=184" in _BASE
-    assert "app.css?v=183" in _BASE
+    assert "app.js?v=185" in _BASE
+    assert "app.css?v=184" in _BASE
     assert "v1.28.4" in _BASE
 
 
@@ -392,7 +392,7 @@ def test_css_vpill_shape_exists():
     assert ".v-pill-lg" in css
     base = (REPO / "webui" / "templates" / "base.html").read_text(encoding="utf-8")
     # [v2.2.1.2] the pins ride the CURRENT bumps (js v=163; css v=166)
-    assert "app.js?v=184" in base and "app.css?v=183" in base
+    assert "app.js?v=185" in base and "app.css?v=184" in base
     assert "v1.28.6" in base
 
 
@@ -787,7 +787,7 @@ def test_v2016_client_fixes_present():
     assert "/financeiro/red-flags" in tpl   # the href stays a deep link
     # (2) the current asset-version pins ([v2.2.1.5] — js v=166;
     # css v=169)
-    assert "app.js?v=184" in base and "app.css?v=183" in base
+    assert "app.js?v=185" in base and "app.css?v=184" in base
 
 def test_v2020_client_contracts_present():
     """[v2.0.20] The round's client contracts: (1) the ⭐ table's
@@ -1337,8 +1337,8 @@ def test_static_version_bumped():
     base = (TPL / "base.html").read_text(encoding="utf-8")
     # [v2.2.1.13] js v=177 / css v=176 (the SIGNED-BASIS + HONEST
     # WIDGETS + COPY-BUTTON round)
-    assert "app.css?v=183" in base
-    assert "app.js?v=184" in base
+    assert "app.css?v=184" in base
+    assert "app.js?v=185" in base
     assert "?v=102" not in base
 
 
@@ -1968,8 +1968,8 @@ def test_v220_the_cache_bust_bump():
     🧮 Termo + 🌙 After Hours subtabs, the indicator groups)."""
     base = _BASE
     # [v2.2.1.3] css rides v=167
-    assert 'app.css?v=183' in base
-    assert 'app.js?v=184' in base
+    assert 'app.css?v=184' in base
+    assert 'app.js?v=185' in base
 
 
 
@@ -3821,7 +3821,13 @@ class TestTheV2216Round:
         # the file itself ships with the app
         assert (REPO / "webui" / "static" / "img" /
                 "brafin-logo.png").exists()
-        assert "<span class=\"brand-title\">BraFin</span>" in self.BASE
+        # [v2.2.2.0] U8 — THE TWO-TONE WORDMARK (the user's own pair):
+        # Bra #008d7c · Fin #f13839, fixed colors on the two halves
+        assert ('<span class="brand-title"><span class="brand-bra">Bra'
+                '</span><span class="brand-fin">Fin</span></span>'
+                ) in self.BASE
+        assert ".brand-bra { color: #008d7c; }" in self.CSS
+        assert ".brand-fin { color: #f13839; }" in self.CSS
         assert ">WebUI</span>" not in self.BASE
         assert "BrFin" not in self.BASE  # the rename is total
         # the brand link rides the shell's own HTMX contract → Painel
@@ -4171,7 +4177,7 @@ class TestTheV22111Round:
         """The user's ask — the ⚠️ Alertas de preço tab rides every
         page's ⚙️ sidebar: the base template carries NO carteira gate
         on it and the JS version bumped (the module's own cache-bust)."""
-        assert 'app.js?v=184' in self.BASE
+        assert 'app.js?v=185' in self.BASE
         # the trio's top-level home + the panel bridge
         assert "function _alertsById(id) {" in self.JS
         assert "window.__cartAlertsRender = renderAlertsSection;" \
@@ -4329,8 +4335,8 @@ class TestTheV22112Round:
         assert "window.__cartRefreshState = null;" in self.JS
 
     def test_the_versions_bumped(self):
-        assert "app.js?v=184" in self.BASE
-        assert "app.css?v=183" in self.BASE
+        assert "app.js?v=185" in self.BASE
+        assert "app.css?v=184" in self.BASE
 
     def test_the_boot_normalizes_the_persisted_scope_first(self):
         """[v2.2.1.14] openai 1 (on v2.2.1.13) — the boot path re-read a
@@ -4625,8 +4631,8 @@ class TestTheV22116Round:
         assert 'f"COALESCE({c}, char(1))" for c in grp_cols' not in self.TK
 
     def test_the_versions_bumped_216(self):
-        assert "app.js?v=184" in self.BASE
-        assert "app.css?v=183" in self.BASE
+        assert "app.js?v=185" in self.BASE
+        assert "app.css?v=184" in self.BASE
 
 
 class TestTheV2216UserUiRound:
@@ -4658,3 +4664,143 @@ class TestTheV2216UserUiRound:
         a wide card."""
         assert ".cart-ucard[data-user] .cart-ucard-stats," in self.CSS
         assert "grid-template-columns: repeat(4, 1fr);" in self.CSS
+
+
+class TestTheV2220Round:
+    """[v2.2.2.0] THE REVIEW-FIX + SPINOFF-PREP ROUND — openai's two
+    MEDIUMs (the ⭐-only selector's sibling reset + the live-quote
+    stale negative cache) pinned BEHAVIORALLY (node executes the
+    extracted functions — openai's own coverage note: source-string
+    checks let the sibling-reset bug escape), plus the U2 pin (no
+    'Todas as contas' in the resumo's select at all)."""
+
+    def setup_method(self):
+        self.JS = (REPO / "webui" / "static" / "js" / "app.js").read_text(
+            encoding="utf-8")
+
+    # the extraction — brace-matched source of ONE top-level function
+    def _fn(self, name):
+        src = self.JS
+        i = src.index("function " + name + "(")
+        depth = 0
+        k = src.index("{", i)
+        while True:
+            if src[k] == "{":
+                depth += 1
+            elif src[k] == "}":
+                depth -= 1
+                if depth == 0:
+                    return src[i:k + 1]
+            k += 1
+
+    def _node(self, script):
+        import shutil, subprocess, tempfile, os, json
+        node = shutil.which("node")
+        if not node:
+            pytest.skip("node not available")
+        with tempfile.NamedTemporaryFile("w", suffix=".js",
+                                         delete=False,
+                                         encoding="utf-8") as f:
+            f.write(script)
+            path = f.name
+        try:
+            r = subprocess.run([node, path], capture_output=True,
+                               text=True, timeout=30)
+        finally:
+            os.unlink(path)
+        assert r.returncode == 0, r.stderr[:500]
+        return json.loads(r.stdout.strip().splitlines()[-1])
+
+    def test_starred_selection_survives_unstarred_siblings(self):
+        """openai M1 (on the .18 round) — BEHAVIORAL: a valid starred
+        selection must survive ANY ordering of an unrelated unstarred
+        sibling (the .18 bug reset ok to false for every sibling the
+        loop walked past, so the pick flicked back to 'all' after
+        every render on mixed portfolios)."""
+        import json
+        fn = self._fn("_hsNormScope")
+        cases = [
+            # starred selected + unstarred sibling AFTER (openai's own case)
+            {"cur": "account:10",
+             "accounts": [{"id": 10, "watch": True, "name": "A"},
+                          {"id": 20, "watch": False, "name": "B"}],
+             "users": [], "starOnly": True, "want": "account:10"},
+            # the reverse ordering (openai's own ask: both orders)
+            {"cur": "account:10",
+             "accounts": [{"id": 20, "watch": False, "name": "B"},
+                          {"id": 10, "watch": True, "name": "A"}],
+             "users": [], "starOnly": True, "want": "account:10"},
+            # a genuinely unstarred selection fences to the first ⭐
+            {"cur": "account:20",
+             "accounts": [{"id": 10, "watch": True, "name": "A"},
+                          {"id": 20, "watch": False, "name": "B"}],
+             "users": [], "starOnly": True, "want": "account:10"},
+            # a lost id fences to the first ⭐ too (never 'all')
+            {"cur": "account:99",
+             "accounts": [{"id": 10, "watch": True, "name": "A"}],
+             "users": [], "starOnly": True, "want": "account:10"},
+        ]
+        got = self._node(fn + """
+            var C = %s;
+            console.log(JSON.stringify(C.map(function(c) {
+                return _hsNormScope(c.cur, c.accounts, c.users, c.starOnly);
+            })));
+        """ % json.dumps([dict((k, v) for k, v in c.items()
+                               if k != "want") for c in cases]))
+        want = [c["want"] for c in cases]
+        assert got == want, (got, want)
+
+    def test_star_only_mode_never_fences_to_all(self):
+        """U2 (\"remove the option Todas as contas\") — BEHAVIORAL: with
+        ⭐ accounts present, 'all' itself, a user-scope and garbage all
+        land on the FIRST ⭐ account (name-sorted — the options' own
+        order); with ZERO ⭐ accounts the 'all' consolidated read stays
+        (the select hides, the card still answers honest numbers)."""
+        import json
+        fn = self._fn("_hsNormScope")
+        accounts = [{"id": 7, "watch": True, "name": "Zé"},
+                    {"id": 3, "watch": True, "name": "Ana"},
+                    {"id": 5, "watch": False, "name": "Mid"}]
+        cases = [
+            {"cur": "all", "want": "account:3"},
+            {"cur": "", "want": "account:3"},
+            {"cur": "user:2", "want": "account:3"},
+            {"cur": "garbage", "want": "account:3"},
+            # zero starred: the consolidated read stays
+            {"cur": "account:4",
+             "accounts": [{"id": 4, "watch": False, "name": "X"}],
+             "want": "all"},
+        ]
+        cases_js = json.dumps(
+            [{"cur": c["cur"], "accounts": c.get("accounts")}
+             for c in cases])
+        out = self._node(fn + """
+            var A = %s;
+            var C = %s;
+            console.log(JSON.stringify(C.map(function(c) {
+                var acc = c.accounts || A;
+                return _hsNormScope(c.cur, acc, [], true);
+            })));
+        """ % (json.dumps(accounts), cases_js))
+        assert out == [c["want"] for c in cases], (out, cases)
+
+    def test_resumo_select_has_no_todas_as_contas(self):
+        """U2 — the starOnly options list carries NO 'Todas as contas'
+        option (only the ⭐ accounts), while the heatmap's full-catalog
+        list keeps its own 'all' first slot untouched."""
+        import json
+        fn = self._fn("_hsScopeOptions")
+        accounts = [{"id": 7, "watch": True, "name": "Zé", "user_name": "U"},
+                    {"id": 5, "watch": False, "name": "Mid", "user_name": "U"}]
+        out = self._node(
+            "function esc(s){return String(s);}\n" + fn + """
+            var A = %s;
+            console.log(JSON.stringify({
+                star: _hsScopeOptions('account:7', A, [], true),
+                full: _hsScopeOptions('all', A, [], false)
+            }));
+        """ % json.dumps(accounts))
+        assert "Todas as contas" not in out["star"]
+        assert "account:7" in out["star"] and "account:5" not in out["star"]
+        assert "Todas as contas" in out["full"]
+        assert "account:7" in out["full"] and "account:5" in out["full"]

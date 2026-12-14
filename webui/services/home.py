@@ -350,6 +350,41 @@ _KPI_CATALOG: tuple[tuple[str, str], ...] = (
     ("pulp", "Celulose/madeira (US$)"),
 )
 _KPI_TITLES: dict[str, str] = dict(_KPI_CATALOG)
+# [v2.2.2.0] U3 ("organize 🧩 Outros into the other existing categories")
+# — the KPI's own FAMILY rides the catalog payload now (ONE source of
+# truth): the ⚙️ Gerenciar Painel's hidden-KPIs block reads the
+# category from the payload row itself, so a NEW catalog key can never
+# land in an "Outros" bucket again (the .15-era JS-side-only map was
+# the reason a stale map left keys bucketless). The six families are
+# the Macro/Mercado pages' own: Juros · Inflação · Câmbio · Índices ·
+# Cripto · Commodities.
+_KPI_CATEGORY: dict[str, str] = {
+    # Juros
+    "selic_aa": "Juros", "selic_mercado_mes": "Juros",
+    "selic_mercado_12m": "Juros", "cdi_aa": "Juros",
+    "cdi_mercado_mes": "Juros", "cdi_mercado_12m": "Juros",
+    "meta_selic": "Juros", "meta_selic_mercado_mes": "Juros",
+    "meta_selic_mercado_12m": "Juros", "tr": "Juros",
+    # Inflação
+    "ipca_mes": "Inflação", "ipca_ano": "Inflação", "ipca_12m": "Inflação",
+    "igpm_mes": "Inflação", "igpm_ano": "Inflação", "igpm_12m": "Inflação",
+    "inpc_mes": "Inflação", "inpc_ano": "Inflação", "inpc_12m": "Inflação",
+    "poupanca_mes": "Inflação", "poupanca_ano": "Inflação",
+    "poupanca_12m": "Inflação",
+    # Câmbio
+    "usd_brl": "Câmbio", "eur_brl": "Câmbio", "eur_usd": "Câmbio",
+    "cad_usd": "Câmbio", "gbp_usd": "Câmbio", "jpy_usd": "Câmbio",
+    "cny_usd": "Câmbio",
+    # Índices
+    "ibov": "Índices", "sp500": "Índices", "nasdaq": "Índices",
+    "ndx": "Índices",
+    # Cripto
+    "btc": "Cripto", "eth": "Cripto", "ada": "Cripto", "sol": "Cripto",
+    # Commodities
+    "gold": "Commodities", "silver": "Commodities", "brent": "Commodities",
+    "dxy": "Commodities", "iron": "Commodities", "soy": "Commodities",
+    "corn": "Commodities", "coffee": "Commodities", "pulp": "Commodities",
+}
 # The v1.21 row — rates (Selic, TR), inflation mês → 12m, then FX —
 # [v2.0.18] closed by the LIVE indices/crypto block; [v2.0.19] closed
 # by the commodities/FX block (Ouro, Prata, Brent, DXY — the user's
@@ -5236,7 +5271,8 @@ class HomeService:
         layout, _mk, _tk, _ck, _ak = HomeService._resolve_layout()
         return {
             "status": "ok",
-            "kpi_catalog": [{"key": k, "title": t}
+            "kpi_catalog": [{"key": k, "title": t,
+                             "category": _KPI_CATEGORY.get(k, "")}
                             for k, t in _KPI_CATALOG],
             "card_catalog": [{"key": k, "title": t}
                              for k, t in _CARD_CATALOG],
@@ -5398,8 +5434,9 @@ class HomeService:
         # which THIS build rewrites: the next diff is vs now)
         out: dict[str, Any] = {
             "status": "ok", "kpis": kpis,
-                               "kpi_catalog": [{"key": k, "title": t}
-                                                for k, t in _KPI_CATALOG],
+                               "kpi_catalog": [{"key": k, "title": t,
+                                                "category": _KPI_CATEGORY.get(k, "")}
+                                               for k, t in _KPI_CATALOG],
                                "ticker_cards": ticker_cards,
                                "cards": cards,
                                # [v2.1.15.5] the ⭐ family's own slice

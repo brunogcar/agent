@@ -1,5 +1,35 @@
 {# webui/templates/base.html — main shell: topbar + MAIN TAB BAR + content.
 
+[v2.2.2.0] THE REVIEW-FIX + SPINOFF-READINESS ROUND (openai+deepseek on
+v2.2.1.18 — the three real findings of the .18 review, the user's UI
+asks and the spin-off groundwork):
+  - ?v=185/?v=184 (app.js/app.css — the v2.2.2.0 round: deepseek
+    BLOCKER — the split-chain negative-TTL gate shipped INVERTED
+    (the miss re-hit the DB every call inside the window, then served
+    the cached empty chain FOREVER once it expired — the process-
+    lifetime poison, delayed by 60s; the gate now holds the miss
+    inside the window and retries after); openai M1 — the ⭐-only
+    selector's validity check runs on the MATCHING account only (the
+    old check reset a valid starred selection to 'all' whenever any
+    unrelated unstarred sibling followed it — the "it doesn't keep
+    the carteira selected" report) and U2 — the resumo's select
+    carries NO "Todas as contas" option at all (anything invalid
+    lands on the FIRST ⭐ account; zero ⭐ hides the select); openai
+    M2 — a successful live-quote fallback RETIRES its negative stamp
+    (the stale 120s negative never again reports a working key as
+    missing for the 60s gap); the KPI category rides the backend
+    catalog payload (the 🧩 "Outros" bucket is GONE); the evolution
+    charts' VOLUMES are stepped areas (block-trading/after-hours/Σ);
+    the stock-future page gains per-ticker stepped volume areas (a
+    lighter shade of each line's own color), MONTH labels on the
+    price lines ("ago/26 — PETR4Q26") and a Mês column after
+    Vencimento; the after-hours chart gains the dashed PREÇO MÉDIO
+    line; the identity card stacks icon|ticker+name (the icon no
+    longer breaks the row); the BraFin wordmark reads the user's
+    two-tone pair (Bra #008d7c · Fin #f13839); the idle search line
+    is gone (:empty) and the topbar's vertical padding is a notch
+    tighter).
+
 [v2.2.1.18] THE UNION-ISOLATION + FINANCIAL-PARSE + BRASILIA-BOUND +
 CACHE-DEDUPE + MACRO-EXTENSION ROUND (openai+deepseek on v2.2.1.17
 — the five findings, the user's KPI/macro asks and the company icon):
@@ -856,7 +886,7 @@ options opening tabs" round):
      so the original class rule never matched and the footers never
      stuck). #}
   <!-- [v2.2.1.10] the load clock's own rules. -->
-  <link rel="stylesheet" href="/static/css/app.css?v=183">
+  <link rel="stylesheet" href="/static/css/app.css?v=184">
 </head>
 <body>
   <div class="app-shell">
@@ -905,7 +935,10 @@ options opening tabs" round):
           <img class="brand-logo brand-logo-img" src="/static/img/brafin-logo.png"
                width="52" height="52" alt="" aria-hidden="true"
                loading="eager" decoding="async">
-          <span class="brand-title">BraFin</span>
+          {# [v2.2.2.0] U8 — the two-tone wordmark (the user's own pair:
+             "color Bra #008d7c · color Fin #f13839") — the two halves
+             read as the brand's own colors, fixed (not themed). #}
+          <span class="brand-title"><span class="brand-bra">Bra</span><span class="brand-fin">Fin</span></span>
         </a>
         <div class="search-box">
           <input type="text"
@@ -1680,6 +1713,6 @@ options opening tabs" round):
   <!-- [v2.2.1.11] the global alerts sidebar module + the honest badge
        counts + the term fences + the load-clock cleanup + the
        Brasília month shade — one more bump. -->
-  <script src="/static/js/app.js?v=184"></script>
+  <script src="/static/js/app.js?v=185"></script>
 </body>
 </html>

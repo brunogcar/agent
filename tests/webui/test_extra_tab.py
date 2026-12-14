@@ -660,17 +660,22 @@ class TestTheExtraRealDataFunctional(unittest.TestCase):
                 # Ticker · Segmento · Categoria · Mercado · Vencimento
                 # · Ativo-objeto · ISIN · Início · Fim · Último ·
                 # Osc. · Vol. · Empresa (Exercício/Tipo/Estilo gone)
-                self.assertEqual(r0[5], "PETR4")  # ativo-objeto (Asst)
+                # [v2.2.2.0] U6 — the futures' own MÊS column rides
+                # right after Vencimento (PETROQ26 → ago/26 — the
+                # month-code letter the ticker itself carries); every
+                # read after it shifts one cell.
+                self.assertEqual(r0[5]["text"], "ago/26")  # Mês (Q26)
+                self.assertEqual(r0[6], "PETR4")  # ativo-objeto (Asst)
                 self.assertEqual(r0[-1],
                                  "PETROLEO BRASILEIRO S.A. PETROBRAS")
                 # [v2.2.1.2] the Negociação split — Início/Fim on their
                 # own (the user's ask), the 31/12/9999 sentinel '—'
-                self.assertEqual(r0[7], "02/01/2026")   # Início
-                self.assertEqual(r0[8], "21/08/2026")   # Fim
-                self.assertEqual(r0[9]["text"], "39,10")  # Último
-                self.assertEqual(r0[10]["text"], "1,69%")   # Osc.
-                self.assertEqual(r0[11]["text"], "150.000.000")  # Vol. R$
-                self.assertTrue(r0[9].get("price"))       # the palette
+                self.assertEqual(r0[8], "02/01/2026")   # Início
+                self.assertEqual(r0[9], "21/08/2026")   # Fim
+                self.assertEqual(r0[10]["text"], "39,10")  # Último
+                self.assertEqual(r0[11]["text"], "1,69%")   # Osc.
+                self.assertEqual(r0[12]["text"], "150.000.000")  # Vol. R$
+                self.assertTrue(r0[10].get("price"))       # the palette
                 # the WARRANT's dot-decimal exercise price read (the
                 # 100× bug — deepseek #2) left the table with the
                 # [v2.2.1.10] Exercício removal; the money parser's
@@ -1514,8 +1519,11 @@ class TestTheV22110Round(unittest.TestCase):
         self.assertIn(
             'columns = ["Ticker", "Segmento", "Categoria", "Mercado",',
             self.EXTRA)
+        # [v2.2.2.0] U6 — the futures' own Mês column rides after
+        # Vencimento (the shared set keeps its shape for the rest)
+        self.assertIn('(["Mês"] if _fut_cols else [])', self.EXTRA)
         self.assertIn(
-            '           "Vencimento", "Ativo-objeto", "ISIN", "Início",',
+            '                   "Vencimento"] + (["Mês"] if _fut_cols else []) +',
             self.EXTRA)
         self.assertNotIn('"Exercício", "Vencimento", "Tipo", "Estilo",',
                          self.EXTRA)
