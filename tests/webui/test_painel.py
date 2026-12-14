@@ -3516,10 +3516,13 @@ class TestTheV2216DivCutCard:
     landed ≥30% below the mean of the trailing 4 (the split-adjusted
     rate_adj basis: a desdobramento never fires a false cut)."""
 
-    def _events(self, rates, start="2026-01-10", step_days=90,
+    def _events(self, rates, start="2025-01-10", step_days=90,
                 tkey="div"):
         """Five canonical income events (ASC event-date order — the
-        order events_for owns), one per rate in `rates`."""
+        order events_for owns), one per rate in `rates`. [v2.2.1.17]
+        the ladder anchors at 2025 so EVERY event is in the past at
+        any clock the suite runs under (F2's eligibility rule reads
+        data_com against today)."""
         from datetime import date, timedelta
         base = date.fromisoformat(start)
         out = []
@@ -3678,13 +3681,14 @@ class TestTheV2216RadarCard:
         old = (self._today() - timedelta(days=400)).isoformat()
         card = self._card(homemod, monkeypatch, {
             # the new filing: receita 100→200 (+100%), margem 10%→15%
-            "PETR4": {"periods": [
+            # [v2.2.1.17] the seam's contract carries its status ("ok")
+            "PETR4": {"status": "ok", "periods": [
                 {"period": "2025", "data_fim_exerc": fim,
                  "receita": 200.0, "lucro": 30.0},
                 {"period": "2024", "data_fim_exerc": old,
                  "receita": 100.0, "lucro": 10.0}]},
             # the big-move-only branch: OLD period, receita +20%
-            "VALE3": {"periods": [
+            "VALE3": {"status": "ok", "periods": [
                 {"period": "2025", "data_fim_exerc": old,
                  "receita": 120.0, "lucro": 12.0},
                 {"period": "2024", "data_fim_exerc": old,
@@ -3715,7 +3719,7 @@ class TestTheV2216RadarCard:
         homemod = _isolated_settings(tmp_path, monkeypatch)
         old = (self._today() - timedelta(days=400)).isoformat()
         card = self._card(homemod, monkeypatch, {
-            "PETR4": {"periods": [
+            "PETR4": {"status": "ok", "periods": [
                 {"period": "2025", "data_fim_exerc": old,
                  "receita": 102.0, "lucro": 10.2},
                 {"period": "2024", "data_fim_exerc": old,
@@ -3744,3 +3748,154 @@ class TestTheV2216RadarCard:
         cards = homemod.HomeService._alert_cards({"results"})
         assert [c["key"] for c in cards] == ["results"]
         assert cards[0]["items"] == []
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# [v2.2.1.17] THE REVIEW ROUND — F2 (the DPA-cut eligibility rule) +
+# F3 (the radar's three honest states).
+# ═════════════════════════════════════════════════════════════════════════════
+
+class TestTheV2217DivCutEligibility:
+    """F2 — the cut reads COMPLETED ENTITLEMENTS: an announced event
+    whose data-com is still in the FUTURE is not a payment and never
+    becomes the "latest" event of the 30% window."""
+
+    def _events(self, rates, start="2025-01-10", step_days=90):
+        from datetime import date, timedelta
+        base = date.fromisoformat(start)
+        out = []
+        for i, r in enumerate(rates):
+            ex = (base + timedelta(days=step_days * i)).isoformat()
+            out.append({"type_key": "div", "rate": r, "rate_adj": r,
+                       "data_com": ex, "ex_date": ex, "pay_date": ex,
+                       "event_date": ex, "future": False,
+                       "source": "b3"})
+        return out
+
+    def _card(self, homemod, monkeypatch, by_ticker):
+        monkeypatch.setattr(homemod, "_proventos_service",
+                            lambda: _FixedEventsSvc(by_ticker))
+        monkeypatch.setattr(homemod.HomeService, "_held_tickers",
+                            staticmethod(lambda: set(by_ticker)),
+                            raising=False)
+        return homemod.HomeService._div_cut_card()
+
+    def test_future_announcement_never_fires_the_cut(self, tmp_path,
+                                                     monkeypatch):
+        """Four historical 1.0 payments + a fifth LOW-rate event whose
+        data-com is still in the FUTURE (the announced cut): the card
+        keeps its honest empty — the cut reads completed entitlements,
+        never the payer's announcement."""
+        from datetime import date, timedelta
+        from tests.webui.conftest import _isolated_settings
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+        hist = self._events([1.0, 1.0, 1.0, 1.0])
+        # the announced low payment: data-com a month from TODAY
+        fut = (date.today() + timedelta(days=30)).isoformat()
+        announced = {"type_key": "div", "rate": 0.4, "rate_adj": 0.4,
+                     "data_com": fut, "ex_date": fut, "pay_date": fut,
+                     "event_date": fut, "future": True,
+                     "source": "b3"}
+        card = self._card(homemod, monkeypatch, {
+            "PETR4": hist + [announced]})
+        assert card["items"] == []
+        # the same low rate with a PAST data-com (the holder already
+        # owns it) DOES fire — the eligibility rule doesn't over-reach
+        ent_past = (date.today() - timedelta(days=120)).isoformat()
+        pay_next = (date.today() + timedelta(days=30)).isoformat()
+        past = dict(announced, data_com=ent_past, ex_date=ent_past,
+                    event_date=ent_past, pay_date=pay_next,
+                    future=True)
+        card = self._card(homemod, monkeypatch, {
+            "PETR4": hist + [past]})
+        assert [it["code"] for it in card["items"]] == ["PETR4"]
+        assert card["items"][0]["due_br"] == \
+            "60% abaixo da média · 4 eventos"
+
+    def test_a_future_high_rate_event_never_masks_a_cut(self, tmp_path,
+                                                        monkeypatch):
+        """The mirror case: a REAL historical cut (1.0 ×4 → 0.4) with a
+        HIGH-rate future announcement after it — the future event must
+        not become the latest and hide the cut that already happened."""
+        from datetime import date, timedelta
+        from tests.webui.conftest import _isolated_settings
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+        hist = self._events([1.0, 1.0, 1.0, 1.0, 0.4])
+        fut = (date.today() + timedelta(days=60)).isoformat()
+        announced = {"type_key": "div", "rate": 5.0, "rate_adj": 5.0,
+                     "data_com": fut, "ex_date": fut, "pay_date": fut,
+                     "event_date": fut, "future": True,
+                     "source": "b3"}
+        card = self._card(homemod, monkeypatch, {
+            "PETR4": hist + [announced]})
+        assert [it["code"] for it in card["items"]] == ["PETR4"]
+        assert card["items"][0]["value_br"] == "R$ 0,4000"
+
+
+class TestTheV2217RadarOutageStates:
+    """F3 — the radar's seam answers THREE states: None (legit miss),
+    {"status": "error"} (the source failed for that ticker) and the
+    ok payload; a FULL outage raises the honest error card, a partial
+    one carries the degraded caveat."""
+
+    def _card(self, homemod, monkeypatch, by_ticker):
+        monkeypatch.setattr(
+            homemod.HomeService, "_radar_financials",
+            staticmethod(lambda tk: by_ticker.get(tk)), raising=False)
+        monkeypatch.setattr(homemod.HomeService, "_held_tickers",
+                            staticmethod(lambda: set(by_ticker)),
+                            raising=False)
+        return homemod.HomeService._radar_card()
+
+    def test_full_dfp_outage_raises_the_honest_error(self, tmp_path,
+                                                     monkeypatch):
+        """Every held ticker's financials read errored (the DFP DB is
+        down) — the card RAISES into the dispatcher's per-card net
+        (the honest failed card), never its normal empty message
+        disguised as a quiet period."""
+        import pytest
+        from tests.webui.conftest import _isolated_settings
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+        with pytest.raises(RuntimeError, match="DFP"):
+            self._card(homemod, monkeypatch, {
+                "PETR4": {"status": "error"},
+                "VALE3": {"status": "error"}})
+
+    def test_partial_outage_keeps_the_rows_and_flags_the_caveat(
+            self, tmp_path, monkeypatch):
+        """One ticker answered, one errored: the row stands, the
+        tooltip carries the degraded caveat (the reader knows one
+        paper read failed), no raise."""
+        from tests.webui.conftest import _isolated_settings
+        from webui.ports import brazil_now
+        from datetime import timedelta
+        try:
+            today = brazil_now().date()
+        except Exception:
+            from datetime import date
+            today = date.today()
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+        fim = (today - timedelta(days=30)).isoformat()
+        old = (today - timedelta(days=400)).isoformat()
+        card = self._card(homemod, monkeypatch, {
+            "PETR4": {"status": "ok", "periods": [
+                {"period": "2025", "data_fim_exerc": fim,
+                 "receita": 200.0, "lucro": 30.0},
+                {"period": "2024", "data_fim_exerc": old,
+                 "receita": 100.0, "lucro": 10.0}]},
+            "VALE3": {"status": "error"}})
+        assert [it["code"] for it in card["items"]] == ["PETR4"]
+        assert card["degraded"] == 1
+        assert "1 papel(is) sem leitura DFP" in card["tooltip"]
+
+    def test_legit_misses_keep_the_quiet_empty(self, tmp_path,
+                                               monkeypatch):
+        """No CNPJ / no DFP company / short history — the honest quiet
+        empty, no raise, no caveat (nothing failed; nothing rows)."""
+        from tests.webui.conftest import _isolated_settings
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+        card = self._card(homemod, monkeypatch, {
+            "PETR4": None, "VALE3": None})
+        assert card["items"] == []
+        assert "degraded" not in card
+        assert card["empty"].startswith("Nenhuma demonstração nova")

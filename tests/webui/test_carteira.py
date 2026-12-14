@@ -3686,3 +3686,90 @@ class TestV2216UserRound:
         u = next(u for u in d["users"])
         assert u.get("resumo_items") == []
         assert u["value"] is not None or u["value"] is None  # the trio lives
+
+    def test_directory_rides_the_one_walk_batch(self, svc, monkeypatch):
+        """[v2.2.1.17] F6 — THE DIRECTORY'S ONE-WALK BATCH: the .16
+        helper called resumo_report PER ACCOUNT and PER USER (A+U full
+        walks — each its own snapshot copy, quote refresh, market-
+        calendar scan and closes pair; the ~5s /webui/carteira load
+        the user reported). directory() now calls resumo_batch ONCE
+        for every scope: ONE baseline read shared across all of them,
+        ONE batch call per directory() — never one walk per row."""
+        import webui.services.portfolio_perf as pp
+        from webui.services import portfolio as pfmod
+        _uid, aid = _seed(svc)
+        assert _tx(svc, aid)["ok"]           # 100 × R$ 10.00
+        monkeypatch.setattr(pfmod, "portfolio_service", lambda: svc)
+        monkeypatch.setattr(pfmod, "_quotes_for", lambda s: {
+            "status": "ok", "session_date": "2026-12-05",
+            "symbols": [{"ticker": "PETR4", "close": 10.00,
+                         "prev_close": 9.50, "refdate": "2026-12-05"}]})
+        calls: list = []
+        real_batch = pp.resumo_batch
+
+        def _counting(scopes):
+            calls.append(list(scopes))
+            return real_batch(scopes)
+
+        monkeypatch.setattr(pp, "resumo_batch", _counting)
+        d = svc.directory()
+        assert d["status"] == "ok"
+        # ONE batch call for the whole directory (the user + account
+        # scopes ride it together)
+        assert len(calls) == 1
+        assert f"account:{aid}" in calls[0]
+        assert f"user:{_uid}" in calls[0]
+        # the five reads still land on every row (the batch's per-scope
+        # reports are resumo_report's own)
+        u = next(u for u in d["users"])
+        codes = [i["code"] for i in (u.get("resumo_items") or [])]
+        assert codes == ["Resultado (dia)", "Resultado (mês)",
+                         "Resultado (ano)", "Resultado (total)",
+                         "Caixa disponível"]
+        a = next(a for a in u["accounts"])
+        assert [i["code"] for i in (a.get("resumo_items") or [])] == codes
+
+    def test_resumo_batch_shares_one_baseline_read(self, svc, monkeypatch):
+        """[v2.2.1.17] F6 — the shared machinery: resumo_batch answers
+        every scope's report with ONE _resumo_baselines read for the
+        UNION of tickers (the per-scope slicing is the report's own);
+        a scope that FAILS answers its own ok:false, never poisons the
+        others."""
+        import webui.services.portfolio_perf as pp
+        from webui.services import portfolio as pfmod
+        _uid, aid = _seed(svc)
+        assert _tx(svc, aid)["ok"]
+        monkeypatch.setattr(pp, "portfolio_service", lambda: svc)
+        monkeypatch.setattr(pfmod, "_quotes_for", lambda s: {
+            "status": "ok", "session_date": "2026-12-05",
+            "symbols": [{"ticker": "PETR4", "close": 10.00,
+                         "prev_close": 9.50, "refdate": "2026-12-05"}]})
+        bl_calls: list = []
+        real_bl = pp._resumo_baselines
+
+        def _counting(held):
+            bl_calls.append(sorted(held))
+            return real_bl(held)
+
+        monkeypatch.setattr(pp, "_resumo_baselines", _counting)
+        out = pp.resumo_batch([f"account:{aid}", f"user:{_uid}", "all"])
+        # ONE baseline read for the union — not one per scope
+        assert len(bl_calls) == 1
+        assert set(bl_calls[0]) == {"PETR4"}
+        # every scope answered its own six-cell report
+        for sc in (f"account:{aid}", f"user:{_uid}", "all"):
+            codes = [i["code"] for i in out[sc]["items"]]
+            assert codes == ["Patrimônio", "Caixa disponível",
+                             "Resultado (dia)", "Resultado (mês)",
+                             "Resultado (ano)", "Resultado (total)"]
+        # the per-scope isolation: a RAISING report scope answers its
+        # own ok:false, never poisons the sibling scopes' answers
+        def _boom(scope, _shared=None):
+            if scope == "all":
+                raise RuntimeError("boom")
+            return {"ok": True, "scope": scope, "items": [], "empty": ""}
+
+        monkeypatch.setattr(pp, "resumo_report", _boom)
+        out2 = pp.resumo_batch(["all", f"account:{aid}"])
+        assert out2["all"]["ok"] is False
+        assert out2[f"account:{aid}"]["items"] == []

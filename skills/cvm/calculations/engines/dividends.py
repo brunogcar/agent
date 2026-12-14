@@ -91,6 +91,7 @@ Usage:
 
 from __future__ import annotations
 
+import math
 import time as _time
 from bisect import bisect_left
 from datetime import datetime, timedelta
@@ -108,12 +109,17 @@ def _log_err(where: str, e: Exception) -> None:
 
 
 def _num_or_none(v: Any) -> float | None:
+    # [v2.2.1.17] F4 (the .16 review): a NaN/±Infinity parses as a
+    # float and rides EVERY numeric gate that follows (NaN is truthy,
+    # NaN <= 0 is False) — the honest parse rejects non-finite values
+    # outright (a garbage share count never composes a rate).
     if v is None:
         return None
     try:
-        return float(v)
+        f = float(v)
     except (TypeError, ValueError):
         return None
+    return f if math.isfinite(f) else None
 
 
 def _iso(v: Any) -> str:
@@ -322,9 +328,18 @@ def _split_adjusted_rate(ticker: str, ex_date: str | None,
     if not ex_date or len(str(ex_date)) < 10:
         return rate
     ex = str(ex_date)[:10]
+    # [v2.2.1.17] F1 (openai HIGH on .16): ``as_of is None`` means
+    # TODAY (the docstring's own contract), not +Infinity — the old
+    # ``as_of is None or eff <= as_of`` gate let a split whose
+    # effective date is still in the FUTURE compound the chain, so
+    # an announced desdobramento pre-adjusted every historical rate
+    # (the canonical rate_adj went wrong until the action became
+    # effective). The bound resolves ONCE: explicit as_of wins, else
+    # today; only ex <= eff <= bound compounds.
+    bound = as_of or _today_iso()
     cum = 1.0
     for eff, m in _split_factor_chain(ticker):
-        if eff >= ex and (as_of is None or eff <= as_of):
+        if ex <= eff <= bound:
             cum *= m
     if cum == 1.0:
         return rate
@@ -377,7 +392,16 @@ def _unit_composition(ticker: str) -> tuple[float, float] | None:
     pn_n = _num_or_none(row["number_preferred_shares"])
     if not on_n or not pn_n or on_n <= 0 or pn_n <= 0:
         return None
-    return (1.0, round(pn_n / on_n, 4))
+    ratio = pn_n / on_n
+    # [v2.2.1.17] F4: NaN/±Inf counts die at _num_or_none above; a
+    # REAL number can still be garbage (a swapped/garbage TEXT column
+    # parsing to 1e18). A unit is 1 ON + a small PN multiple — the
+    # honest 1+1 fallback + the disclosure note beat a composed rate
+    # riding an implausible composition, so the ratio must land in a
+    # sane band (the real B3 units read 1–4; 99 is the generous cap).
+    if ratio < 0.01 or ratio > 99.0:
+        return None
+    return (1.0, round(ratio, 4))
 
 
 def _ticker_isin(ticker: str) -> str | None:

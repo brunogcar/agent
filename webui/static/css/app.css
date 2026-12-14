@@ -985,7 +985,10 @@ a:hover { text-decoration: underline; }
 .home-macro-widget-row {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--space-1) var(--space-2);
+  /* [v2.2.1.17] U5 — the user's report: too much space between the
+     columns; the column gap rides the tight step now (4px, the
+     row-gap keeps its own). */
+  gap: var(--space-1);
 }
 /* the family row's own divider — the four groups read as bands */
 .home-macro-widget-row + .home-macro-widget-row {
@@ -3189,6 +3192,23 @@ td[title], .kpi-card[title] { cursor: help; }
 }
 .ticker-list-head { display: flex; flex-wrap: wrap; align-items: center;
   gap: var(--space-3); margin: var(--space-3) 0; }
+/* [v2.2.1.17] U7/U8 — THE LISTING/SEARCH SECTION BOX: the 📋 listing
+   header (title + the ativos/pregão count + the EOD note) and the
+   🔍 Busca pane's head + form ride the page header's OWN chrome
+   (bg-card + border + radius — the .macro-header shape), the box the
+   user asked for ("make table with text ... with background like
+   header"). The note keeps its margin inside the box. */
+.ticker-sec-box {
+  padding: var(--space-4) var(--space-5);
+  background: var(--color-bg-card);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  margin-bottom: var(--space-3);
+}
+.ticker-sec-box .cart-sec-head { margin-bottom: var(--space-2); }
+.ticker-sec-box .cart-sec-head h3 { margin: 0; }
+.ticker-sec-box .fin-source-note { margin: var(--space-1) 0 0; }
+.ticker-sec-box .ticker-search-grid { margin-bottom: 0; }
 /* [v2.2.0.10] THE MULTI-SET LISTING (the user's ask: "make the list on
    that table, multiple sets in different columns, i think the page can
    fit at least 4"): on wide screens the listing renders as 4
@@ -3761,6 +3781,28 @@ tr.liq-thin td {
   font-size: 13px;
 }
 .settings-search:focus { outline: none; border-color: var(--color-brand); }
+/* [v2.2.1.17] U7/U8 — THE SEARCH/SELECT FIELDS OWN A LOOK AT LAST:
+   the ticker pages rode the .settings-input/.settings-select classes
+   that had NO rule of their own — the browser default rendered a
+   white-on-light input/select on a dark theme (the user's report:
+   "search bar have a ligher background like header and change search
+   box background color to main search for tickers"). Both now wear
+   the SAME chrome the main topbar search (.search-box input) owns:
+   the themed page background, the themed border, the radius, the
+   brand focus ring. */
+.settings-input,
+.settings-select {
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  color: var(--color-text);
+  font-size: 13px;
+}
+.settings-input:focus,
+.settings-select:focus { outline: none; border-color: var(--color-brand); }
+.settings-input::placeholder { color: var(--color-text-sec); }
 .settings-pills {
   display: flex;
   flex-wrap: wrap;
@@ -4427,14 +4469,17 @@ dialog.cart-modal h3 { margin-bottom: var(--space-4); font-size: 15px; }
 .cart-ucard-stats {
   display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--space-2);
 }
-/* [v2.2.1.16] THE USER'S ASK — the usuario+carteira cards carry EIGHT
-   reads now (the trio + the five result/caixa cells): the grid answers
-   4 columns so the eight read as two clean rows on a wide card (3+3+2
-   ragged reads worse); the mobile rule below keeps its own 3). */
+/* [v2.2.1.17] U1 — THE USER'S LAYOUT SPEC for the usuario/carteira
+   cards, 3 columns: line 1 💼 Patrimônio · 📊 Lucro não realizado ·
+   📐 Lucro % / line 2 📈 Resultado (dia) · 🗓️ (mês) · 📅 (ano) /
+   line 3 🎯 Resultado (total) · 💰 Caixa disponível. The eight cells
+   ride the grid's natural 3-col flow in exactly that DOM order (the
+   base rule above already owns it — the v2.2.1.16 4-col override
+   left, the cells flow 3+3+2); the mobile rule below keeps 2). */
 .cart-ucard-stats.eight,
 .cart-ucard[data-user] .cart-ucard-stats,
 .cart-ucard[data-acc] .cart-ucard-stats {
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(3, 1fr);
 }
 .cart-stat { min-width: 0; }
 .cart-stat-l {

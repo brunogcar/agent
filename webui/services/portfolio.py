@@ -5862,6 +5862,33 @@ class PortfolioService:
             txs_by_acc.setdefault(aid, []).append(t)
             tx_count[aid] = tx_count.get(aid, 0) + 1
 
+        # [v2.2.1.17] F6/U2 — THE ONE-WALK BATCH: the .16 helper called
+        # resumo_report(scope) PER ACCOUNT and PER USER — A+U full
+        # walks (each re-copying the snapshot, re-scanning the market
+        # calendar and re-reading both baseline closes), the ~5s
+        # /webui/carteira load the user reported. The batch shares the
+        # whole machinery ONE time; the per-scope slice stays
+        # resumo_report's own (same items, same completeness notes).
+        _resumo_by_scope: dict[str, list[dict[str, Any]]] = {}
+        try:
+            from webui.services.portfolio_perf import resumo_batch
+            _scopes = ([f"account:{a['id']}" for a in snap["accounts"]]
+                       + [f"user:{u['id']}" for u in snap["users"]])
+            _batch = resumo_batch(_scopes)
+            # the user's own order — dia · mês · ano · total, the
+            # caixa cell closing the band (the ask's list, not the
+            # resumo grid's own patrimônio-first order)
+            _want = ("Resultado (dia)", "Resultado (mês)",
+                     "Resultado (ano)", "Resultado (total)",
+                     "Caixa disponível")
+            for _sc, _rep in (_batch or {}).items():
+                _by_code = {it.get("code"): it
+                            for it in ((_rep or {}).get("items") or [])}
+                _resumo_by_scope[_sc] = [_by_code[c] for c in _want
+                                         if c in _by_code]
+        except Exception:
+            _resumo_by_scope = {}
+
         def _resumo_items(scope: str) -> list[dict[str, Any]]:
             """[v2.2.1.16] THE USER'S ASK — the five reads the usuario/
             carteira cards carry on /webui/carteira + /webui/carteira/
@@ -5873,21 +5900,9 @@ class PortfolioService:
             scoped read answers the EMPTY list — the card's classic
             trio still renders, the missing cells simply don't (the
             failure's own surface is the resumo widget/route, never a
-            half-dead directory)."""
-            try:
-                from webui.services.portfolio_perf import resumo_report
-                rep = resumo_report(scope)
-                # the user's own order — dia · mês · ano · total, the
-                # caixa cell closing the band (the ask's list, not the
-                # resumo grid's own patrimônio-first order)
-                _want = ("Resultado (dia)", "Resultado (mês)",
-                         "Resultado (ano)", "Resultado (total)",
-                         "Caixa disponível")
-                by_code = {it.get("code"): it
-                           for it in (rep.get("items") or [])}
-                return [by_code[c] for c in _want if c in by_code]
-            except Exception:
-                return []
+            half-dead directory). [v2.2.1.17] the reads come from the
+            ONE batch walk above (F6)."""
+            return _resumo_by_scope.get(scope) or []
 
         def _account_row(acc: dict) -> dict[str, Any]:
             txs = txs_by_acc.get(acc["id"], [])

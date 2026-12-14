@@ -232,3 +232,46 @@ def test_set_cached_periods_batch_roundtrip(tmp_path, monkeypatch):
         "eng_a", "PETR4", "2021-01-01_2026-01-01") == [
         {"date": "2021-06-30", "v": 2.0}]
     assert _cache.get_cached_periods("eng_bad", "PETR4") is None
+
+
+# ── [v2.2.1.17] F5 — the batch writers' memo invalidation rides the CNPJ ────
+
+def test_set_cached_batch_invalidates_the_cnpj_keyed_memo(tmp_path,
+                                                           monkeypatch):
+    """[v2.2.1.17] F5 (the .16 review): the batch's invalidation loop
+    destructured the pair key as (engine_name, cnpj) — but the pair's
+    second member is the COMPANY ALIAS, so a ticker-aliased flush
+    invalidated (engine, "PETR4") while is_valid() keys (engine,
+    RESOLVED_CNPJ): a primed negative memo under the CNPJ survived the
+    flush and the next read kept missing the just-written cache. The
+    CNPJ-keyed memo must be gone after both batch writers run."""
+    import time
+    monkeypatch.setenv("CVM_SKIP_DB_CACHE", "0")
+
+    from data_sources import _cache
+
+    monkeypatch.setattr(_cache, "cache_data_dir", lambda: tmp_path)
+    monkeypatch.setattr(_cache, "db_path",
+                        lambda: tmp_path / "engine_cache.db")
+    monkeypatch.setattr(_cache, "resolve_cnpj",
+                        lambda c: "33000167000101")
+    monkeypatch.setattr(_cache, "get_current_fingerprint",
+                        lambda e, c: "test_fp")
+
+    # prime the memo NEGATIVE under the resolved CNPJ (the is_valid()
+    # key — a read that found no cache row)
+    _cache._isvalid_memo[("eng_m", "33000167000101")] = (
+        "test_fp", False, time.monotonic() + 600.0)
+    _cache.set_cached_batch([("eng_m", "PETR4", "2024-12-31", 1.5)])
+    assert ("eng_m", "33000167000101") not in _cache._isvalid_memo, \
+        "the CNPJ-keyed negative memo survived the ticker-aliased flush"
+    assert _cache.get_cached("eng_m", "PETR4", "2024-12-31")["value"] == 1.5
+
+    # the periods twin owns the same fix
+    _cache._isvalid_memo[("eng_p", "33000167000101")] = (
+        "test_fp", False, time.monotonic() + 600.0)
+    _cache.set_cached_periods_batch(
+        [("eng_p", "PETR4", "", [{"date": "2024-12-31", "v": 1.0}])])
+    assert ("eng_p", "33000167000101") not in _cache._isvalid_memo
+    assert _cache.get_cached_periods("eng_p", "PETR4") == [
+        {"date": "2024-12-31", "v": 1.0}]

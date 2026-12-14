@@ -906,7 +906,14 @@ def set_cached_batch(rows) -> None:
     except Exception:
         pass  # never break the engine call on cache write failure
     finally:
-        for (engine_name, cnpj), _ in pairs.items():
+        # [v2.2.1.17] F5 (the .16 review): the pair's SECOND member
+        # is the COMPANY ALIAS, not the resolved CNPJ — ("revenue_at",
+        # "PETR4") used to invalidate the memo under the alias key
+        # while is_valid() keys (engine_name, resolved_cnpj), so a
+        # ticker-aliased batch NEVER busted its own negative memo and
+        # the next read kept missing the just-written cache until the
+        # memo TTL expired. The VALUE tuple carries the resolved CNPJ.
+        for (engine_name, _company), (cnpj, _fp) in pairs.items():
             if cnpj:
                 _isvalid_memo_invalidate(engine_name, cnpj)
 
@@ -968,7 +975,14 @@ def set_cached_periods_batch(rows) -> None:
     except Exception:
         pass
     finally:
-        for (engine_name, cnpj), _ in pairs.items():
+        # [v2.2.1.17] F5 (the .16 review): the pair's SECOND member
+        # is the COMPANY ALIAS, not the resolved CNPJ — ("revenue_at",
+        # "PETR4") used to invalidate the memo under the alias key
+        # while is_valid() keys (engine_name, resolved_cnpj), so a
+        # ticker-aliased batch NEVER busted its own negative memo and
+        # the next read kept missing the just-written cache until the
+        # memo TTL expired. The VALUE tuple carries the resolved CNPJ.
+        for (engine_name, _company), (cnpj, _fp) in pairs.items():
             if cnpj:
                 _isvalid_memo_invalidate(engine_name, cnpj)
 

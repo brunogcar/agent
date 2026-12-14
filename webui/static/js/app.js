@@ -11080,13 +11080,19 @@ function initTickerPage() {
                html: rankCardHtml(c), width: 'large', height: 4.5 };
     });
     var html = PageGrids.kpis('ticker:' + family, cards);
-    html += '<div class="cart-sec-head"><h3>📋 ' + valEsc(data.label || family) +
+    // [v2.2.1.17] U7 — THE LISTING HEADER BOX (the user's ask: the 📋
+    // title, the "333 ativos · pregão de 11/12/2026" count line and
+    // the EOD note read inside ONE box with the page header's own
+    // background — .ticker-sec-box owns the macro-header chrome).
+    html += '<div class="ticker-sec-box">' +
+      '<div class="cart-sec-head"><h3>📋 ' + valEsc(data.label || family) +
       ' — a listagem completa</h3>' +
       '<span class="ticker-list-count" id="ticker-list-count-' + family + '">' +
       esc(tkCountHtml(family)) + '</span></div>';
     if (data.note) {
       html += '<p class="fin-source-note">' + valEsc(data.note) + '</p>';
     }
+    html += '</div>';
     var fs = famState(family);
     html += '<div class="ticker-list-head">' +
       '<input type="search" class="settings-input ticker-list-filter"' +
@@ -15463,30 +15469,46 @@ var _homeHeatScope = 'all';
 var _homePortGen = 0;
 var _homeHeatGen = 0;
 
+// [v2.2.1.17] U3 — THE PERSISTED SCOPES (the user's report: "after i
+// select an ⭐ it doesnt save, i have to select every new load"):
+// the chosen scope rides localStorage now — the widget re-opens
+// exactly where you left it (the seed below; _hsNormScope still
+// fences a gone account/user back to 'all'). One key per widget so
+// the resumo and the heatmap keep their own picks.
+function _hsLoadScope(storeKey, fallback) {
+  try { return localStorage.getItem(storeKey) || fallback; }
+  catch (e) { return fallback; }
+}
+function _hsSaveScope(storeKey, val) {
+  try { localStorage.setItem(storeKey, String(val || 'all')); }
+  catch (e) { /* private-mode storage — the in-memory pick still rides */ }
+}
+(function _hsSeedScopes() {
+  _homePortScope = _hsLoadScope('webui.scope.port', 'all');
+  _homeHeatScope = _hsLoadScope('webui.scope.heat', 'all');
+})();
+
 // the shared scope-options builder (the sim widget's own vocabulary —
 // Todas as contas + the 👤 user scopes + every account with its
 // owner's name, the ⭐ first; the values carry the FULL scope keys).
-// [v2.2.1.13] THE ⭐-ONLY OFFERED SET (the user's report: "it displays
-// all the users and carteiras, not just the ones with ⭐" — the same
-// filter the sim widget's own selector rides since v2.2.1.2): a user
-// entry rides only when one of its accounts carries the ⭐; an
-// unstarred account of another user never rides the select — "Todas"
-// (the consolidated read) is always offered.
+// [v2.2.1.17] U3 — THE USER'S ASK ("display users 👤 not only the ⭐
+// accounts"): the offered set is EVERY user 👤 and EVERY account
+// again — a user with no ⭐ account is still a pickable scope, an
+// unstarred account too; the ⭐ badge marks the starred ones (the
+// starred read first in the accounts group — the favorites stay
+// where the eye goes). "Todas as contas" keeps the first slot.
 function _hsScopeOptions(cur, accounts, users) {
-  var starUsers = {};
-  (accounts || []).forEach(function(a) {
-    if (a.watch && a.user_id) starUsers[a.user_id] = true;
-  });
+  var starFirst = (accounts || []).slice().sort(
+    function(a, b) { return (b.watch ? 1 : 0) - (a.watch ? 1 : 0) ||
+      String(a.name || '').localeCompare(String(b.name || '')); });
   var h = '<option value="all"' + (cur === 'all' ? ' selected' : '') +
     '>Todas as contas</option>';
   (users || []).forEach(function(u) {
-    if (!starUsers[u.id]) return;      // only users whose accounts carry ⭐
     var k = 'user:' + u.id;
     h += '<option value="' + esc(k) + '"' + (cur === k ? ' selected' : '') +
       '>👤 ' + esc(u.name || 'usuário') + ' — suas contas</option>';
   });
-  (accounts || []).forEach(function(a) {
-    if (!a.watch) return;              // the ⭐ accounts only
+  starFirst.forEach(function(a) {
     var k = 'account:' + a.id;
     var who = a.user_name ? (a.user_name + ' · ') : '';
     h += '<option value="' + esc(k) + '"' + (cur === k ? ' selected' : '') +
@@ -15498,22 +15520,21 @@ function _hsScopeOptions(cur, accounts, users) {
 // [v2.2.1.13] the persisted scope normalizes against the OFFERED set
 // (a deleted account or a lost ⭐ never leaves a phantom selection the
 // fetch still rides — the sim widget's own Finding-C contract).
+// [v2.2.1.17] U3 — the offered set is the FULL catalog now (every
+// user, every account), so a persisted scope survives an unstarred
+// account/user too; only a GONE id fences back to 'all'.
 function _hsNormScope(cur, accounts, users) {
   if (!cur || cur === 'all') return 'all';
   var ok = false;
   if (cur.indexOf('user:') === 0) {
     var uid = cur.slice(5);
-    var star = {};
-    (accounts || []).forEach(function(a) {
-      if (a.watch && a.user_id) star[a.user_id] = true;
-    });
     (users || []).forEach(function(u) {
-      if (star[u.id] && String(u.id) === String(uid)) ok = true;
+      if (String(u.id) === String(uid)) ok = true;
     });
   } else if (cur.indexOf('account:') === 0) {
     var aid = cur.slice(8);
     (accounts || []).forEach(function(a) {
-      if (a.watch && String(a.id) === String(aid)) ok = true;
+      if (String(a.id) === String(aid)) ok = true;
     });
   }
   return ok ? cur : 'all';
@@ -15675,6 +15696,8 @@ function _hsWirePortBody(cardData) {
     sel._portWired = true;
     sel.addEventListener('change', function() {
       _homePortScope = sel.value || 'all';
+      // [v2.2.1.17] U3 — the pick SURVIVES the reload (localStorage)
+      _hsSaveScope('webui.scope.port', _homePortScope);
       _hsScopeRead(cardData, 'port');
     });
   }
@@ -15770,6 +15793,8 @@ function _hsWireHeatBody(cardData) {
     sel._heatWired = true;
     sel.addEventListener('change', function() {
       _homeHeatScope = sel.value || 'all';
+      // [v2.2.1.17] U3 — the pick SURVIVES the reload (localStorage)
+      _hsSaveScope('webui.scope.heat', _homeHeatScope);
       _hsScopeRead(cardData, 'heat');
     });
   }
@@ -16741,6 +16766,29 @@ function initPainelDrag() {
   // shape) and the home refetches. Hide ≠ drag: the click never opens
   // the card's link and never starts anything (stopPropagation too —
   // the grip click guard above is a different element's).
+  // [v2.2.1.17] U4 — THE LOST-UPDATE RACE + THE FEEDBACK (the user's
+  // reports: "to hide widgets is taking longer", "after hidding
+  // multiples, grid restores to previous point"): the OLD flow read
+  // window._homeData.layout at click time — but the payload only
+  // refreshes after the hide's own refetch, so the SECOND ✕ read the
+  // PRE-first-hide list and its PUT WROTE THE FIRST CARD BACK (the
+  // resurrected grid); every ✕ also paid its own FULL home payload
+  // walk. The new contract: (1) the in-memory layout updates AT
+  // CLICK TIME so the next hide builds on the kept list; (2) the card
+  // leaves the DOM at once (instant feedback, no waiting on the
+  // refetch); (3) the PUTs ride ONE serialized chain (no interleaved
+  // saves); (4) the refetch is DEBOUNCED — N hides in a burst pay
+  // ONE payload walk when the burst settles, not N.
+  var _hideChain = Promise.resolve();
+  var _hideRefetchT = null;
+  function _hideScheduleRefetch() {
+    if (_hideRefetchT) clearTimeout(_hideRefetchT);
+    _hideRefetchT = setTimeout(function() {
+      _hideRefetchT = null;
+      _homeReq = null;                 // the memo busts — the walk runs
+      loadHomeData();                  // the grid re-packs on the kept list
+    }, 700);
+  }
   document.body.addEventListener('click', function(e) {
     var btn = e.target && e.target.closest
       ? e.target.closest('.painel-hide') : null;
@@ -16756,33 +16804,39 @@ function initPainelDrag() {
     // [v2.1.5 · F3] the pre-hide arrangement rides the one-level undo
     // stack (the ✕ is a layout save too).
     window.__pnlPushUndo(layout);
-    fetch('/api/webui/settings', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        'painel.layout': kept,
-        'home.kpis': kept.filter(function(x) {
-          return x.id.indexOf('macro:') === 0;
-        }).map(function(x) { return x.id.slice(6); }),
-        'home.ticker_kpis': kept.filter(function(x) {
-          return x.id.indexOf('ticker:') === 0;
-        }).map(function(x) { return x.id.slice(7); }),
-        'home.cards': kept.filter(function(x) {
-          return x.id.indexOf('ranking:') === 0;
-        }).map(function(x) { return x.id.slice(8); }),
-      })
-    })
-      .then(function(r) { return r.json(); })
-      .then(function(j) {
-        if (j && j.ok) {
-          painelOrderMsg('✅ Widget oculto — volta pelo ⚙️ Gerenciar Painel');
-          _homeReq = null;               // the memo busts — the card leaves
-          loadHomeData();
-        } else {
-          painelOrderMsg('⚠️ Não foi possível ocultar o widget');
-        }
-      })
-      .catch(function() { painelOrderMsg('⚠️ Erro de rede ao ocultar o widget'); });
+    // [v2.2.1.17] U4 — the local state moves NOW (the next ✕ reads
+    // the already-hidden list — its PUT can never resurrect this
+    // card), and the card leaves the DOM at once.
+    window._homeData.layout = kept;
+    if (card && card.parentNode) card.parentNode.removeChild(card);
+    _hideChain = _hideChain.then(function() {
+      return fetch('/api/webui/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          'painel.layout': kept,
+          'home.kpis': kept.filter(function(x) {
+            return x.id.indexOf('macro:') === 0;
+          }).map(function(x) { return x.id.slice(6); }),
+          'home.ticker_kpis': kept.filter(function(x) {
+            return x.id.indexOf('ticker:') === 0;
+          }).map(function(x) { return x.id.slice(7); }),
+          'home.cards': kept.filter(function(x) {
+            return x.id.indexOf('ranking:') === 0;
+          }).map(function(x) { return x.id.slice(8); }),
+        })
+      }).then(function(r) { return r.json(); });
+    }).then(function(j) {
+      if (j && j.ok) {
+        painelOrderMsg('✅ Widget oculto — volta pelo ⚙️ Gerenciar Painel');
+      } else {
+        painelOrderMsg('⚠️ Não foi possível ocultar o widget');
+      }
+      _hideScheduleRefetch();
+    }).catch(function() {
+      painelOrderMsg('⚠️ Erro de rede ao ocultar o widget');
+      _hideScheduleRefetch();     // the refetch restores what failed
+    });
   });
 
   // [v2.1.4] THE 📅 CARDS' TAB SWITCH — Minha carteira ↔ Todos, client

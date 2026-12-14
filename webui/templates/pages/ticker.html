@@ -162,24 +162,30 @@ rankings/listing, instruments.db for the search). #}
   {# ── 🔍 Busca family panel — the Instruments.db catalog search. The
      form is a plain container (id-holed): initTickerPage fills the
      three dropdowns from /api/webui/ticker/filters, submits to
-     /api/webui/ticker/search and renders into #ticker-s-results. #}
+     /api/webui/ticker/search and renders into #ticker-s-results.
+     [v2.2.1.17] U8 — the head + the form ride the page header's OWN
+     box (.ticker-sec-box — the background the user asked for), and
+     the input/selects own the .settings-input/.settings-select chrome
+     (the main ticker search's own look). #}
   <div x-show="family === 'busca'"{{ ' style="display: none;"' if (ticker_family or 'acoes') != 'busca' else '' }} id="family-busca">
-    <div class="cart-sec-head"><h3>🔍 Buscar instrumentos</h3></div>
-    <form id="ticker-search-form" class="ticker-search-grid" autocomplete="off">
-      <input type="search" id="ticker-s-q" class="settings-input"
-             placeholder="Ticker ou nome da empresa…"
-             aria-label="Buscar ticker ou empresa">
-      <select id="ticker-s-mkt" class="settings-select" aria-label="Mercado">
-        <option value="">MktNm — Mercado (todos)</option>
-      </select>
-      <select id="ticker-s-ctgy" class="settings-select" aria-label="Categoria">
-        <option value="">SctyCtgyNm — Categoria (todas)</option>
-      </select>
-      <select id="ticker-s-sgmt" class="settings-select" aria-label="Segmento">
-        <option value="">SgmtNm — Segmento B3 (todos)</option>
-      </select>
-      <button type="submit" class="cart-btn">🔍 Buscar</button>
-    </form>
+    <div class="ticker-sec-box">
+      <div class="cart-sec-head"><h3>🔍 Buscar instrumentos</h3></div>
+      <form id="ticker-search-form" class="ticker-search-grid" autocomplete="off">
+        <input type="search" id="ticker-s-q" class="settings-input"
+               placeholder="Ticker ou nome da empresa…"
+               aria-label="Buscar ticker ou empresa">
+        <select id="ticker-s-mkt" class="settings-select" aria-label="Mercado">
+          <option value="">MktNm — Mercado (todos)</option>
+        </select>
+        <select id="ticker-s-ctgy" class="settings-select" aria-label="Categoria">
+          <option value="">SctyCtgyNm — Categoria (todas)</option>
+        </select>
+        <select id="ticker-s-sgmt" class="settings-select" aria-label="Segmento">
+          <option value="">SgmtNm — Segmento B3 (todos)</option>
+        </select>
+        <button type="submit" class="cart-btn">🔍 Buscar</button>
+      </form>
+    </div>
     <div id="ticker-s-results"></div>
   </div>
 

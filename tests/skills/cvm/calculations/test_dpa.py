@@ -453,3 +453,109 @@ class TestMetricRegistry:
         assert resolve_metric("dividend_yield").name == "dpa"
         assert resolve_metric("yld").name == "dpa"
         assert resolve_metric("payout").name == "dpa"
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# [v2.2.1.17] THE REVIEW ROUND (openai HIGH 1 + medium 4 on the .16 commit)
+# ═══════════════════════════════════════════════════════════════════════════════
+
+class TestTheV2217Round:
+    """F1 — a FUTURE-effective split never pre-adjusts rate_adj when
+    as_of is None (today); F4 — non-finite/implausible company_info
+    counts never compose a unit rate."""
+
+    def test_future_split_never_pre_adjusts_rate_adj(self, seeded_root):
+        """[v2.2.1.17] F1 (openai HIGH): the docstring's own contract —
+        as_of=None means TODAY, not +Infinity. A desdobramento whose
+        effective date is still in the FUTURE must NOT compound the
+        chain on the default path (the canonical rate_adj stays whole
+        until the action becomes effective); the explicit as_of path
+        keeps its own bound."""
+        import sqlite3 as _sq
+        from datetime import date as _d
+        from skills.cvm.calculations.engines import dividends as _div
+        # a 2:1 desdobramento effective NEXT YEAR (announced, future)
+        fut = f"{_d.today().year + 1}-06-01"
+        c = _sq.connect(str(seeded_root / "b3" / "dividends.db"))
+        c.execute(
+            "INSERT INTO stock_dividends (ticker, label, isin_code, "
+            "approved_on, last_date_prior, factor) VALUES (?,?,?,?,?,?)",
+            ("FUTR4", "DESDOBRAMENTO", "BRFUTRACNPR6", "2024-05-01",
+             fut, 100.0))
+        c.execute(
+            "INSERT INTO cash_dividends (ticker, label, isin_code, "
+            "approved_on, last_date_prior, rate, related_to, "
+            "payment_date) VALUES (?,?,?,?,?,?,?,?)",
+            ("FUTR4", "DIVIDENDO", "BRFUTRACNPR6", "2024-01-05",
+             "2024-01-10", 2.00, "", "2024-03-01"))
+        c.commit()
+        c.close()
+        _div._SPLIT_FACTOR_CACHE.clear()
+        _div._events_memo.clear()
+        # the default path (as_of=None = today): the FUTURE split is
+        # still beyond the bound — the rate stays whole
+        assert _div._split_adjusted_rate(
+            "FUTR4", "2024-01-10", 2.00) == pytest.approx(2.00)
+        # an explicit as_of BEYOND the future split still compounds
+        assert _div._split_adjusted_rate(
+            "FUTR4", "2024-01-10", 2.00, as_of=fut) == pytest.approx(1.00)
+        # the canonical builder rides the today bound (its rate_adj is
+        # the default-path twin — the surface consumers read it)
+        ev = _div.build_canonical_events("FUTR4")
+        assert ev and ev[0]["rate_adj"] == pytest.approx(2.00)
+
+    def test_non_finite_unit_counts_never_compose_a_rate(self, seeded_root):
+        """[v2.2.1.17] F4: company_info's TEXT counts parsing to
+        NaN/±Infinity (or an implausible ratio) fall back to the
+        honest 1 ON + 1 PN combine + the disclosure note — a garbage
+        count can never poison the composed per-unit rate."""
+        import sqlite3 as _sq
+        from skills.cvm.calculations.engines import dividends as _div
+        c = _sq.connect(str(seeded_root / "b3" / "dividends.db"))
+        # NaN/Infinity parse as floats — the OLD gates let them ride
+        c.executemany(
+            "INSERT INTO company_info (ticker, number_common_shares, "
+            "number_preferred_shares) VALUES (?,?,?)",
+            [("NANA11", "nan", "2"), ("INFN11", "1e400", "2"),
+             ("EXTR11", "1", "1e18"), ("SANE11", "1", "3")])
+        # each unit rides the two CLASS rows (1,00 ON + 2,00 PN) —
+        # the 12-char ISIN shape the class-marker slice [9:11] reads
+        # (BR + ROOT + ACNOR/ACNPR + digit, the v2.2.1.16 twin test's
+        # own convention)
+        for tk in ("NANA11", "INFN11", "EXTR11", "SANE11"):
+            c.executemany(
+                "INSERT INTO cash_dividends (ticker, label, isin_code, "
+                "approved_on, last_date_prior, rate, related_to, "
+                "payment_date) VALUES (?,?,?,?,?,?,?,?)",
+                [(tk, "DIVIDENDO", "BR" + tk[:4] + "ACNOR1", "2024-01-05",
+                  "2024-01-10", 1.00, "", "2024-03-01"),
+                 (tk, "DIVIDENDO", "BR" + tk[:4] + "ACNPR1", "2024-01-05",
+                  "2024-01-10", 2.00, "", "2024-03-01")])
+        c.commit()
+        c.close()
+        _div._SPLIT_FACTOR_CACHE.clear()
+        _div._events_memo.clear()
+        # the parse itself rejects non-finite values
+        assert _div._num_or_none(float("nan")) is None
+        assert _div._num_or_none(float("inf")) is None
+        assert _div._num_or_none(float("-inf")) is None
+        assert _div._num_or_none("1e400") is None
+        assert _div._num_or_none(2.5) == 2.5
+        # the composition: non-finite counts and the implausible 1e18
+        # ratio answer None (the caller's 1+1 fallback); the sane 3
+        # derives (1 ON + 3 PN)
+        assert _div._unit_composition("NANA11") is None
+        assert _div._unit_composition("INFN11") is None
+        assert _div._unit_composition("EXTR11") is None
+        assert _div._unit_composition("SANE11") == (1.0, 3.0)
+        # the canonical combine: the garbage trio reads the honest
+        # 1+1 (rate 3.00) with the disclosure note; the sane one
+        # composes 1,00 + 3 × 2,00 = 7.00
+        for tk in ("NANA11", "INFN11", "EXTR11"):
+            ev = _div.build_canonical_events(tk)
+            assert len(ev) == 1
+            assert ev[0]["rate"] == pytest.approx(3.00)
+            assert "1 ON + 1 PN" in ev[0]["remarks"]
+        sane = _div.build_canonical_events("SANE11")
+        assert sane[0]["rate"] == pytest.approx(7.00)
+        assert "company_info" in sane[0]["remarks"]

@@ -169,6 +169,14 @@ from skills._colors.poupanca import (
 from skills._colors.tr import tr_range_color as _tr_color
 
 
+def _radar_log(where: str, e: BaseException) -> None:
+    """[v2.2.1.17] F3 — the radar seam's own stderr line (the webui
+    module's convention): an operational DFP failure is LOGGED, never
+    swallowed into a quiet "no results"."""
+    print(f"[webui] radar financials: {where}: "
+          f"{type(e).__name__}: {e}", file=sys.stderr)
+
+
 def _macro_chip(color: dict | None) -> dict | None:
     """A ladder {bg,color,range} read -> the generic KPI chip payload."""
     return {"bg": color["bg"], "color": color["color"],
@@ -4036,8 +4044,9 @@ class HomeService:
         card: dict[str, Any] = {
             "key": "macro",
             "title": "📊 Indicadores macro",
-            "subtitle": ("TR · juros · inflação — as 12 leituras-chave "
-                         "(3 por linha)"),
+            # [v2.2.1.17] U5 — the subtitle line left (the user's ask:
+            # no "TR · juros · inflação — as 12 leituras-chave" text;
+            # the tooltip keeps the full explanation).
             "href": "/webui/macro",
             "tooltip": ("Os mesmos KPIs da página Macro, lidos na mesma "
                         "passada do payload — o widget reúne os doze "
@@ -4197,6 +4206,23 @@ class HomeService:
         try:
             svc = _proventos_service()
             items: list[dict[str, Any]] = []
+            # [v2.2.1.17] F2 (the .16 review): the cut reads COMPLETED
+            # ENTITLEMENTS — the card's own wording is "pagou ≥30%
+            # abaixo", and events_for ships the FUTURE agenda too. The
+            # eligibility rule is explicit: an event whose data-com
+            # (entitlement) date is still in the FUTURE is an
+            # ANNOUNCEMENT, not a payment — it never becomes the
+            # "latest" event and never enters the trailing window (a
+            # newly announced low rate cannot fire the cut before the
+            # entitlement happens; an event the holder already owns
+            # counts, even when its credit still rides a future pay
+            # date — the payer's decision is made). The "today" reads
+            # the Brasília clock (the sibling cards' own seam).
+            try:
+                from webui.ports import brazil_now as _brazil_now
+                today_iso = _brazil_now().date().isoformat()
+            except Exception:
+                today_iso = date.today().isoformat()
             for tk in sorted(HomeService._held_tickers()):
                 try:
                     events = svc.events_for(tk, offline=True)
@@ -4211,6 +4237,10 @@ class HomeService:
                     if str(e.get("type_key") or "") not in ("div", "jcp",
                                                             "rend"):
                         continue
+                    ent = str(e.get("data_com") or e.get("ex_date")
+                              or e.get("event_date") or "")[:10]
+                    if ent and ent > today_iso:
+                        continue    # the announced-but-not-entitled event
                     ra = e.get("rate_adj")
                     if ra is None:
                         continue
@@ -4257,9 +4287,21 @@ class HomeService:
     def _radar_financials(tk: str) -> dict[str, Any] | None:
         """[v2.2.1.16] The ticker's TWO latest annual DFP periods —
         THE ONE financials read the 📡 radar card owns (the seam the
-        tests monkeypatch; every failure answers None = the honest
-        "this ticker doesn't row").
+        tests monkeypatch).
 
+        [v2.2.1.17] F3 (the .16 review): the read now answers THREE
+        distinct states, never one silent None for all of them —
+          · None            → the ticker legitimately doesn't row (no
+                              resolvable CNPJ, no DFP company, fewer
+                              than two annual periods, metrics missing);
+          · {"status": ...} → the ticker's read couldn't even be
+                              attempted — the DFP source itself failed
+                              (missing/locked SQLite, a non-"ok"/
+                              "not_found" reader status, an exception
+                              in the walk). The card counts these and a
+                              FULL outage raises into the dispatcher's
+                              error card — a DFP that's down is never
+                              the quiet "nenhuma surpresa".
         The resolution rides the CNPJ (``data_sources._cache.resolve_
         cnpj`` — the engine-cache layer's own resolution, FCA/bridge
         local SQLite, in-process cached) so the DFP join is a PURE
@@ -4272,31 +4314,45 @@ class HomeService:
             from data_sources._cache import resolve_cnpj
             cnpj = resolve_cnpj(tk)
             if not cnpj:
-                return None
+                return None            # the legit missing: no CNPJ to join
             from skills.cvm.financials.fetchers import (
                 _build_annual_summary,
             )
             rep = _build_annual_summary(cnpj, periods=2, consolidado=1)
-            if not isinstance(rep, dict) or rep.get("status") != "ok":
-                return None
-            periods = rep.get("periods") or []
-            if len(periods) < 2:
-                return None
-            out: list[dict[str, Any]] = []
-            for p in periods[:2]:
-                m = p.get("metrics") or {}
-                rec = m.get("receita_liquida")
-                luc = m.get("lucro_liquido")
-                if rec is None or luc is None or not float(rec):
-                    return None
-                out.append({"period": str(p.get("period") or ""),
-                            "data_fim_exerc":
-                                str(p.get("data_fim_exerc") or ""),
-                            "receita": float(rec),
-                            "lucro": float(luc)})
-            return {"periods": out}
-        except Exception:
-            return None
+        except Exception as e:
+            # the DFP DB missing/locked/the walk raised — the
+            # OPERATIONAL failure state (the seam's own log).
+            _radar_log(f"_radar_financials({tk})", e)
+            return {"status": "error"}
+        if not isinstance(rep, dict):
+            _radar_log(f"_radar_financials({tk})",
+                       TypeError(f"unexpected rep shape: {type(rep)!r}"))
+            return {"status": "error"}
+        st = str(rep.get("status") or "")
+        if st not in ("ok", "not_found"):
+            # the reader's own error contract ("error"/…): not a
+            # per-ticker miss — the source failed to answer.
+            _radar_log(f"_radar_financials({tk})",
+                       RuntimeError(f"annual summary status={st!r}"))
+            return {"status": "error"}
+        if st == "not_found":
+            return None            # the company isn't in DFP — legit miss
+        periods = rep.get("periods") or []
+        if len(periods) < 2:
+            return None            # insufficient history — legit miss
+        out: list[dict[str, Any]] = []
+        for p in periods[:2]:
+            m = p.get("metrics") or {}
+            rec = m.get("receita_liquida")
+            luc = m.get("lucro_liquido")
+            if rec is None or luc is None or not float(rec):
+                return None        # the period exists, the metrics don't
+            out.append({"period": str(p.get("period") or ""),
+                        "data_fim_exerc":
+                            str(p.get("data_fim_exerc") or ""),
+                        "receita": float(rec),
+                        "lucro": float(luc)})
+        return {"status": "ok", "periods": out}
 
     @staticmethod
     def _radar_card() -> dict[str, Any]:
@@ -4308,11 +4364,13 @@ class HomeService:
         (receita ±15% / margem ±5pp) — the "surpresa" read without
         opening every 🧾 Financeiro page.
 
-        Honest degradation: no resolvable CNPJ, no DFP rows or a
-        failed read → that ticker simply doesn't row; a fully-empty
-        book reads the honest empty (never a false "nenhuma surpresa"
-        over a broken walk — a failed HELD read raises into the
-        dispatcher's error card like every sibling)."""
+        Honest degradation ([v2.2.1.17] F3 — three states, never one
+        silent None): no resolvable CNPJ, no DFP company or <2 annual
+        periods → that ticker simply doesn't row (the legit miss); a
+        DFP SOURCE failure per ticker → counted, no row, the tooltip
+        carries the caveat; the source down for EVERY held ticker →
+        the honest failed card (the dispatcher's error net), never a
+        false "nenhuma surpresa" over a broken source."""
         card: dict[str, Any] = {
             "key": "results", "title": "📡 Radar de resultados",
             "subtitle": "DFP novo × anterior · Δ receita e margem",
@@ -4339,11 +4397,20 @@ class HomeService:
         except Exception:
             today = date.today()
         items: list[dict[str, Any]] = []
+        # [v2.2.1.17] F3 — the outage ledger: a per-ticker read that
+        # answers {"status": "error"} is an OPERATIONAL failure (the
+        # DFP source failed for that ticker), never a legit miss; the
+        # held list is read ONCE and every attempted ticker counts.
+        held_list = list(HomeService._held_tickers())
+        radar_errors = 0
         try:
-            for tk in sorted(HomeService._held_tickers()):
+            for tk in sorted(held_list):
                 fin = HomeService._radar_financials(tk)
-                if not fin:
-                    continue
+                if fin is None:
+                    continue          # the legit miss — no row for this one
+                if str(fin.get("status") or "") != "ok":
+                    radar_errors += 1
+                    continue          # the source failed — counted, no row
                 prev, last = fin["periods"][1], fin["periods"][0]
                 rec_d = ((last["receita"] / prev["receita"] - 1.0)
                          * 100.0)
@@ -4376,11 +4443,32 @@ class HomeService:
             items.sort(key=lambda x: x["sort"])
             del items[10:]
             card["items"] = items
+            # [v2.2.1.17] F3 — A DFP SOURCE THAT'S DOWN FOR EVERY HELD
+            # TICKER IS AN OUTAGE, NOT A QUIET PERIOD: the old seam
+            # collapsed every failure into None and the card answered
+            # its normal empty ("nenhuma demonstração nova … sem
+            # surpresa") over a broken source — a false assurance.
+            # When EVERY attempted ticker errored (and the book isn't
+            # empty), the RAISE lands in the dispatcher's per-card net
+            # and renders the honest failed card; a PARTIAL outage
+            # keeps the rows that answered, with the degraded caveat.
+            if held_list and radar_errors == len(held_list):
+                raise RuntimeError(
+                    "DFP indisponível — a leitura dos exercícios falhou "
+                    f"para todos os {len(held_list)} papéis mantidos "
+                    "(banco DFP ausente/travado?)")
+            if radar_errors:
+                card["degraded"] = radar_errors
+                card["tooltip"] = (str(card.get("tooltip") or "")
+                                   + " · ⚠️ " + str(radar_errors)
+                                   + " papel(is) sem leitura DFP "
+                                   "(fonte indisponível).")
         except Exception:
             # the held-tickers failure PROPAGATES (the dispatcher's
             # per-card net renders the honest failed card — the same
             # contract every ⚠️ sibling owns); a per-ticker financials
-            # failure already degraded to "no row" inside the seam.
+            # failure already answered its own state inside the seam
+            # (the F3 outage ledger above owns the full-outage raise).
             raise
         return card
 

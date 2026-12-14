@@ -220,8 +220,8 @@ def test_css_and_asset_versions():
     # SIM-FIX + TERMO/AFTER-HOURS + INDICATOR-GROUPS round.
     # [v2.2.1.8] v=169 (JS) · v=172 (CSS) — the TAB-BAR-RETIRE +
     # CART-PILL-UNIFY + SCOPED-RISCO round.
-    assert "app.js?v=182" in _BASE
-    assert "app.css?v=181" in _BASE
+    assert "app.js?v=183" in _BASE
+    assert "app.css?v=182" in _BASE
     assert "v1.28.4" in _BASE
 
 
@@ -392,7 +392,7 @@ def test_css_vpill_shape_exists():
     assert ".v-pill-lg" in css
     base = (REPO / "webui" / "templates" / "base.html").read_text(encoding="utf-8")
     # [v2.2.1.2] the pins ride the CURRENT bumps (js v=163; css v=166)
-    assert "app.js?v=182" in base and "app.css?v=181" in base
+    assert "app.js?v=183" in base and "app.css?v=182" in base
     assert "v1.28.6" in base
 
 
@@ -787,7 +787,7 @@ def test_v2016_client_fixes_present():
     assert "/financeiro/red-flags" in tpl   # the href stays a deep link
     # (2) the current asset-version pins ([v2.2.1.5] — js v=166;
     # css v=169)
-    assert "app.js?v=182" in base and "app.css?v=181" in base
+    assert "app.js?v=183" in base and "app.css?v=182" in base
 
 def test_v2020_client_contracts_present():
     """[v2.0.20] The round's client contracts: (1) the ⭐ table's
@@ -1337,8 +1337,8 @@ def test_static_version_bumped():
     base = (TPL / "base.html").read_text(encoding="utf-8")
     # [v2.2.1.13] js v=177 / css v=176 (the SIGNED-BASIS + HONEST
     # WIDGETS + COPY-BUTTON round)
-    assert "app.css?v=181" in base
-    assert "app.js?v=182" in base
+    assert "app.css?v=182" in base
+    assert "app.js?v=183" in base
     assert "?v=102" not in base
 
 
@@ -1968,8 +1968,8 @@ def test_v220_the_cache_bust_bump():
     🧮 Termo + 🌙 After Hours subtabs, the indicator groups)."""
     base = _BASE
     # [v2.2.1.3] css rides v=167
-    assert 'app.css?v=181' in base
-    assert 'app.js?v=182' in base
+    assert 'app.css?v=182' in base
+    assert 'app.js?v=183' in base
 
 
 
@@ -4171,7 +4171,7 @@ class TestTheV22111Round:
         """The user's ask — the ⚠️ Alertas de preço tab rides every
         page's ⚙️ sidebar: the base template carries NO carteira gate
         on it and the JS version bumped (the module's own cache-bust)."""
-        assert 'app.js?v=182' in self.BASE
+        assert 'app.js?v=183' in self.BASE
         # the trio's top-level home + the panel bridge
         assert "function _alertsById(id) {" in self.JS
         assert "window.__cartAlertsRender = renderAlertsSection;" \
@@ -4289,12 +4289,19 @@ class TestTheV22112Round:
         assert "function _hsScopeOptions(cur, accounts, users)" \
             in self.JS
         assert "'>👤 ' + esc(u.name || 'usuário')" in self.JS
-        # [v2.2.1.13] THE ⭐-ONLY OFFERED SET (the user's report: "it
-        # displays all the users and carteiras, not just the ones
-        # with ⭐") — a user rides only when one of its accounts
-        # carries the ⭐; an unstarred account never rides the select
-        assert "if (!starUsers[u.id]) return;" in self.JS
-        assert "if (!a.watch) return;" in self.JS
+        # [v2.2.1.17] U3 — THE FULL-CATALOG OFFERED SET (the user's
+        # ask: "display users 👤 not only the ⭐ accounts"): every user
+        # and every account ride the select (the ⭐ badge marks the
+        # starred ones; the starred read first), and the pick PERSISTS
+        # via localStorage (one key per widget — the "after i select an
+        # ⭐ it doesnt save" report retired). The v2.2.1.13 ⭐-only
+        # filter is GONE (its two guard lines must not come back).
+        assert "if (!starUsers[u.id]) return;" not in self.JS
+        assert "if (!a.watch) return;" not in self.JS
+        assert "starFirst.forEach(function(a) {" in self.JS
+        assert "_hsLoadScope('webui.scope.port', 'all')" in self.JS
+        assert "_hsSaveScope('webui.scope.port', _homePortScope)" in self.JS
+        assert "_hsSaveScope('webui.scope.heat', _homeHeatScope)" in self.JS
 
     def test_the_alerts_paste_twin(self):
         """openai 1 (on v2.2.1.11) — the alerts' money mask carries the
@@ -4321,8 +4328,8 @@ class TestTheV22112Round:
         assert "window.__cartRefreshState = null;" in self.JS
 
     def test_the_versions_bumped(self):
-        assert "app.js?v=182" in self.BASE
-        assert "app.css?v=181" in self.BASE
+        assert "app.js?v=183" in self.BASE
+        assert "app.css?v=182" in self.BASE
 
     def test_the_boot_normalizes_the_persisted_scope_first(self):
         """[v2.2.1.14] openai 1 (on v2.2.1.13) — the boot path re-read a
@@ -4617,8 +4624,8 @@ class TestTheV22116Round:
         assert 'f"COALESCE({c}, char(1))" for c in grp_cols' not in self.TK
 
     def test_the_versions_bumped_216(self):
-        assert "app.js?v=182" in self.BASE
-        assert "app.css?v=181" in self.BASE
+        assert "app.js?v=183" in self.BASE
+        assert "app.css?v=182" in self.BASE
 
 
 class TestTheV2216UserUiRound:

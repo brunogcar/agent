@@ -741,7 +741,72 @@ def cash_ledger(scope: str, offline: bool = False,
     }
 
 
-def resumo_report(scope: str = "all") -> dict[str, Any]:
+def _resumo_baselines(held) -> dict[str, Any]:
+    """[v2.2.1.17] F6 — THE SHARED BASELINE READ: the ONE market-
+    calendar scan (recent_sessions(22)) + the ONE closes_on_or_before
+    per bound (the 21-session-back close · the year-end close) for a
+    set of held tickers. Extracted verbatim from resumo_report's own
+    read so the SINGLE-scope walk keeps its exact behavior while
+    resumo_batch() can feed the UNION of every scope's tickers ONE
+    read — the directory's A+U walks used to re-scan the calendar
+    and re-query the closes PER SCOPE (the ~5s /webui/carteira load
+    the user reported). Degrades exactly like the inline read did:
+    any failure answers the empty baselines (the cells' own "—").
+    """
+    month_close: dict[str, float] = {}
+    year_close: dict[str, float] = {}
+    month_session = ""          # the ONE baseline session (21 back)
+    year_gate = ""               # the ANO gate (Jan 1, Brasília's year)
+    month_carried: list[str] = []   # papers reading an older close
+    try:
+        from data_sources.b3.cotahist.query_engine import (
+            closes_on_or_before as _closes_ob,
+            recent_sessions as _recent_sessions,
+        )
+        # [v2.2.1.15] openai 5 — the baseline's OWN day reads the
+        # Brasília clock (the seam _brazil_today() owns above): a UTC
+        # host at 22:00 answers TOMORROW's year gate — the year
+        # baseline would read one year forward of the real one.
+        today = _brazil_today()
+        year_gate = f"{today.year}-01-01"
+        cal = _recent_sessions(22)
+        # the market calendar owns the baseline session — the
+        # 22nd-from-last date ANY security printed (the DB's own
+        # latest session, never today's clock).
+        if (cal or {}).get("status") == "ok":
+            dates = cal.get("sessions") or []
+            if len(dates) >= 22:
+                month_session = str(dates[-22])
+        # [v2.2.1.15] openai 2 — THE NO-CUTOFF BASELINE READ: each
+        # ticker's last close ON or BEFORE the session/gate answers
+        # straight from its own rows (closes_on_or_before).
+        if month_session:
+            mres = _closes_ob(sorted(held), month_session)
+            if (mres or {}).get("status") == "ok":
+                for tk, row in (mres.get("symbols") or {}).items():
+                    month_close[str(tk)] = float(row.get("close"))
+                    if str(row.get("date") or "") < month_session:
+                        month_carried.append(str(tk))
+        # the year baseline — the last close BEFORE Jan 1 (each name's
+        # own year-end close, the v2.1.11 mistral 1 rule), read the
+        # same no-cutoff way.
+        yres = _closes_ob(sorted(held), f"{today.year - 1}-12-31")
+        if (yres or {}).get("status") == "ok":
+            for tk, row in (yres.get("symbols") or {}).items():
+                year_close[str(tk)] = float(row.get("close"))
+    except Exception:
+        month_close = {}
+        year_close = {}
+        month_session = ""
+        year_gate = ""
+        month_carried = []
+    return {"month_session": month_session, "year_gate": year_gate,
+            "month_close": month_close, "year_close": year_close,
+            "month_carried": month_carried}
+
+
+def resumo_report(scope: str = "all",
+                 _shared: dict[str, Any] | None = None) -> dict[str, Any]:
     """[v2.2.1.12] The 💼 Carteira (resumo) widget's OWN read — the six
     headline numbers for ONE scope (all · user:{id} · account:{id}):
 
@@ -758,6 +823,12 @@ def resumo_report(scope: str = "all") -> dict[str, Any]:
     widget's own contract). Every result owns its completeness note —
     a missing baseline/PM answers "—" with its why, never a partial
     sum that reads as the full result (the v2.1.11 openai 2.1 rule).
+
+    [v2.2.1.17] F6 — the ``_shared`` context: resumo_batch() pre-
+    computes the snapshot + the UNION baseline read ONE time and
+    hands every per-scope report the SAME shared block (the baseline
+    slicing below is per-scope); the single-scope call (no ``_shared``)
+    keeps its own read, byte-for-byte the old behavior.
 
     [v2.2.1.13] THE SIGNED-BASIS ROUND (openai's review on
     v2.2.1.12): the Resultado (total) reads ``Σ close × qty − Σ(qty ×
@@ -791,7 +862,10 @@ def resumo_report(scope: str = "all") -> dict[str, Any]:
     out: dict[str, Any] = {"ok": True, "scope": scope, "items": [],
                            "empty": ""}
     svc = portfolio_service()
-    snap = svc._snapshot()
+    # [v2.2.1.17] F6 — the batch hands its ONE snapshot down (A+U
+    # deep copies of the whole tx list was its own line item on the
+    # directory's wall time); the single-scope walk keeps its own.
+    snap = (_shared or {}).get("snap") or svc._snapshot()
     # [v2.2.1.14] openai 2 — a book of FUND MOVEMENTS with no buy/sell
     # transactions is still a book: aportes exist, positions don't (the
     # old gate answered "Sem carteira ainda" over a funded caixa). The
@@ -901,58 +975,22 @@ def resumo_report(scope: str = "all") -> dict[str, Any]:
     # year baseline keeps its own read (the last close BEFORE Jan 1 —
     # each name's own year-end close, the v2.1.11 mistral 1 rule; the
     # 500-calendar-day window crosses the year boundary with room).
-    month_close: dict[str, float] = {}
-    year_close: dict[str, float] = {}
-    month_session = ""          # the ONE baseline session (21 back)
-    year_gate = ""              # the ANO gate (Jan 1, Brasília's year)
-    month_carried: list[str] = []   # papers reading an older close
-    try:
-        from data_sources.b3.cotahist.query_engine import (
-            closes_on_or_before as _closes_ob,
-            recent_sessions as _recent_sessions,
-        )
-        # [v2.2.1.15] openai 5 — the baseline's OWN day reads the
-        # Brasília clock (the seam _brazil_today() owns above): a UTC
-        # host at 22:00 answers TOMORROW's year gate — the year
-        # baseline would read one year forward of the real one.
-        today = _brazil_today()
-        year_gate = f"{today.year}-01-01"
-        cal = _recent_sessions(22)
-        # the market calendar owns the baseline session — the
-        # 22nd-from-last date ANY security printed (the DB's own
-        # latest session, never today's clock).
-        if (cal or {}).get("status") == "ok":
-            dates = cal.get("sessions") or []
-            if len(dates) >= 22:
-                month_session = str(dates[-22])
-        # [v2.2.1.15] openai 2 — THE NO-CUTOFF BASELINE READ: each
-        # ticker's last close ON or BEFORE the session/gate answers
-        # straight from its own rows (closes_on_or_before) — the old
-        # today−500d series window silently dropped a paper whose last
-        # print was older than the window (a >500-day suspension lost
-        # its baseline close even though a valid one exists; "last
-        # close on or before" carried an arbitrary cutoff the contract
-        # never promised).
-        if month_session:
-            mres = _closes_ob(sorted(held), month_session)
-            if (mres or {}).get("status") == "ok":
-                for tk, row in (mres.get("symbols") or {}).items():
-                    month_close[str(tk)] = float(row.get("close"))
-                    if str(row.get("date") or "") < month_session:
-                        month_carried.append(str(tk))
-        # the year baseline — the last close BEFORE Jan 1 (each name's
-        # own year-end close, the v2.1.11 mistral 1 rule), read the
-        # same no-cutoff way.
-        yres = _closes_ob(sorted(held), f"{today.year - 1}-12-31")
-        if (yres or {}).get("status") == "ok":
-            for tk, row in (yres.get("symbols") or {}).items():
-                year_close[str(tk)] = float(row.get("close"))
-    except Exception:
-        month_close = {}
-        year_close = {}
-        month_session = ""
-        year_gate = ""
-        month_carried = []
+    # [v2.2.1.17] F6 — the read lives in _resumo_baselines (verbatim
+    # move): the batch hands the UNION read down through _shared and
+    # the per-scope maps below slice it to THIS scope's tickers; the
+    # single-scope call builds its own, same behavior as ever.
+    if _shared is not None and "month_session" in (_shared or {}):
+        bl = _shared
+    else:
+        bl = _resumo_baselines(held)
+    month_session = str(bl.get("month_session") or "")
+    year_gate = str(bl.get("year_gate") or "")
+    _mc = bl.get("month_close") or {}
+    _yc = bl.get("year_close") or {}
+    month_close = {tk: _mc[tk] for tk in held if tk in _mc}
+    year_close = {tk: _yc[tk] for tk in held if tk in _yc}
+    month_carried = [tk for tk in (bl.get("month_carried") or [])
+                     if tk in held]
     value = day_res = month_res = year_res = total_res = 0.0
     complete = day_complete = month_complete = True
     year_complete = total_complete = True
@@ -1062,6 +1100,70 @@ def resumo_report(scope: str = "all") -> dict[str, Any]:
                     if total_complete else "preço médio indisponível"),
          "signed": total_complete},
     ]
+    return out
+
+
+def resumo_batch(scopes: list[str]) -> dict[str, dict[str, Any]]:
+    """[v2.2.1.17] F6 — THE DIRECTORY'S ONE-WALK READ: the resumo
+    reports for EVERY scope at once, sharing the expensive machinery
+    the old A+U per-scope calls duplicated.
+
+    The .16 directory called resumo_report() once per ACCOUNT and once
+    per USER (the five reads the usuario/carteira cards carry) — each
+    call re-copied the snapshot, re-refreshed quotes, re-scanned the
+    market calendar (recent_sessions(22) DISTINCT scan) and re-read
+    BOTH baseline closes (closes_on_or_before × 2) for its own
+    tickers: a 10-account/3-user book paid 13 full walks before the
+    first byte of the page (~5s, the user's report). The batch owns
+    the shared block ONE time — ONE snapshot, ONE union quote
+    refresh, ONE calendar scan, ONE closes pair — and hands it to
+    every per-scope report (``_shared``); the per-scope replay rides
+    the (account_id, rev) replay memo the directory walk already
+    owns, and the per-scope ledger read stays scoped (it is the one
+    genuinely per-scope leg). The per-scope RESULTS stay
+    resumo_report's own — same items, same completeness notes, no
+    second implementation.
+    """
+    svc = portfolio_service()
+    snap = svc._snapshot()
+    # the UNION of every scope's held tickers — one pass over the
+    # scopes' accounts (the replay memo makes the per-scope reports'
+    # own replays free re-reads).
+    union: set[str] = set()
+    try:
+        for scope in scopes:
+            for acc in _scope_accounts(snap, scope):
+                acc_txs = [t for t in snap["txs"]
+                           if t.get("account_id") == acc["id"]]
+                if not acc_txs:
+                    continue
+                raw, _shorts = svc._replay_for(
+                    acc["id"], acc_txs, rev=snap["rev"])
+                for tk, pos in raw.items():
+                    if abs(pos.get("qty", 0.0)) > 1e-9:
+                        union.add(tk)
+    except Exception:
+        union = set()      # the per-scope reports own their own errors
+    if union:
+        try:
+            svc._refresh_quotes(set(union))
+        except Exception:
+            pass           # the per-scope reports degrade per quote
+    bl = _resumo_baselines(union) if union else {
+        "month_session": "", "year_gate": "",
+        "month_close": {}, "year_close": {}, "month_carried": []}
+    shared = dict(bl)
+    shared["snap"] = snap
+    out: dict[str, dict[str, Any]] = {}
+    for scope in scopes:
+        # per-scope isolation — the .16 directory swallowed a failed
+        # scoped read into the empty list (the card's classic trio
+        # still rendered); the batch keeps that contract per scope.
+        try:
+            out[scope] = resumo_report(scope, _shared=shared)
+        except Exception:
+            out[scope] = {"ok": False, "scope": scope, "items": [],
+                          "empty": ""}
     return out
 
 
