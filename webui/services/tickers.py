@@ -612,6 +612,23 @@ class TickersService:
             bkt = {b["id"]: b for b in _buckets}
             has_ctgy = "SctyCtgyNm" in avail
             grp = ", ".join(grp_cols)
+            # [v2.2.1.15] deepseek 3 — THE ONE-SCAN FORM: the v2.2.1.14
+            # NULL-safe rewrite answered five SCALAR subqueries, each
+            # its own scan+sort of the ~169k-row table (five full
+            # passes on the first load after every sync — the memo
+            # covers the steady state only). The five buckets now ride
+            # ONE scan as COUNT(DISTINCT CASE WHEN <bucket predicate>
+            # THEN <null-safe composite key> END): CASE's implicit ELSE
+            # NULL drops the non-matching rows (COUNT skips NULLs), and
+            # the COALESCE(char(1)) composite keeps SELECT DISTINCT's
+            # own NULL semantics (a control char cannot collide with a
+            # real SgmtNm/MktNm — a NULL composite stays its own key,
+            # never the '' composite's twin). The count still equals
+            # the number of distinct composites whose rows satisfy the
+            # predicate — the badge == the table BY CONSTRUCTION, the
+            # v2.2.1.12/13/14 contracts unchanged.
+            ns_key = " || '|' || ".join(
+                f"COALESCE({c}, char(1))" for c in grp_cols)
             exprs: list[str] = []
             params: list[str] = []
             for k in counts:
@@ -637,10 +654,11 @@ class TickersService:
                 joined = (" OR ".join(conds) if (ctgy and sgmt)
                          else " AND ".join(conds))
                 exprs.append(
-                    "(SELECT COUNT(*) FROM (SELECT DISTINCT " + grp
-                    + " FROM instruments WHERE " + joined + "))")
+                    "COUNT(DISTINCT CASE WHEN " + joined
+                    + " THEN " + ns_key + " END)")
             row = conn.execute(
-                "SELECT " + ", ".join(exprs), params).fetchone()
+                "SELECT " + ", ".join(exprs) + " FROM instruments",
+                params).fetchone()
             if row is not None:
                 for _k, _v in zip(counts, row):
                     counts[_k] = int(_v or 0)

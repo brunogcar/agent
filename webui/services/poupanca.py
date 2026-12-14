@@ -423,7 +423,7 @@ class PoupancaService:
     def _kpis(last: dict[str, Any]) -> list[dict[str, Any]]:
         _ym = last.get("ref_date") or ""
         depth = int(_ym[5:7]) if len(_ym) == 7 and _ym[5:7].isdigit() else 12
-        k_mes = kpi("Poupança — mês", _pct(last.get("month_value")),
+        k_mes = kpi("Poupança (mês)", _pct(last.get("month_value")),
                     f"Rendimento de {_br_month(last.get('ref_date'))} · "
                     f"acumulado no ano: {_pct(last.get('acumulado_no_ano'))}. "
                     "A caderneta rende 0,5% ao mês + TR enquanto a Selic "
@@ -431,14 +431,14 @@ class PoupancaService:
                     "disso.")
         if last.get("month_value") is not None:
             k_mes["chip"] = _chip(_pmes_color(last.get("month_value")))
-        k_ano = kpi("Poupança — ano", _pct(last.get("acumulado_no_ano")),
+        k_ano = kpi("Poupança (ano)", _pct(last.get("acumulado_no_ano")),
                     f"Acumulado no ano corrente (jan a "
                     f"{_br_month(last.get('ref_date'))}) — a soma dos "
                     "rendimentos mensais.")
         if last.get("acumulado_no_ano") is not None:
             k_ano["chip"] = _chip(_pacum_color(
                 last.get("acumulado_no_ano"), depth))
-        k_12m = kpi("Poupança — 12m", _pct(last.get("acumulado_12m")),
+        k_12m = kpi("Poupança (12m)", _pct(last.get("acumulado_12m")),
                     "Soma dos rendimentos dos últimos 12 meses (janela "
                     "móvel) — o retorno anualizado simples da caderneta.")
         if last.get("acumulado_12m") is not None:

@@ -166,7 +166,7 @@ def test_overview_kpis(full):
     kpis = full.overview()["kpis"]
     assert [k["value"] for k in kpis] == ["0,62%", "1,94%", "7,90%"]
     assert [k["label"] for k in kpis] == [
-        "Poupança — mês", "Poupança — ano", "Poupança — 12m"]
+        "Poupança (mês)", "Poupança (ano)", "Poupança (12m)"]
     # the KPI tooltip names the caderneta rule (0,5% + TR vs 70% Selic)
     assert "0,5%" in kpis[0]["tooltip"] and "70%" in kpis[0]["tooltip"]
 
@@ -912,12 +912,12 @@ def test_inflacao_family_wears_the_sheets(infl):
     ov = infl.overview()
     by_label = {k["label"]: k for k in ov["kpis"]}
     # the LAST observation wins: out/2025 IPCA -0,32 → salmon Deflação
-    assert by_label["IPCA — mês"]["chip"] == {
+    assert by_label["IPCA (mês)"]["chip"] == {
         "bg": "#E8B4B0", "color": "#000",
         "range": "X < 0 — Deflação"}
-    assert by_label["IPCA — 12m"]["chip"]["bg"] == "#2E7D1E"
-    assert by_label["IGP-M — mês"]["chip"]["bg"] == "#EE1111"  # 2,73 red
-    assert by_label["INPC — mês"]["chip"]["bg"] == "#C7DFC2"   # 0,52 normal
+    assert by_label["IPCA (12m)"]["chip"]["bg"] == "#2E7D1E"
+    assert by_label["IGP-M (mês)"]["chip"]["bg"] == "#EE1111"  # 2,73 red
+    assert by_label["INPC (mês)"]["chip"]["bg"] == "#C7DFC2"   # 0,52 normal
     # the comparison table cells chip too (the columns: IGP-M · IPCA ·
     # INPC — out/2025 IPCA -0,32 salmon)
     tbl = [s for s in ov["sections"] if s["type"] == "table"][0]
@@ -928,9 +928,9 @@ def test_inflacao_family_wears_the_sheets(infl):
     # the per-index view: mês/ano/12m all chip (ano at its OWN depth)
     view = infl.ipca()
     by_label = {k["label"]: k for k in view["kpis"]}
-    assert by_label["IPCA — mês"]["chip"]["range"] == "X < 0 — Deflação"
-    assert by_label["IPCA — ano"]["chip"]["range"] == "0 ≤ X ≤ 1,0 — Quase zero"
-    assert by_label["IPCA — 12m"]["chip"]["range"] == "3,6 < X ≤ 4,8 — Na meta"
+    assert by_label["IPCA (mês)"]["chip"]["range"] == "X < 0 — Deflação"
+    assert by_label["IPCA (ano)"]["chip"]["range"] == "0 ≤ X ≤ 1,0 — Quase zero"
+    assert by_label["IPCA (12m)"]["chip"]["range"] == "3,6 < X ≤ 4,8 — Na meta"
     # [v2.0.8] THE MATRIX KEEPS THE GENERIC SCALE (the user's revert
     # ask) — diverging red→white→green, no ladder, no Faixa tooltip.
     mx = [s for s in view["sections"] if s["type"] == "heatmap"][0]
@@ -962,7 +962,7 @@ def test_inflacao_matrix_keeps_the_pre_207_generic_scale(infl):
     assert "vermelho=negativo" in mx["description"]    # the original text
     # and the KPI card beside it still wears the sheet
     by_label = {k["label"]: k for k in view["kpis"]}
-    assert by_label["IGP-M — mês"]["chip"]["bg"] != ""
+    assert by_label["IGP-M (mês)"]["chip"]["bg"] != ""
 
 
 _JUROS_OBS = {

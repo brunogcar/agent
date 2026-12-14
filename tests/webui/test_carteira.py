@@ -3364,3 +3364,171 @@ class TestV2214MarketSessionBaseline:
                    if i["code"] == "Resultado (mês)")
         assert mes["value_br"] == "—"
         assert mes["due_br"] == "sem cotação há 21 pregões"
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# [v2.2.1.15] THE BASELINE GATES — openai 1 (the quote's own session) and
+# openai 2 (the no-cutoff baseline read). Both ride the v2.2.1.14 calendar
+# scaffolding above (30 seeded sessions → the baseline is the 22nd back,
+# 2026-10-09).
+# ══════════════════════════════════════════════════════════════════════════
+
+class TestV2215BaselineGates:
+    """The resumo's gates — a stale quote never answers a fabricated
+    return; a far-older baseline close survives the no-cutoff read."""
+
+    _SESS = [f"2026-10-{d:02d}" for d in range(1, 31)]      # 30 sessions
+
+    def _seed_cotahist(self, db, rows):
+        """rows: (refdate, symbol, close)."""
+        import sqlite3 as s3
+        conn = s3.connect(str(db))
+        for r in rows:
+            conn.execute(
+                "INSERT INTO cotahist (refdate, symbol, corp_name, bdi_code,"
+                " market_type, close, volume, trade_count, _ingested_at)"
+                " VALUES (?, ?, 'X', 2, 10, ?, 1000, 100, 'x')",
+                (r[0], r[1], r[2]))
+        conn.commit()
+        conn.close()
+
+    def test_a_stale_quote_never_answers_a_fabricated_zero(
+            self, svc, monkeypatch, cotahist_db):
+        """[v2.2.1.15] openai 1 — the paper's last print IS the baseline
+        session itself (2026-10-09): the quote and the mês baseline name
+        the SAME close, and the old read answered a complete-looking
+        "+R$ 0,00" — a stale-price comparison dressed as a measured
+        21-session return. The quote's own session gate answers "—"
+        instead; the ANO cell keeps its own completeness (the quote is
+        after its gate and its pre-Jan-1 close exists)."""
+        from webui.services.portfolio_perf import resumo_report
+        _uid, aid = _seed(svc)
+        assert _tx(svc, aid, quantity=2, price=10.0)["ok"]
+        # LIQD4 prints the 30 sessions — the market's calendar names the
+        # baseline session (the 22nd back, 2026-10-09).
+        rows = [(d, "LIQD4", 10.0 + i)
+                for i, d in enumerate(self._SESS)]
+        # PETR4 prints i = 0..8 ONLY — its last print is the baseline
+        # session itself (the 22nd-from-last of the 30 sessions).
+        rows += [(d, "PETR4", 10.0 + i)
+                 for i, d in enumerate(self._SESS) if i <= 8]
+        # the year baseline exists (well inside any window) so the ANO
+        # cell stays measurable under both eras.
+        rows += [("2025-06-10", "PETR4", 9.0)]
+        self._seed_cotahist(cotahist_db, rows)
+        monkeypatch.setattr(pfmod, "_quotes_for", lambda s: {
+            "status": "ok", "session_date": self._SESS[-1],
+            # the STALE quote — the paper stopped printing 21 sessions
+            # ago; its refdate rides the baseline session itself.
+            "symbols": [{"ticker": "PETR4", "close": 18.0,
+                         "prev_close": 17.5,
+                         "refdate": self._SESS[8]}]})
+        monkeypatch.setattr(pfmod, "portfolio_service", lambda: svc)
+        rep = resumo_report("all")
+        mes = next(i for i in rep["items"]
+                   if i["code"] == "Resultado (mês)")
+        # the gate: never the old "+R$ 0,00" (both reads named close 18)
+        assert mes["value_br"] == "—"
+        assert mes["signed"] is False
+        assert mes["due_br"] == "sem cotação há 21 pregões"
+        # the ANO cell owns its OWN gate: 2026-10-09 is after the year
+        # gate and the 2025-06-10 close (9.0) exists → (18 − 9) × 2.
+        ano = next(i for i in rep["items"]
+                   if i["code"] == "Resultado (ano)")
+        assert ano["value_br"] == "+R$ 18,00"
+        assert ano["signed"] is True
+
+    def test_a_quote_before_the_year_gate_never_answers_a_fabricated_year(
+            self, svc, monkeypatch, cotahist_db):
+        """[v2.2.1.15] openai 1's ANO twin — the paper stopped printing
+        mid-December 2025 (its quote rides 2025-12-10, BEFORE the year
+        gate) while the MARKET's calendar (LIQD4, the liquid twin)
+        rolled on into October 2026: quote and year baseline name the
+        SAME close and the old read answered a complete "+R$ 0,00" year
+        return. The gates answer "—" — each cell its own gate (the mês
+        reads "—" too: the stale quote is also before the baseline
+        session)."""
+        from webui.services.portfolio_perf import resumo_report
+        _uid, aid = _seed(svc)
+        assert _tx(svc, aid, quantity=1, price=12.0)["ok"]
+        # LIQD4 prints the 30 sessions — the market's calendar rolls to
+        # 2026-10-30, so the month baseline session is 2026-10-09.
+        rows = [(d, "LIQD4", 10.0 + i)
+                for i, d in enumerate(self._SESS)]
+        # PETR4's last print — 2025-12-10, inside the old 500-day
+        # window (so the OLD read HAD its baseline and answered the
+        # fabricated zero: quote 12.0 == baseline 12.0).
+        rows += [("2025-11-01", "PETR4", 11.0),
+                 ("2025-12-10", "PETR4", 12.0)]
+        self._seed_cotahist(cotahist_db, rows)
+        monkeypatch.setattr(pfmod, "_quotes_for", lambda s: {
+            "status": "ok", "session_date": self._SESS[-1],
+            # the STALE quote — 2025-12-10, BEFORE the year gate.
+            "symbols": [{"ticker": "PETR4", "close": 12.0,
+                         "prev_close": 11.5,
+                         "refdate": "2025-12-10"}]})
+        monkeypatch.setattr(pfmod, "portfolio_service", lambda: svc)
+        rep = resumo_report("all")
+        ano = next(i for i in rep["items"]
+                   if i["code"] == "Resultado (ano)")
+        # the gate: never the old "+R$ 0,00" (both reads named close 12)
+        assert ano["value_br"] == "—"
+        assert ano["signed"] is False
+        assert ano["due_br"] == "série ano anterior incompleta"
+        # the mês cell owns its OWN gate: the stale quote is also before
+        # the baseline session — "—" (each cell its own completeness).
+        mes = next(i for i in rep["items"]
+                   if i["code"] == "Resultado (mês)")
+        assert mes["value_br"] == "—"
+        assert mes["signed"] is False
+
+    def test_a_far_older_baseline_survives_the_no_cutoff_read(
+            self, svc, monkeypatch, cotahist_db):
+        """[v2.2.1.15] openai 2 — THE NO-CUTOFF BASELINE: SUSP3's last
+        2025 print (2025-03-10) sits >500 calendar days before today
+        (outside the old today−500d series window), yet a valid
+        year-end close EXISTS — closes_on_or_before answers it straight
+        from its own rows, so the ANO cell keeps its complete
+        +R$ 66,00 (the old window silently dropped the baseline and the
+        cell read "—"). The MÊS twin reads the carried close the same
+        no-cutoff way (SUSP3's 2025-03-10 close flags the carry)."""
+        from webui.services.portfolio_perf import resumo_report
+        _uid, aid = _seed(svc)
+        assert _tx(svc, aid, ticker="PETR4", quantity=2,
+                   price=10.0)["ok"]
+        assert _tx(svc, aid, ticker="SUSP3", quantity=2,
+                   price=4.0)["ok"]
+        rows = [(d, "PETR4", 10.0 + i)
+                for i, d in enumerate(self._SESS)]
+        # the pre-Jan-1 closes: PETR4 inside any window; SUSP3's last
+        # 2025 print is 2025-03-10 — older than today−500d (2025-08-01):
+        # the OLD read's window dropped it, the no-cutoff read answers it.
+        rows += [("2025-06-10", "PETR4", 9.0),
+                 ("2025-03-10", "SUSP3", 4.0)]
+        # SUSP3 relists on the last 5 sessions of the calendar.
+        rows += [(d, "SUSP3", 6.0)
+                 for i, d in enumerate(self._SESS) if i >= 25]
+        self._seed_cotahist(cotahist_db, rows)
+        monkeypatch.setattr(pfmod, "_quotes_for", lambda s: {
+            "status": "ok", "session_date": self._SESS[-1],
+            "symbols": [
+                {"ticker": "PETR4", "close": 40.0,
+                 "prev_close": 39.5, "refdate": self._SESS[-1]},
+                {"ticker": "SUSP3", "close": 6.0,
+                 "prev_close": 5.5, "refdate": self._SESS[-1]}]})
+        monkeypatch.setattr(pfmod, "portfolio_service", lambda: svc)
+        rep = resumo_report("all")
+        # ANO: PETR4 (40 − 9) × 2 · SUSP3 (6 − 4) × 2 → +R$ 66,00 —
+        # the SUSP3 leg only exists under the no-cutoff read.
+        ano = next(i for i in rep["items"]
+                   if i["code"] == "Resultado (ano)")
+        assert ano["value_br"] == "+R$ 66,00"
+        assert ano["signed"] is True
+        # MÊS: PETR4 (40 − 18) × 2 · SUSP3 (6 − 4) × 2 → +R$ 48,00
+        # complete, with SUSP3's carried 2025-03-10 close flagged.
+        mes = next(i for i in rep["items"]
+                   if i["code"] == "Resultado (mês)")
+        assert mes["value_br"] == "+R$ 48,00"
+        assert mes["signed"] is True
+        assert mes["due_br"] == ("vs 21 pregões atrás · "
+                                "cotação mais antiga: SUSP3")

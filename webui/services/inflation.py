@@ -331,7 +331,7 @@ class InflationService:
             name, _src, _c = _BY_SLUG[s["slug"]]
             last = _last(s["observations"])
             card = kpi(
-                f"{name} — mês",
+                f"{name} (mês)",
                 _pct(last.get("month_value")),
                 f"Variação de {_br_month(last.get('ref_date'))} · "
                 f"acumulado no ano: {_pct(last.get('year_acumulado'))}. "
@@ -341,7 +341,7 @@ class InflationService:
                 card["chip"] = _chip(_mes_color(last.get("month_value")))
             kpis.append(card)
             card = kpi(
-                f"{name} — 12m",
+                f"{name} (12m)",
                 _pct(last.get("acumulado_12m")),
                 "O acumulado COMPOSTO dos últimos 12 meses (janela "
                 "móvel — os % mensais capitalizam, não somam) — a "
@@ -502,17 +502,17 @@ class InflationService:
         _ym = last.get("ref_date") or ""
         depth = int(_ym[5:7]) if len(_ym) == 7 and _ym[5:7].isdigit() else 12
 
-        k_mes = kpi(f"{name} — mês", _pct(last.get("month_value")),
+        k_mes = kpi(f"{name} (mês)", _pct(last.get("month_value")),
                     f"Variação de {_br_month(last.get('ref_date'))} · "
                     f"acumulado no ano: {_pct(last.get('year_acumulado'))}.")
         if last.get("month_value") is not None:
             k_mes["chip"] = _chip(_mes_color(last.get("month_value")))
-        k_ano = kpi(f"{name} — ano", _pct(last.get("year_acumulado")),
+        k_ano = kpi(f"{name} (ano)", _pct(last.get("year_acumulado")),
                     f"Acumulado no ano corrente (jan a "
                     f"{_br_month(last.get('ref_date'))}).")
         if last.get("year_acumulado") is not None:
             k_ano["chip"] = _chip(_acum_color(last.get("year_acumulado"), depth))
-        k_12m = kpi(f"{name} — 12m", _pct(last.get("acumulado_12m")),
+        k_12m = kpi(f"{name} (12m)", _pct(last.get("acumulado_12m")),
                     "Soma das variações dos últimos 12 meses (janela móvel). "
                     f"Fonte: {source}.")
         if last.get("acumulado_12m") is not None:

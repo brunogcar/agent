@@ -285,6 +285,92 @@ def test_cash_ledger_aportes_jcp_net_and_retirada(svc, monkeypatch):
     assert led["balance_today"] == pytest.approx(985.0)
 
 
+def test_cash_ledger_future_movements_never_touch_today(svc, monkeypatch):
+    """[v2.2.1.15] openai 3 — THE SETTLED/FUTURE SEAM: an aporte dated
+    TOMORROW (a scheduled movement — the store can carry one through a
+    book import or a hand-edit) stays in ``movements`` (the funds table
+    keeps showing it, the projection layer walks it) but never touches
+    today's reads: ``balance_today``, the per-account lanes and the
+    totals only count what has SETTLED (date <= today). The old walk
+    fed every movement through one chronological bag and read the
+    FINAL balance as "today" — the scheduled deposit already showed in
+    today's available cash, and a scheduled withdrawal already drained
+    it."""
+    import webui.services.portfolio_perf as pp
+    from webui.services.portfolio_perf import _brazil_today
+    _, aid = _seed(svc)
+    assert svc.create_fund({"account_id": aid, "kind": "deposit",
+                            "date": "2026-01-02", "amount": 1000.0})["ok"]
+    future = (_brazil_today() + timedelta(days=7)).isoformat()
+    # the scheduled pair — an aporte AND a retirada dated next week,
+    # seeded straight into the store (a book import / hand-edit: the
+    # only path a future-dated movement can ride in).
+    with svc._lock:
+        for fid, kind, amt, note in (
+                ("fut1", "deposit", 5000.0, "aporte agendado"),
+                ("fut2", "withdraw", 200.0, "retirada agendada")):
+            svc._store["funds"].append({
+                "id": fid, "seq": 900, "account_id": aid,
+                "kind": kind, "date": future, "amount": amt,
+                "note": note, "created_at": "2026-01-01T00:00:00"})
+        svc._save()
+    led = pp.cash_ledger("all")
+    # TODAY's reads count only the settled aporte
+    assert led["balance_today"] == pytest.approx(1000.0)
+    assert led["accounts"][aid] == pytest.approx(1000.0)
+    assert led["totals"]["deposits"] == pytest.approx(1000.0)
+    assert led["totals"]["withdraws"] == 0.0
+    # the scheduled pair stays VISIBLE in the book
+    assert led["future_movs"] == 2
+    dates = sorted(f["date"] for f in led["movements"])
+    assert dates == ["2026-01-02", future, future]
+    # the curve extends past today — the projection layer's own walk
+    assert led["balance_at"](future) == pytest.approx(5800.0)
+    assert led["balance_at"](_brazil_today().isoformat()) == \
+        pytest.approx(1000.0)
+
+
+def test_performance_report_skips_the_scheduled_flows(svc, monkeypatch):
+    """[v2.2.1.15] openai 3 — the TWR's external-flow chain stops at
+    TODAY: an aporte dated after today is a SCHEDULED flow (the
+    projection layer's own walk), never an external flow a
+    total-return measured TO today chains through. The measured reads
+    answer exactly the settled-only book's numbers — the scheduled
+    R$ 5.000 changes nothing the page reads today (the old chain fed
+    it into ext_by_date and the XIRR's flow list)."""
+    import webui.services.portfolio_perf as pp
+    from tests.webui.conftest import _fake_events
+    from webui.services.portfolio_perf import _brazil_today
+    _, aid = _seed(svc)
+    _tx(svc, aid, quantity=100, price=10.0, date="2026-01-05")
+    _fake_prices(monkeypatch, {"PETR4": [
+        ("2026-01-05", 10.0), ("2026-11-01", 11.0)]})
+    _fake_events(monkeypatch, {"PETR4": [{
+        "ex_date": "2026-06-01", "pay_date": "2026-06-30",
+        "event_date": "2026-06-01", "type": "Dividendo",
+        "rate": 1.0, "future": False, "source": "b3"}]})
+    monkeypatch.setattr(pp, "_cdi_daily",
+                        lambda f, t: ([], {"source": "sgs-diária",
+                                           "coverage": 0.0}))
+    before = pp.performance_report("all")
+    # the scheduled aporte — seeded straight into the store
+    future = (_brazil_today() + timedelta(days=7)).isoformat()
+    with svc._lock:
+        svc._store["funds"].append({
+            "id": "fut1", "seq": 900, "account_id": aid,
+            "kind": "deposit", "date": future, "amount": 5000.0,
+            "note": "aporte agendado", "created_at": "2026-01-01T00:00:00"})
+        svc._save()
+    after = pp.performance_report("all")
+    # the measured-to-today reads answer the settled-only book's numbers
+    for k in ("twr_total", "twr_total_return", "twr_annual",
+              "twr_annual_return", "xirr", "xirr_total",
+              "cash_balance", "dividends_net"):
+        assert after.get(k) == pytest.approx(before.get(k)), k
+    # and the settled truth itself: 100 of dividend cash, never 5.100
+    assert after["cash_balance"] == pytest.approx(100.0)
+
+
 def test_total_return_beats_price_return_with_dividends(svc, monkeypatch):
     """The v2.0.9 round's #1: a dividend-heavy book read as
     underperforming its actual investor return — the total pair now

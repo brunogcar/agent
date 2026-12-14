@@ -18,6 +18,7 @@ Read-only queries against cotahist.db:
 from __future__ import annotations
 
 import re
+import sqlite3
 from datetime import date, timedelta
 
 from data_sources.b3.cotahist.catalog import connect, db_path, BDI_SHARE_LIKE
@@ -725,22 +726,96 @@ def recent_sessions(n: int = 22) -> dict:
     contract.
     """
     try:
-        wanted = max(1, int(n))
+        wanted = int(n)
     except (TypeError, ValueError):
         return {"status": "error", "sessions": []}
+    # [v2.2.1.15] deepseek 8 — n < 1 answers its own empty calendar (the
+    # old ``max(1, int(n))`` fetched ONE session for a caller that asked
+    # for zero — a harmless but off-contract read).
+    if wanted < 1:
+        return {"status": "ok", "sessions": []}
     try:
         conn = connect(read_only=True)
     except FileNotFoundError as e:
         return {"status": "not_synced", "error": str(e)}
+    except sqlite3.Error as e:
+        # [v2.2.1.15] deepseek 2 — a locked/corrupt cotahist.db answers
+        # its OWN error status instead of raising through the caller
+        # (the resumo's blanket net already degrades honestly, but the
+        # public contract promises a status dict, never an exception).
+        return {"status": "error", "sessions": [], "error": str(e)}
     try:
         rows = [r[0] for r in conn.execute(
             "SELECT DISTINCT refdate FROM cotahist "
             "ORDER BY refdate DESC LIMIT ?",
             (wanted,),
         ).fetchall()]
+    except sqlite3.Error as e:
+        return {"status": "error", "sessions": [], "error": str(e)}
     finally:
         conn.close()
     sessions = sorted(str(r) for r in rows if r)
     if not sessions:
         return {"status": "not_found", "sessions": []}
     return {"status": "ok", "sessions": sessions}
+
+
+# [WebUI v2.2.1.15] THE NO-CUTOFF BASELINE READ (openai's v2.2.1.14
+# review #2): the Carteira resumo's mês/ano baselines need each ticker's
+# LAST close ON or BEFORE a date — the old read fetched the per-ticker
+# series over a today−500-calendar-day window and picked the qualifying
+# close in Python, so a paper whose last print was OLDER than the
+# window (a >500-day suspension) lost its baseline close even though a
+# valid one exists — "last close on or before" carried an arbitrary
+# cutoff the contract never promised. This read answers the last
+# qualifying row directly, however old it is.
+def closes_on_or_before(symbols: list[str], on_or_before: str) -> dict:
+    """Each symbol's LAST close ON or BEFORE a date, one row each.
+
+    ``{"status": "ok", "symbols": {TICKER: {"date": …, "close": …}}}``
+    (the date is the row the close rode — a date BEFORE the asked one
+    tells the caller the paper carried an older close, the flag the
+    resumo's "cotação mais antiga" note reads). "not_synced" when
+    cotahist.db is missing; symbols with no qualifying row are simply
+    absent (the caller degrades per-ticker). Invalid shapes drop at the
+    _symbol_ok guard; the same market_type=10 / close>0 / no-DIR-REC
+    rules the series reads ride.
+    """
+    wanted = sorted({(s or "").strip().upper() for s in symbols
+                     if _symbol_ok((s or "").strip().upper())})
+    if not wanted or not on_or_before:
+        return {"status": "ok", "symbols": {}, "date": on_or_before or ""}
+    try:
+        conn = connect(read_only=True)
+    except FileNotFoundError as e:
+        return {"status": "not_synced", "error": str(e)}
+    out: dict[str, dict] = {}
+    try:
+        # SQLite's default host-parameter limit is 999 — chunk defensively.
+        for i in range(0, len(wanted), 500):
+            chunk = wanted[i:i + 500]
+            marks = ",".join("?" * len(chunk))
+            rows = conn.execute(
+                f"""
+                SELECT symbol, refdate, close
+                FROM cotahist
+                WHERE market_type = 10
+                  AND close IS NOT NULL AND close > 0
+                  AND refdate <= ?
+                  AND symbol IN ({marks})
+                  {_NOT_DIRREC}
+                ORDER BY symbol, refdate
+                """,
+                [on_or_before, *chunk],
+            ).fetchall()
+            for r in rows:
+                # ORDER BY symbol, refdate — the LAST row per symbol IS
+                # its latest close on or before the date (the walk
+                # keeps writing the same key; the final write wins).
+                out[(r["symbol"] or "").strip().upper()] = {
+                    "date": str(r["refdate"]),
+                    "close": float(r["close"]),
+                }
+    finally:
+        conn.close()
+    return {"status": "ok", "symbols": out, "date": on_or_before}

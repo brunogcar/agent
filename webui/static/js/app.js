@@ -14324,6 +14324,49 @@ function homeMacroCard(k, width) {
   return h;
 }
 
+// [v2.2.1.15] THE MACRO COMPOSITE — the user's ask: the 📈 KPIs macro
+// render as ONE card now, every enabled KPI inside it (a 2–3 column
+// grid that reflows with the card's own width — small cards answer 2
+// columns, medium/large answer 3). The FIRST macro layout entry owns
+// the card's grid identity (its data-painel-id answers the ⠿ drag and
+// the ◢ resize; the other macro entries render nothing — the packer
+// skips them via the _mc flag set in renderHome). No ✕ handle: the
+// macro family's visibility is PER KPI in the ⚙️ Gerenciar Painel (the
+// 🗑️ there removes the cell; hiding every KPI retires the card).
+function homeMacroCompositeCard(kpis, width, entry) {
+  var firstKey = String(entry && entry.id ? entry.id.slice(6) : '');
+  var h = '<div class="home-card home-macro-card painel-w-' +
+    valEsc(width || 'medium') +
+    '" data-painel-key="macro" data-painel-id="macro:' + esc(firstKey) +
+    '" data-painel-composite="macro">' +
+    painelDragHandle() +
+    painelResizeHandle() +
+    '<div class="home-card-head"><div class="home-card-title">' +
+    ((window._pnlIcons && window._pnlIcons.macro) || '📈') +
+    ' KPIs macro</div></div>' +
+    '<div class="home-macro-grid">';
+  (kpis || []).forEach(function(k) {
+    var tip = k.tooltip || '';
+    var liveDot = k.live
+      ? '<span class="live-dot" title="cotação ao vivo"></span>'
+      : '<span class="live-dot is-nolive" title="Sem cotação ao vivo — dado síncrono (BCB/fechamento)"></span>';
+    h += '<div class="kpi-card home-macro-cell"' +
+      (tip ? ' title="' + valEsc(tip) + '"' : '') + '>' +
+      '<div class="kpi-label">' + liveDot +
+        '<span class="kpi-label-txt">' + valEsc(k.label) + '</span>' +
+        (tip ? ' <span class="val-info">ⓘ</span>' : '') + '</div>' +
+      '<div class="kpi-value">' + valChipHtml(k.chip, k.value) +
+      (k.delta && k.delta.text
+        ? ' <span class="kpi-delta ' +
+          (k.delta.dir === 1 ? 'val-pos'
+            : (k.delta.dir === -1 ? 'val-neg' : 'val-zero')) + '" ' +
+          'title="vs mês anterior">' + valEsc(String(k.delta.text)) + '</span>'
+        : '') +
+      '</div></div>';
+  });
+  return h + '</div></div>';
+}
+
 // [v2.1.0] THE GRID'S ALERT CARD — mistral's ⚠️ DARF card (the fourth
 // widget family): the ranking card's own shape, one compact line per
 // open DARF (flag · código · valor · vencimento · usuário), the whole
@@ -15476,11 +15519,13 @@ function homePortCard(card, width) {
   return h;
 }
 
-// the 💼 body — the account select + the 2-column × 3-line KPI grid
-// (the select line + the grid's 3 lines = the user's "2 col, 4 lines"
-// fit); each cell reads label → value with the item's own due_br as
-// the tooltip (the user's ask: "instead of text after value, just
-// use it as tooltip").
+// the 💼 body — the account select + THE THREE METRIC GROUPS
+// (the user's v2.2.1.15 ask): 💼 Patrimônio and 💰 Caixa as the hero
+// pair on top (each its own icon + label + the big value), 📈 Resultados
+// as its own titled section under them (the four result cells —
+// dia · mês · ano · total — in the 2-column grid). Each cell keeps
+// the item's own due_br as the tooltip (the user's earlier ask:
+// "instead of text after value, just use it as tooltip").
 function homePortRenderBody(cardData) {
   var body = document.getElementById('home-port-body');
   if (!body) return;
@@ -15513,20 +15558,46 @@ function homePortRenderBody(cardData) {
     _hsWirePortBody(cardData);
     return;
   }
-  h += '<div class="home-port-grid">' + items.map(function(it) {
-    var v = valEsc(it.value_br || '—');
-    if (it.signed && it.value_br) {
-      v = '<span class="' + (String(it.value_br).charAt(0) === '+'
-        ? 'val-pos' : (String(it.value_br).charAt(0) === '−'
-        ? 'val-neg' : 'val-zero')) + '">' + v + '</span>';
-    }
-    var tip = (it.code || '') + ': ' + (it.value_br || '—') +
+  // [v2.2.1.15] THE THREE GROUPS — the hero pair (Patrimônio + Caixa)
+  // rides the payload's own code names; the four Resultado cells own
+  // their section. Anything unrecognized flows the classic grid (a
+  // future server field never breaks the card).
+  var byCode = {};
+  items.forEach(function(it) { byCode[it.code] = it; });
+  var heroes = [byCode['Patrimônio'], byCode['Caixa disponível']]
+    .filter(function(x) { return !!x; });
+  var results = items.filter(function(it) {
+    return it.code !== 'Patrimônio' && it.code !== 'Caixa disponível';
+  });
+  var _tip = function(it) {
+    return (it.code || '') + ': ' + (it.value_br || '—') +
       (it.due_br ? ' · ' + it.due_br : '');
-    return '<div class="home-port-cell" title="' + valEsc(tip) + '">' +
-      '<span class="home-port-lbl">' + (it.flag || '') + ' ' +
-      valEsc(it.code || '') + '</span>' +
-      '<span class="home-port-val">' + v + '</span></div>';
-  }).join('') + '</div>';
+  };
+  if (heroes.length) {
+    h += '<div class="home-port-hero-row">' + heroes.map(function(it) {
+      return '<div class="home-port-hero" title="' + valEsc(_tip(it)) + '">' +
+        '<span class="home-port-hero-lbl">' + (it.flag || '') + ' ' +
+        valEsc(it.code || '') + '</span>' +
+        '<span class="home-port-hero-val">' +
+        valEsc(it.value_br || '—') + '</span></div>';
+    }).join('') + '</div>';
+  }
+  if (results.length) {
+    h += '<div class="home-port-sec-title">' +
+      '<span>📈 Resultados</span></div>' +
+      '<div class="home-port-grid">' + results.map(function(it) {
+        var v = valEsc(it.value_br || '—');
+        if (it.signed && it.value_br) {
+          v = '<span class="' + (String(it.value_br).charAt(0) === '+'
+            ? 'val-pos' : (String(it.value_br).charAt(0) === '−'
+            ? 'val-neg' : 'val-zero')) + '">' + v + '</span>';
+        }
+        return '<div class="home-port-cell" title="' + valEsc(_tip(it)) + '">' +
+          '<span class="home-port-lbl">' + (it.flag || '') + ' ' +
+          valEsc(it.code || '') + '</span>' +
+          '<span class="home-port-val">' + v + '</span></div>';
+      }).join('') + '</div>';
+  }
   body.innerHTML = h;
   _hsWirePortBody(cardData);
 }
@@ -15783,17 +15854,25 @@ function renderHome(grid, data) {
     var box = document.getElementById('home-digest');
     if (!box) return;
     var d = data.digest;
-    if (!d || !d.groups || !d.groups.length) {
+    // [v2.2.1.15] openai 4 — THE DEGRADED DIGEST'S OWN NOTE: the
+    // held-tickers read failed but the box's own groups (the movers,
+    // the DPA grid) may still answer — the payload carries the
+    // degraded_book flag and the box paints "resumo parcial" + its
+    // why, never the clean-looking empty book it used to (an empty
+    // box over a FAILED read read like "nothing happened today").
+    var degraded = !!(d && d.degraded_book);
+    if ((!d || !d.groups || !d.groups.length) && !degraded) {
       box.hidden = true; box.innerHTML = '';
       return;
     }
-    var since = d.since && d.since.length >= 10
+    var since = d && d.since && d.since.length >= 10
       ? ' · desde ' + valEsc(d.since.slice(8, 10) + '/' + d.since.slice(5, 7) + '/' + d.since.slice(0, 4))
-      : (d.first ? ' · primeira visita' : '');
+      : (d && d.first ? ' · primeira visita' : '');
     var dgIcon = (window._pnlIcons && window._pnlIcons.digest) || '🕰️';
     var h = '<div class="home-digest-head"><span class="home-digest-title">' +
-      dgIcon + ' O que mudou' + since + '</span></div><div class="home-digest-body">';
-    d.groups.forEach(function(g) {
+      dgIcon + ' O que mudou' + (degraded ? ' · resumo parcial' : '') +
+      since + '</span></div><div class="home-digest-body">';
+    (d && d.groups || []).forEach(function(g) {
       h += '<div class="home-digest-group">' +
         '<span class="home-digest-group-flag">' + valEsc(g.flag || '') + '</span>' +
         '<span class="home-digest-group-title">' + valEsc(g.title || '') +
@@ -15831,6 +15910,13 @@ function renderHome(grid, data) {
             '</span>';
         }).join('') + '</span></div>';
     });
+    if (degraded) {
+      h += '<div class="home-digest-group"><span class="home-digest-group-flag">⚠️</span>' +
+        '<span class="home-digest-group-title">Resumo parcial</span>' +
+        '<span class="home-digest-group-note"> — a leitura da carteira falhou; ' +
+        'proventos anunciados e cortes de dividendos podem estar faltando ' +
+        '(recarregue para tentar de novo)</span></div>';
+    }
     h += '</div>';
     box.hidden = false;
     box.innerHTML = h;
@@ -15845,9 +15931,51 @@ function renderHome(grid, data) {
   }
   var notesEl = document.getElementById('home-notes');
   if (notesEl) notesEl.innerHTML = notes;
+  // [v2.2.1.15] THE MACRO COMPOSITE — every macro entry but the
+  // FIRST gets the client-only _mc flag: it renders nothing (its KPI
+  // cell lives INSIDE the composite card) and the packer skips it (no
+  // phantom occupancy, no holes in the grid). The flag never persists
+  // — the server's layout validator rebuilds the fixed field set, and
+  // the drag-commit PUT strips it client-side too (belt + suspenders).
+  var _macroFirst = null;
+  layout.forEach(function(e) {
+    if (e && String(e.id || '').indexOf('macro:') === 0) {
+      if (!_macroFirst) { _macroFirst = e; return; }
+      e._mc = true;
+    }
+  });
   layout.forEach(function(e) {
     var m = byId[e.id];
-    if (m.w === 'macro') html += homeMacroCard(m.d, e.width);
+    if (m.w === 'macro') {
+      // [v2.2.1.15] ONE composite card — the first macro entry renders
+      // it with EVERY enabled KPI inside; the flagged children render
+      // nothing (their cells are inside the card).
+      // THE FIRST-SIZE MIGRATION (one-time, the Focus-split precedent):
+      // the saved width/height were PER-KPI defaults (small × 1) that
+      // described N separate cards — not the ONE composite that
+      // replaced them. On the composite's first render the owner entry
+      // grows to a shape that HOLDS its grid (the height capped at the
+      // system's 9-unit limit; small bumps to medium so the 2–3 column
+      // ask reads), the client-only _mcFit marker makes it ONE-TIME (a
+      // later manual resize always wins — never re-grown), and the
+      // next commit persists the grown size.
+      if (e === _macroFirst && !_macroFirst._mc) {
+        if (!e._mcFit) {
+          e._mcFit = true;
+          var _cells = (data.kpis || []).length || 1;
+          var _w = e.width || 'small';
+          var _innerCols = _w === 'small' ? 2
+            : (_w === 'medium' ? 3
+            : (_w === 'full' ? 6 : 5));
+          var _rows = Math.max(1, Math.ceil(_cells / _innerCols));
+          var _fit = Math.min(9,
+            Math.round(((0.55 * _rows) + 1.5) * 2) / 2);
+          if (!(e.height > 1) || e.height < _fit) e.height = _fit;
+          if (e.width === 'small') e.width = 'medium';
+        }
+        html += homeMacroCompositeCard(data.kpis || [], e.width, e);
+      }
+    }
     else if (m.w === 'ticker') html += homeTickerCard(m.d, e.width);
     // [v2.1.5 · F4] the ENTRY rides the ranking call (its opts.rows
     // slices the list — see homeCard).
@@ -16033,6 +16161,11 @@ function packPainelLayout(entries, cols, keepPositions) {
   entries = (entries || []).map(function(e) {
     return Object.assign({}, e);
   });
+  // [v2.2.1.15] THE MACRO COMPOSITE'S CHILDREN never pack — their
+  // cells render INSIDE the one composite card (no phantom occupancy,
+  // no holes in the grid where a child "sits" invisibly). The flag
+  // is client-only (set in renderHome; stripped from every save).
+  entries = entries.filter(function(e) { return !e._mc; });
   cols = Math.max(2, parseInt(cols, 10) || 8);
   var occ = {};                       // row -> {col: true}
   function free(row, col, span, rspan) {
@@ -16383,6 +16516,16 @@ function painelDragCommit() {
       if (el) grid2.appendChild(el);
     });
   }
+  // [v2.2.1.15] the PUT body never ships the composite's client-only
+  // _mc flag (the children are real layout entries — their positions
+  // are just advisory now; the server's validator rebuilds the fixed
+  // field set anyway — this is the belt under that suspenders).
+  var body = layout.map(function(e) {
+    if (!e._mc) return e;
+    var c = {};
+    for (var k in e) { if (k !== '_mc' && k !== '_mcFit') c[k] = e[k]; }
+    return c;
+  });
   fetch('/api/webui/settings', {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
@@ -16392,14 +16535,14 @@ function painelDragCommit() {
     // delete painel.layout = reset to what you SEE, never to a
     // months-old order.
     body: JSON.stringify({
-      'painel.layout': layout,
-      'home.kpis': layout.filter(function(e) {
+      'painel.layout': body,
+      'home.kpis': body.filter(function(e) {
         return e.id.indexOf('macro:') === 0;
       }).map(function(e) { return e.id.slice(6); }),
-      'home.ticker_kpis': layout.filter(function(e) {
+      'home.ticker_kpis': body.filter(function(e) {
         return e.id.indexOf('ticker:') === 0;
       }).map(function(e) { return e.id.slice(7); }),
-      'home.cards': layout.filter(function(e) {
+      'home.cards': body.filter(function(e) {
         return e.id.indexOf('ranking:') === 0;
       }).map(function(e) { return e.id.slice(8); }),
     })
@@ -17061,6 +17204,29 @@ var PageGrids = (function() {
     return out;
   }
 
+  // [v2.2.1.15] U5 — THE PLACEMENT WRITEBACK (the KPI grid's own
+  // position-save bug, caught live on the macro overview): the
+  // packer's placements (pass-1 keeps AND pass-2 flows) lived only
+  // in the DOM — a commit wrote the raw entries whose UNTOUCHED
+  // cards carried no coordinates, so they saved as "never placed"
+  // (the −1 sentinel) and the next pack re-flowed them around the
+  // moved card: the neighbors slid right and the arrangement the
+  // user built never stuck (every reload re-told a different story).
+  // The commit now writes the packer's OWN placement back into every
+  // entry: what the screen shows is what persists, and pass-1 keeps
+  // every card where it visually sits.
+  function packInto(entries, cols) {
+    var visible = entries.filter(function(e) { return !e.hidden; });
+    var placed = pack(visible, cols);
+    var by = {};
+    placed.forEach(function(p) { by[p.id] = p; });
+    entries.forEach(function(e) {
+      var p = by[e.id];
+      if (p) { e.row = p.row; e.col = p.col; }
+    });
+    return entries;
+  }
+
   // A view's entries: the LIVE gesture preview (dragover/resize — a
   // copy, never the saved objects), else saved (ids still alive,
   // `hidden` preserved) + never-seen cards appended visible with their
@@ -17367,6 +17533,14 @@ var PageGrids = (function() {
       }
       return;
     }
+    // [v2.2.1.15] U5 — the placement writeback rides EVERY commit
+    // (drop · resize · hide · the manager's edits): the live grid's
+    // own column count packs the arrangement ONCE and the placements
+    // persist into the saved entries — never the raw "never placed"
+    // coordinates that re-flowed the neighbors on the next visit.
+    var grid = document.querySelector(
+      '.pg-grid[data-pg-key="' + key + '"]');
+    if (grid) packInto(entries, grid._pgCols || 6);
     _layouts[key] = entries;
     scheduleSave();
   }
@@ -21792,65 +21966,12 @@ function initCarteiraPage() {
       });
   }
 
-  // [v2.2.1.5] THE CASH-BALANCE SPARKLINE (the roadmap's item — "the
-  // ledger walk already produces every balance point — a small inline
-  // sparkline renders it. Result: the cash trajectory reads at a
-  // glance, no scroll needed"): the ledger's running saldo (newest
-  // first) reversed to chronological, one SVG polyline + area — min ·
-  // max · the current saldo labeled, the zero line dashed when the
-  // range crosses it. No canvas, no Chart lifecycle — pure markup.
-  function caixaSparklineHtml(ledger) {
-    var pts = [];
-    for (var i = (ledger || []).length - 1; i >= 0; i--) {
-      var b = ledger[i] && ledger[i].balance;
-      if (typeof b === 'number' && isFinite(b)) pts.push(b);
-    }
-    if (pts.length < 2) return '';
-    var W = 600, H = 56, PAD = 4;
-    var mn = Math.min.apply(null, pts), mx = Math.max.apply(null, pts);
-    // [v2.2.1.6] openai 4 — THE REPORTED MAX IS THE REAL ONE: the
-    // scale widens by +1 on a CONSTANT walk (a division-by-zero guard)
-    // but the labels/aria read the walk's own max — a constant R$ 0
-    // balance answered "máx R$ 1,00" before.
-    var actualMax = mx;
-    if (mx === mn) mx = mn + 1;
-    var zeroY = null;
-    if (mn < 0 && mx > 0) {
-      zeroY = PAD + (mx / (mx - mn)) * (H - 2 * PAD);
-    }
-    var xy = pts.map(function(v, i) {
-      var x = PAD + (i / (pts.length - 1)) * (W - 2 * PAD);
-      var y = PAD + (mx - v) / (mx - mn) * (H - 2 * PAD);
-      return [x.toFixed(1), y.toFixed(1)];
-    });
-    var line = xy.map(function(p) { return p[0] + ',' + p[1]; }).join(' ');
-    var area = PAD + ',' + (H - PAD) + ' ' + line + ' ' + (W - PAD) + ',' + (H - PAD);
-    var last = pts[pts.length - 1];
-    var lastBrl = fmtBRL(last);
-    var svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" ' +
-      'role="img" aria-label="Trajetória do saldo de caixa — mínimo ' +
-      esc(fmtBRL(mn)) + ', máximo ' +
-      esc(fmtBRL(actualMax)) + ', atual ' +
-      esc(lastBrl) + '" style="width:100%;height:' + H + 'px;display:block;">' +
-      (zeroY !== null
-        ? '<line x1="0" x2="' + W + '" y1="' + zeroY.toFixed(1) + '" y2="' +
-          zeroY.toFixed(1) + '" stroke="currentColor" stroke-opacity="0.25" ' +
-          'stroke-dasharray="4 4" stroke-width="1"/>'
-        : '') +
-      '<polygon points="' + area + '" fill="#0d9488" fill-opacity="0.12"/>' +
-      '<polyline points="' + line + '" fill="none" stroke="#0d9486" ' +
-      'stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>' +
-      '</svg>';
-    return '<div class="reg-table cart-spark-card">' +
-      '<div class="reg-title">Trajetória do Saldo' +
-      ' <span class="val-info" title="Cada ponto é o saldo consolidado depois de cada linha do 📖 Livro de caixa — aportes, retiradas, aportes implícitos, proventos, compras e vendas. A linha tracejada é o zero.">ⓘ</span></div>' +
-      svg +
-      '<div class="cart-spark-meta"><span class="muted">mín ' +
-      esc(fmtBRL(mn)) + '</span>' +
-      '<span class="muted">máx ' + esc(fmtBRL(actualMax)) + '</span>' +
-      '<span style="font-weight:600;">atual ' + esc(lastBrl) + '</span></div>' +
-      '</div>';
-  }
+  // [v2.2.1.15] THE SALDO SPARKLINE RETIRED (the user's ask: the
+  // saldo-trajectory card left the Caixa tab — the 🔮 Projeção pane's
+  // own projected-balance line and the 💳 Movimentações table's own
+  // running numbers own the story now; the implicit drill-down
+  // below stays). The v2.2.1.5 sparkline builder function + its
+  // spark-card CSS rules left with the card.
 
   function renderCaixa(j) {
     var box = $(st.caixaBox || 'cart-caixa');
@@ -21894,13 +22015,8 @@ function initCarteiraPage() {
     var pane = $('cart-caixa-mov');
     if (!pane) return;
     var html = kpiCardsHtml('carteira:caixa', j.kpis);
-    // [v2.2.1.5] THE CASH-BALANCE SPARKLINE (the roadmap's item —
-    // "the ledger walk already produces every balance point — a small
-    // inline sparkline renders it"): the saldo trajectory at a
-    // glance, right above the movements table — min · max · the last
-    // balance labeled, one SVG line (no chart lifecycle to manage).
-    var _spark = caixaSparklineHtml(j.ledger || []);
-    if (_spark) html += _spark;
+    // [v2.2.1.15] the saldo sparkline card RETIRED (the user's ask —
+    // see the note above); the movements table owns the page.
     // Stash the rows for the edit modal (id → row).
     st.fundRows = {};
     (j.movements || []).forEach(function(m) { st.fundRows[m.id] = m; });
@@ -28875,11 +28991,20 @@ function initHomeManage(fromPanel) {
     // contract.
     window.__pnlPushUndo(st._lastSaved || st.layout);
     st._lastSaved = cloneLayout(st.layout);
+    // [v2.2.1.15] the _mc composite-children flag is CLIENT-ONLY — it
+    // never rides a save (the server's validator would strip it anyway;
+    // this keeps the PUT body honest at the source).
+    var _cleanLayout = st.layout.map(function(e) {
+      if (!e || !e._mc) return e;
+      var c = {};
+      for (var k in e) { if (k !== '_mc' && k !== '_mcFit') c[k] = e[k]; }
+      return c;
+    });
     fetch('/api/webui/settings', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        'painel.layout': st.layout,
+        'painel.layout': _cleanLayout,
         'home.watch_columns': st.watchCols,
         'home.kpis': st.kpiKeys,
         'home.ticker_kpis': st.kpis,
@@ -29070,6 +29195,10 @@ function initHomeManage(fromPanel) {
     // add — the Mercado families' new KPIs live there).
     // [v2.1.0] the section is the GRID's macro slice (the flat
     // layout's order); the size select rides every row.
+    // [v2.2.1.15] U7 — the hidden KPIs ride ORGANIZED BY CATEGORY
+    // (Juros · Inflação · Câmbio · Índices · Cripto · Commodities —
+    // the same families the Macro/Mercado pages speak), never the
+    // one long undifferentiated strip.
     var hiddenKpis = st.kpiCatalog
       .map(function(c) { return c.key; })
       .filter(function(k) { return st.kpiKeys.indexOf(k) < 0; });
@@ -29096,10 +29225,46 @@ function initHomeManage(fromPanel) {
       : '<p class="cart-muted">Nenhum KPI — o Painel abre direto nos cards ' +
         'de tickers.</p>';
     if (hiddenKpis.length) {
-      h += '<div class="hm-hidden-row"><span class="hm-hidden-title">Ocultos:</span>' +
-        hiddenKpis.map(function(k) {
-          return '<button class="cart-btn hm-enable" data-hm-showm="' + esc(k) +
-            '" title="Mostrar no Painel">+ ' + esc(kpiTitle(k)) + '</button>';
+      // [v2.2.1.15] U7 — the hidden KPIs BY CATEGORY: the keys ride
+      // the catalog's own order (first-appearance), every category a
+      // labeled row of its own (+ buttons unchanged — data-hm-showm).
+      var KPI_CATEGORY = {
+        selic_aa: 'Juros', selic_mercado_mes: 'Juros',
+        selic_mercado_12m: 'Juros', cdi_aa: 'Juros',
+        cdi_mercado_mes: 'Juros', cdi_mercado_12m: 'Juros',
+        meta_selic: 'Juros', meta_selic_mercado_mes: 'Juros',
+        meta_selic_mercado_12m: 'Juros', tr: 'Juros',
+        ipca_mes: 'Inflação', ipca_ano: 'Inflação', ipca_12m: 'Inflação',
+        igpm_mes: 'Inflação', igpm_ano: 'Inflação', igpm_12m: 'Inflação',
+        inpc_mes: 'Inflação', inpc_ano: 'Inflação', inpc_12m: 'Inflação',
+        poupanca_mes: 'Inflação', poupanca_ano: 'Inflação',
+        poupanca_12m: 'Inflação',
+        usd_brl: 'Câmbio', eur_brl: 'Câmbio',
+        ibov: 'Índices', sp500: 'Índices', nasdaq: 'Índices',
+        ndx: 'Índices',
+        btc: 'Cripto', eth: 'Cripto',
+        gold: 'Commodities', silver: 'Commodities',
+        brent: 'Commodities', dxy: 'Commodities'
+      };
+      var CAT_ICON = { 'Juros': '🏦', 'Inflação': '📈', 'Câmbio': '🌎',
+                       'Índices': '📊', 'Cripto': '🪙',
+                       'Commodities': '🛢️', 'Outros': '🧩' };
+      var catOrder = [];
+      var catKeys = {};
+      hiddenKpis.forEach(function(k) {
+        var c = KPI_CATEGORY[k] || 'Outros';
+        if (!catKeys[c]) { catKeys[c] = []; catOrder.push(c); }
+        catKeys[c].push(k);
+      });
+      h += '<div class="hm-hidden-block">' +
+        catOrder.map(function(c) {
+          return '<div class="hm-hidden-row"><span class="hm-hidden-title">' +
+            (CAT_ICON[c] || '') + ' ' + esc(c) + ':</span>' +
+            catKeys[c].map(function(k) {
+              return '<button class="cart-btn hm-enable" data-hm-showm="' +
+                esc(k) + '" title="Mostrar no Painel">+ ' +
+                esc(kpiTitle(k)) + '</button>';
+            }).join('') + '</div>';
         }).join('') + '</div>';
     }
     h += '</section>';
@@ -29299,7 +29464,9 @@ function initHomeManage(fromPanel) {
           'Próximos proventos, o 🧪 Simular (what-if), a 🔥 heatmap ' +
           'ano × mês e o 💼 resumo (patrimônio · resultado dia / mês / ' +
           'ano / total · caixa). Arraste no grid para onde fizer ' +
-          'sentido.'
+          'sentido. [v2.2.1.15] A seção mora dentro da aba ⭐ Carteiras ' +
+          '(a subaba própria 💼 foi fundida nela — o mesmo gerenciar, ' +
+          'uma porta só).'
       });
     }
     h += _hmFamilySec({
@@ -29428,9 +29595,15 @@ function initHomeManage(fromPanel) {
   var _HM_FAMILIES = [
     ['macro', 'KPIs macro'], ['kpis', 'KPIs tickers'],
     ['cards', 'Rankings'], ['stars', 'Carteiras'],
-    ['ports', 'Carteira'], ['alerts', 'Avisos'],
+    ['alerts', 'Avisos'],
     ['watch', 'Observados'],
     ['digest', 'Digest']];
+  // [v2.2.1.15] U8 — THE 💼 SUBTAB MERGED INTO ⭐ CARTEIRAS (the
+  // user's ask): the ports family is no longer its own chip — the
+  // 💼 Carteira manage section rides INSIDE the ⭐ Carteiras tab (the
+  // CSS shows both sections under data-subsec="stars"); the chip's
+  // own row left with the split. The icon vocabulary keeps 'ports'
+  // (the SECTION's header still reads its 💼).
   var _HM_ICON_DEFAULTS = { macro: '📈', ticker: '📊', ranking: '🃏',
                             star: '⭐', ports: '💼', alert: '⚠️',
                             watch: '🔎', digest: '🕰️' };
@@ -29441,15 +29614,19 @@ function initHomeManage(fromPanel) {
 
   function _paintTabs() {
     var fam = _panelSubsec;
+    // [v2.2.1.15] U8 — a stale pick (a family chip that no longer
+    // exists — the retired 'ports') falls back to the first family,
+    // never a blank body.
+    var _fams = _HM_FAMILIES.map(function(f) { return f[0]; });
+    if (_fams.indexOf(fam) < 0) fam = _panelSubsec = _fams[0];
     var html = _HM_FAMILIES.map(function(f) {
       var ic = f[0] === 'kpis' ? iconFor('ticker')
              : (f[0] === 'cards' ? iconFor('ranking')
              : (f[0] === 'stars' ? iconFor('star')
-             : (f[0] === 'ports' ? iconFor('ports')
              : (f[0] === 'alerts' ? iconFor('alert')
              : (f[0] === 'watch' ? iconFor('watch')
              : (f[0] === 'digest' ? iconFor('digest')
-             : iconFor('macro')))))));
+             : iconFor('macro'))))));
       return '<button type="button" class="sp-subsec' +
         (f[0] === fam ? ' is-active' : '') +
         '" data-hm-family="' + f[0] + '" title="' + esc(f[1]) +

@@ -811,7 +811,7 @@ options opening tabs" round):
      so the original class rule never matched and the footers never
      stuck). #}
   <!-- [v2.2.1.10] the load clock's own rules. -->
-  <link rel="stylesheet" href="/static/css/app.css?v=177">
+  <link rel="stylesheet" href="/static/css/app.css?v=179">
 </head>
 <body>
   <div class="app-shell">
@@ -851,13 +851,14 @@ options opening tabs" round):
            for the generated mark (webui/static/img/brafin-logo.png,
            the same green/rhombus/navy visual the app's own mark
            rode); the link keeps its aria-label, the img rides
-           aria-hidden (the link speaks for it). #}
+           aria-hidden (the link speaks for it).
+           [v2.2.1.15] THE 2× SLOT (the user's size ask) — 26 → 52px. #}
         <a class="topbar-brand" href="/webui"
            hx-get="/webui" hx-select="#content" hx-target="#content"
            hx-swap="outerHTML show:window:top" hx-push-url="true"
            title="BraFin — 🏠 Painel" aria-label="BraFin — voltar ao Painel">
           <img class="brand-logo brand-logo-img" src="/static/img/brafin-logo.png"
-               width="26" height="26" alt="" aria-hidden="true"
+               width="52" height="52" alt="" aria-hidden="true"
                loading="eager" decoding="async">
           <span class="brand-title">BraFin</span>
         </a>
@@ -1634,6 +1635,6 @@ options opening tabs" round):
   <!-- [v2.2.1.11] the global alerts sidebar module + the honest badge
        counts + the term fences + the load-clock cleanup + the
        Brasília month shade — one more bump. -->
-  <script src="/static/js/app.js?v=178"></script>
+  <script src="/static/js/app.js?v=180"></script>
 </body>
 </html>

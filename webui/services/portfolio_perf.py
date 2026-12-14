@@ -537,6 +537,17 @@ def cash_ledger(scope: str, offline: bool = False,
     # resolved; a transfer between accounts must be registered as
     # retirada + aporte (two explicit external movements).
     movs: list[tuple[str, float, str, str]] = []
+    # [v2.2.1.15] openai 3 — THE SETTLED/FUTURE SEAM: a movement dated
+    # AFTER today is a SCHEDULED movement — it stays in ``movements``
+    # (the funds table keeps showing it, the projection layer walks it)
+    # but it no longer touches today's reads: ``balance_today``, the
+    # per-account lanes and the totals only count what has SETTLED
+    # (date <= today). The old walk fed every movement through one
+    # chronological bag and read the FINAL balance as "today" — a
+    # deposit dated TOMORROW already showed in today's available cash,
+    # and a future withdrawal already drained it (the exact review
+    # scenario: the displayed number is available financial resources).
+    future_movs: list[tuple[str, float, str, str]] = []
     for f in funds:
         signed = f["amount"] if f.get("kind") == "deposit" else -f["amount"]
         movs.append((f["date"], signed, f["kind"],
@@ -597,8 +608,16 @@ def cash_ledger(scope: str, offline: bool = False,
     events: list[dict[str, Any]] = []
     _run = 0.0
     for d, amt, kind, acc_id in movs:
+        # [v2.2.1.15] openai 3 — settled gate: implicit fills, the
+        # totals and every TODAY-facing lane only book movements that
+        # have happened (d <= today). A future buy's shortfall is the
+        # PROJECTION layer's business — the walk no longer invents an
+        # implicit aporte in the future (a fabricated external flow
+        # that would ride the TWR's ext_by_date today).
+        settled = d <= today
         cash = acc_cash.get(acc_id, 0.0)
-        if amt < 0 and kind == "buy" and cash + amt < 0.0:
+        if settled and amt < 0 and kind == "buy" \
+                and cash + amt < 0.0:
             fill = -(cash + amt)
             implicit[d] = implicit.get(d, 0.0) + fill
             implicit_by_acc[f"{d}|{acc_id}"] = \
@@ -616,16 +635,19 @@ def cash_ledger(scope: str, offline: bool = False,
         events.append({"date": d, "kind": kind, "amount": round(amt, 2),
                        "account_id": acc_id,
                        "balance": round(_run, 2)})
-        if kind == "deposit":
-            totals["deposits"] += amt
-        elif kind == "withdraw":
-            totals["withdraws"] += -amt
-        elif kind == "dividend":
-            totals["dividends"] += amt
-        elif kind == "buy":
-            totals["buys"] += -amt
-        elif kind == "sell":
-            totals["sells"] += amt
+        if settled:
+            if kind == "deposit":
+                totals["deposits"] += amt
+            elif kind == "withdraw":
+                totals["withdraws"] += -amt
+            elif kind == "dividend":
+                totals["dividends"] += amt
+            elif kind == "buy":
+                totals["buys"] += -amt
+            elif kind == "sell":
+                totals["sells"] += amt
+        else:
+            future_movs.append((d, amt, kind, acc_id))
 
     # The consolidated balance curve: every movement date, the SUM of
     # every account's balance at that date (each account's balance is
@@ -641,7 +663,6 @@ def cash_ledger(scope: str, offline: bool = False,
         i = _bisect_right_str(list(dates), when)
         return vals[i - 1] if i > 0 else 0.0
 
-    cash = sum(acc_cash.values())
     all_dates = sorted({d for pts in acc_points.values() for d, _ in pts})
     balance_points = [(d, round(math.fsum(_acc_balance_at(a, d)
                                           for a in acc_cash), 2))
@@ -654,29 +675,39 @@ def cash_ledger(scope: str, offline: bool = False,
         i = _bisect_right_str(balance_dates, when)
         return balance_vals[i - 1] if i > 0 else 0.0
 
+    # [v2.2.1.15] openai 3 — TODAY'S OWN READ rides the curve's own
+    # "as of" semantics (bisect on the merged timeline): every future
+    # movement extends the curve past today, but the balance AT today
+    # stops at the last point on or before it — the settled truth, per
+    # account and consolidated, never the final-walk sum a future
+    # aporte used to inflate (openai's review: a deposit dated TOMORROW
+    # used to show in today's available cash; a future withdrawal used
+    # to drain it).
+    balance_today = round(balance_at(today), 2)
+    accounts_today = {aid: round(_acc_balance_at(aid, today), 2)
+                      for aid in sorted(acc_cash)}
+
     funds_out = sorted(funds, key=lambda f: f["date"], reverse=True)
     return {
         "ok": True,
         "movements": funds_out,
-        "balance_today": round(cash, 2),
+        "balance_today": balance_today,
         # [v2.1.14] PER-ACCOUNT BALANCES (the account-level cash
         # projection's starting lanes — roadmap "Account-level cash
-        # projection", the projection's omission #1): ``acc_cash`` is
-        # the per-account running balance the walk above already
-        # maintains, but the payload only ever shipped the consolidated
-        # sum — so cash_projection's 90-day walk started from ONE
-        # scalar and account A's cash silently funded account B's
-        # scheduled purchase. The projection now starts each account's
-        # walk from its OWN lane. Only accounts WITH movements get a
-        # key (a zero-activity account has no lane — the caller
-        # defaults it to 0.0); ``balance_today`` stays the
-        # consolidated sum for every existing consumer.
-        "accounts": {aid: round(v, 2) for aid, v in sorted(acc_cash.items())},
+        # projection", the projection's omission #1): the projection
+        # starts each account's walk from its OWN lane. Only accounts
+        # WITH movements get a key (a zero-activity account has no lane
+        # — the caller defaults it to 0.0).
+        # [v2.2.1.15] openai 3 — the lanes answer each account's
+        # SETTLED balance AT today (a scheduled aporte extends an
+        # account's curve past today without touching today's lane).
+        "accounts": accounts_today,
         # the same lanes' names, trivially from the same snapshot — so
         # consumers label per-account rows/lines without a second read.
         "account_names": {a["id"]: str(a.get("name") or a["id"])
                           for a in accounts},
         "balance_at": balance_at,
+        "future_movs": len(future_movs),
         "totals": {k: round(v, 2) for k, v in totals.items()},
         "implicit": {d: round(v, 2) for d, v in sorted(implicit.items())},
         # [v2.0.11] "date|account_id" → the implicit fill per lane.
@@ -851,42 +882,54 @@ def resumo_report(scope: str = "all") -> dict[str, Any]:
     month_close: dict[str, float] = {}
     year_close: dict[str, float] = {}
     month_session = ""          # the ONE baseline session (21 back)
+    year_gate = ""              # the ANO gate (Jan 1, Brasília's year)
     month_carried: list[str] = []   # papers reading an older close
     try:
         from data_sources.b3.cotahist.query_engine import (
-            daily_closes as _daily_closes,
+            closes_on_or_before as _closes_ob,
             recent_sessions as _recent_sessions,
         )
-        from datetime import timedelta as _td
-        today = date.today()
+        # [v2.2.1.15] openai 5 — the baseline's OWN day reads the
+        # Brasília clock (the seam _brazil_today() owns above): a UTC
+        # host at 22:00 answers TOMORROW's year gate — the year
+        # baseline would read one year forward of the real one.
+        today = _brazil_today()
         year_gate = f"{today.year}-01-01"
         cal = _recent_sessions(22)
-        res = _daily_closes(sorted(held),
-                            (today - _td(days=500)).isoformat())
-        if res.get("status") == "ok":
-            # the market calendar owns the baseline session — the
-            # 22nd-from-last date ANY security printed (the DB's own
-            # latest session, never today's clock).
-            if (cal or {}).get("status") == "ok":
-                dates = cal.get("sessions") or []
-                if len(dates) >= 22:
-                    month_session = str(dates[-22])
-            for tk, series in (res.get("symbols") or {}).items():
-                closes = sorted((series or {}).items())
-                if month_session:
-                    base = [c for c in closes if c[0] <= month_session]
-                    if base:
-                        month_close[str(tk)] = base[-1][1]
-                        if base[-1][0] < month_session:
-                            month_carried.append(str(tk))
-                # the year baseline — the last close BEFORE Jan 1
-                prev = [c for c in closes if c[0] < year_gate]
-                if prev:
-                    year_close[str(tk)] = prev[-1][1]
+        # the market calendar owns the baseline session — the
+        # 22nd-from-last date ANY security printed (the DB's own
+        # latest session, never today's clock).
+        if (cal or {}).get("status") == "ok":
+            dates = cal.get("sessions") or []
+            if len(dates) >= 22:
+                month_session = str(dates[-22])
+        # [v2.2.1.15] openai 2 — THE NO-CUTOFF BASELINE READ: each
+        # ticker's last close ON or BEFORE the session/gate answers
+        # straight from its own rows (closes_on_or_before) — the old
+        # today−500d series window silently dropped a paper whose last
+        # print was older than the window (a >500-day suspension lost
+        # its baseline close even though a valid one exists; "last
+        # close on or before" carried an arbitrary cutoff the contract
+        # never promised).
+        if month_session:
+            mres = _closes_ob(sorted(held), month_session)
+            if (mres or {}).get("status") == "ok":
+                for tk, row in (mres.get("symbols") or {}).items():
+                    month_close[str(tk)] = float(row.get("close"))
+                    if str(row.get("date") or "") < month_session:
+                        month_carried.append(str(tk))
+        # the year baseline — the last close BEFORE Jan 1 (each name's
+        # own year-end close, the v2.1.11 mistral 1 rule), read the
+        # same no-cutoff way.
+        yres = _closes_ob(sorted(held), f"{today.year - 1}-12-31")
+        if (yres or {}).get("status") == "ok":
+            for tk, row in (yres.get("symbols") or {}).items():
+                year_close[str(tk)] = float(row.get("close"))
     except Exception:
         month_close = {}
         year_close = {}
         month_session = ""
+        year_gate = ""
         month_carried = []
     value = day_res = month_res = year_res = total_res = 0.0
     complete = day_complete = month_complete = True
@@ -901,18 +944,30 @@ def resumo_report(scope: str = "all") -> dict[str, Any]:
             continue
         close = float(q["close"])
         value += close * qty
+        # [v2.2.1.15] openai 1 — THE QUOTE'S OWN SESSION: the current
+        # close must be NEWER than the baseline it answers. A quote
+        # whose refdate is ON or BEFORE the 21st-session-back close (or
+        # on/before the year gate) is a stale-price comparison dressed
+        # as a measured return — openai's scenario: the paper stopped
+        # printing inside the window, both reads name the SAME close,
+        # and the month answers a complete-looking "0,00" that is a
+        # stale-price zero, not a measured 21-session return. The gates
+        # read "—" instead.
+        qd = str(q.get("refdate") or "").strip()
         prev = q.get("prev_close")
         if prev is not None:
             day_res += (close - float(prev)) * qty
         else:
             day_complete = False
         m0 = month_close.get(tk)
-        if m0 is not None and m0 > 0:
+        if (m0 is not None and m0 > 0 and qd
+                and qd > month_session):
             month_res += (close - m0) * qty
         else:
             month_complete = False
         y0 = year_close.get(tk)
-        if y0 is not None and y0 > 0:
+        if (y0 is not None and y0 > 0 and qd
+                and qd >= year_gate):
             year_res += (close - y0) * qty
         else:
             year_complete = False
@@ -1971,6 +2026,12 @@ def performance_report(scope: str) -> dict[str, Any]:
     for d, v in ledger["implicit"].items():
         ext_by_date[d] = ext_by_date.get(d, 0.0) + v
     for f in ledger["movements"]:
+        # [v2.2.1.15] openai 3 — the TWR's external-flow chain stops at
+        # TODAY: a movement dated after today is a SCHEDULED flow (the
+        # projection layer's own walk), never an external flow a
+        # total-return measured TO today chains through.
+        if str(f.get("date") or "") > today:
+            continue
         signed = f["amount"] if f.get("kind") == "deposit" \
             else -f["amount"]
         ext_by_date[f["date"]] = ext_by_date.get(f["date"], 0.0) + signed

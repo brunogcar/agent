@@ -160,7 +160,11 @@ a:hover { text-decoration: underline; }
    user's mark is a transparent-canvas composition — never cropped)
    and the flag-green ring left with the generated mark it framed. */
 .topbar-brand .brand-logo-img {
-  width: 26px; height: 26px; flex-shrink: 0;
+  /* [v2.2.1.15] THE USER'S SIZE ASK — 2× the v2.2.1.14 slot (26 →
+     52px): the mark dominates the topbar the way the user wants it;
+     object-fit stays contain (the transparent-canvas composition is
+     never cropped). */
+  width: 52px; height: 52px; flex-shrink: 0;
   border-radius: 6px; object-fit: contain;
 }
 /* [v2.2.1.6] THE ☰ MENU DOOR — an emote + text button before the
@@ -965,6 +969,26 @@ a:hover { text-decoration: underline; }
   border-bottom: 1px solid var(--color-border);
 }
 .home-card-title { font-size: 13px; font-weight: 700; }
+/* [v2.2.1.15] THE MACRO COMPOSITE — the 📈 KPIs macro render as ONE
+   card: every enabled KPI rides its own cell inside (the classic
+   kpi-card cell — label + live dot + chip value + delta), flowing in
+   a 2–3 column grid (auto-fill over a 150px floor: a small card
+   answers 2 columns, a medium/large answers 3+). The composite owns
+   ONE grid identity (⠿ drag + ◢ resize; visibility is per KPI in
+   the ⚙️ Gerenciar Painel). */
+.home-macro-card { padding-bottom: var(--space-2); }
+/* the inner grid scrolls when the user resizes the card BELOW its
+   content (the ranking cards' own pattern — the manual resize is the
+   rule; the scroll keeps every cell reachable, never clipped). */
+.home-macro-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3) 0;
+  flex: 1 1 auto; min-height: 0; overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.home-macro-cell { padding: var(--space-2) var(--space-3); }
 .home-card-sub {
   font-size: 11px;
   color: var(--color-text-sec);
@@ -1868,13 +1892,10 @@ a.tab-btn, .subtab-nav a.subtab-btn {
 }
 /* [v2.2.1.5] THE CAIXA SPARKLINE + THE IMPLICIT DRILL-DOWN — the saldo
    trajectory card (SVG + the min/máx/atual meta row) and the
-   collapsible aportes-implícitos table under the movements. */
-.cart-spark-card { display: flex; flex-direction: column; gap: 6px; }
-.cart-spark-meta {
-  display: flex; justify-content: space-between; gap: var(--space-3);
-  font-size: 11px; font-family: var(--font-mono);
-  flex-wrap: wrap;
-}
+   collapsible aportes-implícitos table under the movements.
+   [v2.2.1.15] THE SPARKLINE RETIRED (the user's ask — the
+   saldo-trajectory card left the Caixa tab): the spark-card rules
+   above left with it; the implicit drill-down below stays. */
 .cart-implicit-details {
   margin-top: var(--space-3);
   border: 1px solid var(--color-border);
@@ -3424,7 +3445,10 @@ a.subtab-btn.active .tk-extra-count {
 #sp-manage-body[data-subsec="kpis"] .cart-manage-sec[data-hm-sec="kpis"],
 #sp-manage-body[data-subsec="cards"] .cart-manage-sec[data-hm-sec="cards"],
 #sp-manage-body[data-subsec="stars"] .cart-manage-sec[data-hm-sec="stars"],
-#sp-manage-body[data-subsec="ports"] .cart-manage-sec[data-hm-sec="ports"],
+/* [v2.2.1.15] U8 — the 💼 Carteira section rides INSIDE the
+   ⭐ Carteiras tab (the retired own subtab): the merged filter shows
+   both sections under data-subsec="stars". */
+#sp-manage-body[data-subsec="stars"] .cart-manage-sec[data-hm-sec="ports"],
 #sp-manage-body[data-subsec="alerts"] .cart-manage-sec[data-hm-sec="alerts"],
 #sp-manage-body[data-subsec="watch"] .cart-manage-sec[data-hm-sec="watch"],
 #sp-manage-body[data-subsec="digest"] .cart-manage-sec[data-hm-sec="digest"] {
@@ -3439,7 +3463,9 @@ a.subtab-btn.active .tk-extra-count {
 [data-hm-body][data-subsec="kpis"] .cart-manage-sec[data-hm-sec="kpis"],
 [data-hm-body][data-subsec="cards"] .cart-manage-sec[data-hm-sec="cards"],
 [data-hm-body][data-subsec="stars"] .cart-manage-sec[data-hm-sec="stars"],
-[data-hm-body][data-subsec="ports"] .cart-manage-sec[data-hm-sec="ports"],
+/* [v2.2.1.15] U8 — the merged ⭐ Carteiras tab carries the 💼 Carteira
+   section too (the retired own subtab). */
+[data-hm-body][data-subsec="stars"] .cart-manage-sec[data-hm-sec="ports"],
 [data-hm-body][data-subsec="alerts"] .cart-manage-sec[data-hm-sec="alerts"],
 [data-hm-body][data-subsec="watch"] .cart-manage-sec[data-hm-sec="watch"],
 [data-hm-body][data-subsec="digest"] .cart-manage-sec[data-hm-sec="digest"] {
@@ -5539,6 +5565,13 @@ button.cart-widget-link:hover { text-decoration: underline; }
 }
 .hm-hidden-title { font-size: 12px; color: var(--color-text-sec); }
 .hm-enable { font-size: 12px; padding: 4px 10px; }
+/* [v2.2.1.15] U7 — the hidden macro KPIs organized BY CATEGORY: the
+   block stacks one labeled row per family (Juros · Inflação · Câmbio ·
+   Índices · Cripto · Commodities) — the rows' own margin halves so
+   the group reads as one unit. */
+.hm-hidden-block { margin-top: var(--space-2); }
+.hm-hidden-block .hm-hidden-row { margin-top: var(--space-2); }
+.hm-hidden-block .hm-hidden-title { font-weight: 600; }
 
 /* [v2.1.5 · F3] The ⚙️ box's LAYOUT TOOLBAR — the four layout-level
    actions above the sections (♻️ reset to the seed · ↩️ one-level undo
@@ -6024,6 +6057,46 @@ ul.cart-manage-list > li.hm-dragging {
 .home-port-val {
   font-family: var(--font-mono); font-size: 13px; font-weight: 600;
   white-space: nowrap;
+}
+/* [v2.2.1.15] THE THREE METRIC GROUPS (the user's ask): the hero pair —
+   💼 Patrimônio | 💰 Caixa — two equal tiles with the big value, and
+   the 📈 Resultados section title above the four result cells. The
+   hero values read one notch larger than the result cells (the
+   "headline metrics" the user asked for). */
+.home-port-hero-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+.home-port-hero {
+  display: flex; flex-direction: column; gap: 2px; min-width: 0;
+  padding: var(--space-2);
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+.home-port-hero-lbl {
+  font-size: 11px; color: var(--color-text-sec);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.home-port-hero-val {
+  font-family: var(--font-mono); font-size: 15px; font-weight: 700;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.home-port-sec-title {
+  display: flex; align-items: center; gap: var(--space-2);
+  font-size: 11px; font-weight: 600; color: var(--color-text-sec);
+  margin: var(--space-1) 0;
+}
+.home-port-sec-title span {
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.home-port-sec-title::after {
+  content: ""; flex: 1; border-bottom: 1px dotted var(--color-border);
+}
+@container (max-width: 320px) {
+  .home-port-hero-row { grid-template-columns: minmax(0, 1fr); }
 }
 .home-sim-acc { flex: 1; min-width: 0; font-size: 12px; }
 /* [v2.2.1.7] the widget's results block rides closer under the strip:

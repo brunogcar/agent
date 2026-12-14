@@ -2428,8 +2428,20 @@ class TestTheV22112Round(unittest.TestCase):
                 self.assertIn(
                     'from webui.services.extra import _EXTRA_BUCKETS '
                     'as _buckets', self.TK)
+                # [v2.2.1.15] deepseek 3 — the ONE-SCAN form: the five
+                # buckets ride COUNT(DISTINCT CASE WHEN … THEN
+                # <COALESCE(char(1)) composite> END) over ONE
+                # instruments scan (the v2.2.1.14 scalar-subquery form
+                # scanned the table once per bucket — five passes on
+                # the first load after every sync; the COALESCE keeps
+                # the NULL-safe semantics, the memo the steady state).
                 self.assertIn(
-                    "(SELECT COUNT(*) FROM (SELECT DISTINCT ", self.TK)
+                    "COUNT(DISTINCT CASE WHEN ", self.TK)
+                self.assertIn(
+                    'f"COALESCE({c}, char(1))" for c in grp_cols', self.TK)
+                self.assertIn(
+                    '"SELECT " + ", ".join(exprs) + " FROM instruments",',
+                    self.TK)
                 # the empty-signature state memoizes too (deepseek 2 —
                 # a missing catalog never re-pays the failing pass)
                 self.assertIn(

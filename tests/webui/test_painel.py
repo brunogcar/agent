@@ -485,9 +485,9 @@ def test_kpis_setting_selects_and_orders(tmp_path, monkeypatch):
         # [v2.0.19] the ndx twin + the commodities/FX block follow
         "ibov", "sp500", "nasdaq", "ndx", "btc", "eth",
         "gold", "silver", "brent", "dxy"]
-    assert payload["kpi_catalog"][1]["title"] == "Selic mercado — mês"
-    assert payload["kpi_catalog"][11]["title"] == "IPCA — ano"
-    assert payload["kpi_catalog"][20]["title"] == "Poupança — ano"
+    assert payload["kpi_catalog"][1]["title"] == "Selic mercado (mês)"
+    assert payload["kpi_catalog"][11]["title"] == "IPCA (ano)"
+    assert payload["kpi_catalog"][20]["title"] == "Poupança (ano)"
     assert payload["kpi_catalog"][23]["title"] == "EUR/BRL (ptax)"
     assert payload["kpi_catalog"][24]["title"] == "IBOV"
     assert payload["kpi_catalog"][28]["title"] == "Bitcoin (US$)"
@@ -576,16 +576,16 @@ def test_mercado_juros_and_ano_kpis(tmp_path, monkeypatch):
     kpis, _, _fr, _live = HomeService()._kpis()
     by_label = {k["label"]: k for k in kpis}
     # the Juros mercado twins — the DDM monthly reads
-    assert by_label["Selic mercado — mês"]["value"] == "13,65%"
-    assert "Mercado → Juros" in by_label["Selic mercado — mês"]["tooltip"]
-    assert by_label["Selic mercado — 12m"]["value"] == "13,88%"
-    assert by_label["CDI mercado — mês"]["value"] == "13,59%"
-    assert by_label["Meta Selic mercado — mês"]["value"] == "14,25%"
+    assert by_label["Selic mercado (mês)"]["value"] == "13,65%"
+    assert "Mercado → Juros" in by_label["Selic mercado (mês)"]["tooltip"]
+    assert by_label["Selic mercado (12m)"]["value"] == "13,88%"
+    assert by_label["CDI mercado (mês)"]["value"] == "13,59%"
+    assert by_label["Meta Selic mercado (mês)"]["value"] == "14,25%"
     # the ano acumulados
-    assert by_label["IPCA — ano"]["value"] == "3,98%"
-    assert by_label["IGP-M — ano"]["value"] == "5,71%"
-    assert by_label["INPC — ano"]["value"] == "4,25%"
-    assert by_label["Poupança — ano"]["value"] == "5,50%"
+    assert by_label["IPCA (ano)"]["value"] == "3,98%"
+    assert by_label["IGP-M (ano)"]["value"] == "5,71%"
+    assert by_label["INPC (ano)"]["value"] == "4,25%"
+    assert by_label["Poupança (ano)"]["value"] == "5,50%"
 
 
 def test_mercado_kpis_degrade_naming_their_source(tmp_path, monkeypatch):
@@ -973,23 +973,23 @@ def test_macro_cards_wear_the_family_ladders(tmp_path, monkeypatch):
     by_label = {k["label"]: k for k in kpis}
 
     # the juros stance ladder — 13,65 reads "Muito elevada" (red)
-    assert by_label["Selic mercado — mês"]["chip"] == {
+    assert by_label["Selic mercado (mês)"]["chip"] == {
         "bg": "#F70D0D", "color": "#fff",
         "range": "X > 12,0 — Muito elevada"}
-    assert by_label["Selic mercado — 12m"]["chip"]["bg"] == "#F70D0D"
+    assert by_label["Selic mercado (12m)"]["chip"]["bg"] == "#F70D0D"
 
     # the inflation ladders — IPCA mocked via SGS: ipca_mes rides
     # _observations (not_synced) so it degrades; the ANO/12m cards read
     # the family engine (oct = 10 months deep)
-    assert by_label["IPCA — ano"]["chip"]["range"] == "3,0 < X ≤ 4,0 — Na meta"
+    assert by_label["IPCA (ano)"]["chip"]["range"] == "3,0 < X ≤ 4,0 — Na meta"
     assert by_label["IPCA (12m)"].get("chip") is None      # SGS down — no chip
-    assert by_label["INPC — ano"]["chip"]["bg"] == "#2E7D1E"  # 3,98 na 10-month edges
+    assert by_label["INPC (ano)"]["chip"]["bg"] == "#2E7D1E"  # 3,98 na 10-month edges
 
     # the poupança own scheme — 0,62 sage "Bom", 5,5 at 10 months sage
     assert by_label["Poupança (mês)"]["chip"] == {
         "bg": "#CDE7C9", "color": "#000",
         "range": "0,6 < X ≤ 0,7 — Bom"}
-    assert by_label["Poupança — ano"]["chip"]["range"] == \
+    assert by_label["Poupança (ano)"]["chip"]["range"] == \
         "5,417 < X ≤ 6,667 — Bom"
     assert by_label["Poupança (12m)"]["chip"]["bg"] == "#CDE7C9"
 

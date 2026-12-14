@@ -281,26 +281,26 @@ from data_sources.quotes.live import b3_quotes as _b3_live
 
 _KPI_CATALOG: tuple[tuple[str, str], ...] = (
     ("selic_aa", "Selic (a.a.)"),
-    ("selic_mercado_mes", "Selic mercado — mês"),
-    ("selic_mercado_12m", "Selic mercado — 12m"),
+    ("selic_mercado_mes", "Selic mercado (mês)"),
+    ("selic_mercado_12m", "Selic mercado (12m)"),
     ("cdi_aa", "CDI (a.a.)"),
-    ("cdi_mercado_mes", "CDI mercado — mês"),
-    ("cdi_mercado_12m", "CDI mercado — 12m"),
+    ("cdi_mercado_mes", "CDI mercado (mês)"),
+    ("cdi_mercado_12m", "CDI mercado (12m)"),
     ("meta_selic", "Meta Selic"),
-    ("meta_selic_mercado_mes", "Meta Selic mercado — mês"),
-    ("meta_selic_mercado_12m", "Meta Selic mercado — 12m"),
+    ("meta_selic_mercado_mes", "Meta Selic mercado (mês)"),
+    ("meta_selic_mercado_12m", "Meta Selic mercado (12m)"),
     ("tr", "TR"),
     ("ipca_mes", "IPCA (mês)"),
-    ("ipca_ano", "IPCA — ano"),
+    ("ipca_ano", "IPCA (ano)"),
     ("ipca_12m", "IPCA (12m)"),
     ("igpm_mes", "IGP-M (mês)"),
-    ("igpm_ano", "IGP-M — ano"),
+    ("igpm_ano", "IGP-M (ano)"),
     ("igpm_12m", "IGP-M (12m)"),
     ("inpc_mes", "INPC (mês)"),
-    ("inpc_ano", "INPC — ano"),
+    ("inpc_ano", "INPC (ano)"),
     ("inpc_12m", "INPC (12m)"),
     ("poupanca_mes", "Poupança (mês)"),
-    ("poupanca_ano", "Poupança — ano"),
+    ("poupanca_ano", "Poupança (ano)"),
     ("poupanca_12m", "Poupança (12m)"),
     ("usd_brl", "USD/BRL (ptax)"),
     # [v2.1.3] the euro twin (the user's ask: "as there is USD/BRL
@@ -1399,7 +1399,7 @@ class HomeService:
                 j = juros.get("selic") or {}
                 ok = j.get("status") == "ok"
                 v = j.get("month_value") if ok else None
-                kpis.append(_card("Selic mercado — mês", v,
+                kpis.append(_card("Selic mercado (mês)", v,
                     _JUROS_ERR if not ok else
                     (f"Taxa Selic mensal do mercado (DDM — juros) — a "
                      f"leitura de {_ym_label(j.get('ref_date'))} que a "
@@ -1411,7 +1411,7 @@ class HomeService:
                 j = juros.get("selic") or {}
                 ok = j.get("status") == "ok"
                 v = j.get("media_12m") if ok else None
-                kpis.append(_card("Selic mercado — 12m", v,
+                kpis.append(_card("Selic mercado (12m)", v,
                     _JUROS_ERR if not ok else
                     ("Média das taxas Selic dos últimos 12 meses "
                      "(DDM — juros) — o nível de juros que suaviza os "
@@ -1421,7 +1421,7 @@ class HomeService:
                 j = juros.get("cdi") or {}
                 ok = j.get("status") == "ok"
                 v = j.get("month_value") if ok else None
-                kpis.append(_card("CDI mercado — mês", v,
+                kpis.append(_card("CDI mercado (mês)", v,
                     _JUROS_ERR if not ok else
                     (f"CDI mensal do mercado interbancário (DDM — juros) "
                      f"— leitura de {_ym_label(j.get('ref_date'))}; a "
@@ -1432,7 +1432,7 @@ class HomeService:
                 j = juros.get("cdi") or {}
                 ok = j.get("status") == "ok"
                 v = j.get("media_12m") if ok else None
-                kpis.append(_card("CDI mercado — 12m", v,
+                kpis.append(_card("CDI mercado (12m)", v,
                     _JUROS_ERR if not ok else
                     ("Média do CDI dos últimos 12 meses (DDM — juros)."),
                     None if v is None else _macro_chip(_juros_color(v))))
@@ -1440,7 +1440,7 @@ class HomeService:
                 j = juros.get("meta_selic") or {}
                 ok = j.get("status") == "ok"
                 v = j.get("month_value") if ok else None
-                kpis.append(_card("Meta Selic mercado — mês", v,
+                kpis.append(_card("Meta Selic mercado (mês)", v,
                     _JUROS_ERR if not ok else
                     (f"Meta Selic mensal do Copom (DDM — juros) — leitura "
                      f"de {_ym_label(j.get('ref_date'))}; a média no ano: "
@@ -1451,7 +1451,7 @@ class HomeService:
                 j = juros.get("meta_selic") or {}
                 ok = j.get("status") == "ok"
                 v = j.get("media_12m") if ok else None
-                kpis.append(_card("Meta Selic mercado — 12m", v,
+                kpis.append(_card("Meta Selic mercado (12m)", v,
                     _JUROS_ERR if not ok else
                     ("Média da Meta Selic dos últimos 12 meses (DDM — "
                      "juros)."),
@@ -1521,14 +1521,14 @@ class HomeService:
                     None if v is None else _macro_chip(_imes_color(v)),
                     delta=_delta(v, _prev_monthly(monthly.get("ipca") or []))))
             elif k == "ipca_ano":
-                # [v1.28.3] The Inflação page's "IPCA — ano" — the
+                # [v1.28.3] The Inflação page's "IPCA (ano)" — the
                 # year-to-date acumulado from the SAME ddm-inflation
                 # read that page shows (the SGS series the (mês)/(12m)
                 # cards read carries no year acumulado).
                 i = infl.get("ipca") or {}
                 ok = i.get("status") == "ok"
                 v = i.get("year_acumulado") if ok else None
-                kpis.append(_card("IPCA — ano", v,
+                kpis.append(_card("IPCA (ano)", v,
                     _INFL_ERR if not ok else
                     (f"IPCA acumulado no ano — variação de jan a "
                      f"{_ym_label(i.get('ref_date'))} (IBGE — a mesma "
@@ -1557,7 +1557,7 @@ class HomeService:
                 i = infl.get("igpm") or {}
                 ok = i.get("status") == "ok"
                 v = i.get("year_acumulado") if ok else None
-                kpis.append(_card("IGP-M — ano", v,
+                kpis.append(_card("IGP-M (ano)", v,
                     _INFL_ERR if not ok else
                     (f"IGP-M acumulado no ano — variação de jan a "
                      f"{_ym_label(i.get('ref_date'))} (FGV — o índice "
@@ -1590,7 +1590,7 @@ class HomeService:
                 i = infl.get("inpc") or {}
                 ok = i.get("status") == "ok"
                 v = i.get("year_acumulado") if ok else None
-                kpis.append(_card("INPC — ano", v,
+                kpis.append(_card("INPC (ano)", v,
                     _INFL_ERR if not ok else
                     (f"INPC acumulado no ano — variação de jan a "
                      f"{_ym_label(i.get('ref_date'))} (IBGE)."),
@@ -1619,12 +1619,12 @@ class HomeService:
                     None if v is None else _macro_chip(_pmes_color(v)),
                     delta=_delta(v, _prev_ddm("poupanca"))))
             elif k == "poupanca_ano":
-                # [v1.28.3] "Poupança — ano" — the year-to-date
+                # [v1.28.3] "Poupança (ano)" — the year-to-date
                 # acumulado_no_ano from ddm-poupanca (the Poupança
                 # page's own reading).
                 ok = poup is not None and poup.get("status") == "ok"
                 v = poup.get("acumulado_no_ano") if ok else None
-                kpis.append(_card("Poupança — ano", v,
+                kpis.append(_card("Poupança (ano)", v,
                     _POUP_ERR if not ok else
                     (f"Rendimento da caderneta acumulado de jan a "
                      f"{_ym_label(poup.get('ref_date'))} — o que a "
@@ -4400,10 +4400,18 @@ class HomeService:
         # 🕰️ digest box is the informational summary: its own degrade
         # never takes the whole Painel payload down; the CARD family
         # carries the honest failure state instead).
+        # [v2.2.1.15] openai 4 / deepseek 4 — but a silent empty-set
+        # degrade is NOT honest: the digest read like an empty book
+        # (no proventos, no dividend cuts — an apparently normal box)
+        # while the six cards beside it failed loudly. The payload now
+        # carries the degraded flag and the box paints its partial
+        # note — "Resumo parcial" — instead of a clean-looking lie.
+        held_failed = False
         try:
             held = HomeService._held_tickers()
         except Exception:
             held = set()
+            held_failed = True
         if held and since:
             # 1) proventos ANNOUNCED for held tickers since the stamp
             ann: list[dict[str, Any]] = []
@@ -4576,6 +4584,11 @@ class HomeService:
 
         out: dict[str, Any] = {"since": stamp, "generated": now_iso,
                               "groups": groups}
+        # [v2.2.1.15] openai 4 — the degraded digest reads its note
+        # (the held-tickers read failed; what follows is what the box
+        # COULD read on its own — never a clean-looking empty book).
+        if held_failed:
+            out["degraded_book"] = True
         if first:
             out["first"] = True
         try:

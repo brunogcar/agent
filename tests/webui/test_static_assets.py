@@ -220,8 +220,8 @@ def test_css_and_asset_versions():
     # SIM-FIX + TERMO/AFTER-HOURS + INDICATOR-GROUPS round.
     # [v2.2.1.8] v=169 (JS) · v=172 (CSS) — the TAB-BAR-RETIRE +
     # CART-PILL-UNIFY + SCOPED-RISCO round.
-    assert "app.js?v=178" in _BASE
-    assert "app.css?v=177" in _BASE
+    assert "app.js?v=180" in _BASE
+    assert "app.css?v=179" in _BASE
     assert "v1.28.4" in _BASE
 
 
@@ -255,6 +255,10 @@ def test_roadmap_honest_state():
                  "The Diário walk",
                  "DRIP"):
         assert item in _ROADMAP, f"{item} lost from the roadmap"
+    # [v2.2.1.15] the TRUE 21-MARKET-SESSION BASELINE left the roadmap
+    # (SHIPPED — v2.2.1.14 built the calendar; v2.2.1.15 closed the
+    # no-cutoff/stale-quote/Brasília edges); it lives in the CHANGELOG.
+    assert "True 21-market-session baseline" not in _ROADMAP
     # [v2.2.0.2] the seven registered items SHIPPED this round
     for gone in ("Thesis notes per position",
                  "B3 index exposure",
@@ -280,9 +284,11 @@ def test_roadmap_honest_state():
     # [v2.2.1.5] the two Caixa items SHIPPED (the implicit-fill
     # drill-down + the saldo sparkline — see the CHANGELOG): they left
     # the survive list and joined the shipped set.
+    # [v2.2.1.15] the True 21-market-session baseline SHIPPED
+    # (v2.2.1.14's calendar + v2.2.1.15's no-cutoff/stale-quote/
+    # Brasília edges) — it left the roadmap for the CHANGELOG.
     for item in ("Digest: event-ID tracking",
                  "Dividend payback",
-                 "True 21-market-session baseline",
                  "DPA-cut flag",
                  "IRPF export",
                  "Radar de resultados",
@@ -367,7 +373,7 @@ def test_css_vpill_shape_exists():
     assert ".v-pill-lg" in css
     base = (REPO / "webui" / "templates" / "base.html").read_text(encoding="utf-8")
     # [v2.2.1.2] the pins ride the CURRENT bumps (js v=163; css v=166)
-    assert "app.js?v=178" in base and "app.css?v=177" in base
+    assert "app.js?v=180" in base and "app.css?v=179" in base
     assert "v1.28.6" in base
 
 
@@ -762,7 +768,7 @@ def test_v2016_client_fixes_present():
     assert "/financeiro/red-flags" in tpl   # the href stays a deep link
     # (2) the current asset-version pins ([v2.2.1.5] — js v=166;
     # css v=169)
-    assert "app.js?v=178" in base and "app.css?v=177" in base
+    assert "app.js?v=180" in base and "app.css?v=179" in base
 
 def test_v2020_client_contracts_present():
     """[v2.0.20] The round's client contracts: (1) the ⭐ table's
@@ -1312,8 +1318,8 @@ def test_static_version_bumped():
     base = (TPL / "base.html").read_text(encoding="utf-8")
     # [v2.2.1.13] js v=177 / css v=176 (the SIGNED-BASIS + HONEST
     # WIDGETS + COPY-BUTTON round)
-    assert "app.css?v=177" in base
-    assert "app.js?v=178" in base
+    assert "app.css?v=179" in base
+    assert "app.js?v=180" in base
     assert "?v=102" not in base
 
 
@@ -1943,8 +1949,8 @@ def test_v220_the_cache_bust_bump():
     🧮 Termo + 🌙 After Hours subtabs, the indicator groups)."""
     base = _BASE
     # [v2.2.1.3] css rides v=167
-    assert 'app.css?v=177' in base
-    assert 'app.js?v=178' in base
+    assert 'app.css?v=179' in base
+    assert 'app.js?v=180' in base
 
 
 
@@ -3646,10 +3652,14 @@ class TestTheV2215Round:
     def test_the_caixa_audit_pair(self):
         """The roadmap's two Caixa items — the saldo sparkline above
         the movements table + the implicit-fill drill-down (date ×
-        account × value, one click deep)."""
-        assert "function caixaSparklineHtml(ledger) {" in self.JS
-        assert "cart-spark-card" in self.JS and "cart-spark-card" in self.CSS
-        assert "Trajetória do Saldo" in self.JS
+        account × value, one click deep).
+        [v2.2.1.15] THE SPARKLINE RETIRED (the user's ask: the
+        Trajetória do Saldo chart left the Caixa tab) — the pin now
+        asserts the retirement; the implicit drill-down stays."""
+        assert "function caixaSparklineHtml(ledger) {" not in self.JS
+        assert "cart-spark-card" not in self.JS
+        assert "cart-spark-card" not in self.CSS
+        assert "Trajetória do Saldo" not in self.JS
         assert "cart-implicit-details" in self.JS
         assert "implicit_rows" in self.JS
         perf = (REPO / "webui" / "services" / "portfolio_perf.py"
@@ -3726,10 +3736,14 @@ class TestTheV2216Round:
     def test_the_sparkline_reports_the_real_max(self):
         """openai 4 — the scale widens by +1 on a CONSTANT walk but
         the labels/aria read the walk's own max (a constant R$ 0
-        balance answered 'máx R$ 1,00' before)."""
-        assert "var actualMax = mx;" in self.JS
-        assert "esc(fmtBRL(actualMax)) + ', atual ' +" in self.JS
-        assert "máx ' + esc(fmtBRL(actualMax)) + '" in self.JS
+        balance answered 'máx R$ 1,00' before).
+        [v2.2.1.15] the sparkline card RETIRED with the round (the
+        user's ask — see test_the_caixa_audit_pair): the pin now
+        asserts the retirement; the real-max rule lived and died with
+        the card it corrected."""
+        assert "var actualMax = mx;" not in self.JS
+        assert "esc(fmtBRL(actualMax)) + ', atual ' +" not in self.JS
+        assert "máx ' + esc(fmtBRL(actualMax)) + '" not in self.JS
 
     def test_the_sim_visibility_predicate(self):
         """openai 5 — existence ≠ visibility: the home widget requires
@@ -4116,7 +4130,7 @@ class TestTheV22111Round:
         """The user's ask — the ⚠️ Alertas de preço tab rides every
         page's ⚙️ sidebar: the base template carries NO carteira gate
         on it and the JS version bumped (the module's own cache-bust)."""
-        assert 'app.js?v=178' in self.BASE
+        assert 'app.js?v=180' in self.BASE
         # the trio's top-level home + the panel bridge
         assert "function _alertsById(id) {" in self.JS
         assert "window.__cartAlertsRender = renderAlertsSection;" \
@@ -4147,13 +4161,20 @@ class TestTheV22112Round:
 
     def test_the_ports_family_subtab(self):
         """The user's ask: "create new subtab for ⭐Carteiras and change
-        icon to 💼 Carteira" — the manager's family strip carries the
+        icon to 💼 Carteira" — the manager's family strip carried the
         💼 Carteira tab (right after ⭐ Carteiras), the section builder
         renders the two families off ONE flat st.alerts, and the CSS
-        chip filter owns the ports family."""
-        assert "['ports', 'Carteira']" in self.JS
+        chip filter owns the ports family.
+        [v2.2.1.15] U8 — THE SUBTAB MERGED INTO ⭐ CARTEIRAS (the
+        user's ask): the 💼 chip retired (the strip reads stars →
+        alerts directly); the ports SECTION stays (its 💼 header +
+        builder + the flat st.alerts contract below), rendered INSIDE
+        the ⭐ Carteiras tab (the CSS shows both sections under
+        data-subsec="stars"). A stale 'ports' pick falls back to the
+        first family — never a blank body."""
+        assert "['ports', 'Carteira']" not in self.JS
+        assert "f[0] === 'ports' ? iconFor('ports')" not in self.JS
         assert "ports: '💼'" in self.JS
-        assert "f[0] === 'ports' ? iconFor('ports')" in self.JS
         assert "var _hmFamilySec = function(opts)" in self.JS
         assert "fam: 'ports', icon: '💼', label: 'Carteira'" in self.JS
         assert "fam: 'alerts', icon: iconFor('alert')" in self.JS
@@ -4168,10 +4189,14 @@ class TestTheV22112Round:
         assert "cartCatalog: []" in self.JS
         assert "st.cartCatalog = d.cart_catalog || [];" in self.JS
         assert "window._homeData.cart_catalog" in self.JS
-        # the CSS chip filter
-        assert '[data-hm-body][data-subsec="ports"] ' \
+        # the merged CSS chip filter — BOTH sections under "stars"
+        assert '[data-hm-body][data-subsec="stars"] ' \
+               '.cart-manage-sec[data-hm-sec="stars"]' in self.CSS
+        assert '[data-hm-body][data-subsec="stars"] ' \
                '.cart-manage-sec[data-hm-sec="ports"]' in self.CSS
-        assert '#sp-manage-body[data-subsec="ports"] ' \
+        assert 'if (_fams.indexOf(fam) < 0) fam = _panelSubsec = ' \
+               '_fams[0];' in self.JS
+        assert '#sp-manage-body[data-subsec="stars"] ' \
                '.cart-manage-sec[data-hm-sec="ports"]' in self.CSS
 
     def test_the_port_widget_renderer(self):
@@ -4255,8 +4280,8 @@ class TestTheV22112Round:
         assert "window.__cartRefreshState = null;" in self.JS
 
     def test_the_versions_bumped(self):
-        assert "app.js?v=178" in self.BASE
-        assert "app.css?v=177" in self.BASE
+        assert "app.js?v=180" in self.BASE
+        assert "app.css?v=179" in self.BASE
 
     def test_the_boot_normalizes_the_persisted_scope_first(self):
         """[v2.2.1.14] openai 1 (on v2.2.1.13) — the boot path re-read a
@@ -4301,3 +4326,136 @@ class TestTheV22112Round:
         i_row = self.JS.index("'<span class=\"alert-code\">'")
         assert "it.flag" not in self.JS[i_row - 400:i_row + 400]
 
+
+
+# ══════════════════════════════════════════════════════════════════════════
+# [v2.2.1.15] THE BASELINE-GATES + COMPOSITE + WRITEBACK ROUND — the seven
+# review fixes ride their own behavioral suites (test_carteira /
+# test_carteira_perf / test_extra_tab); these pins carry the round's
+# static surfaces: the macro composite, the resumo's three groups, the
+# placement writeback, the logo's 2× slot, the merged ⭐ tab, the hidden
+# KPIs by category and the digest's degraded note.
+# ══════════════════════════════════════════════════════════════════════════
+
+class TestTheV22115Round:
+    def setup_method(self):
+        self.JS = (REPO / "webui" / "static" / "js" / "app.js").read_text(
+            encoding="utf-8")
+        self.CSS = (REPO / "webui" / "static" / "css" / "app.css").read_text(
+            encoding="utf-8")
+        self.BASE = (REPO / "webui" / "templates" / "base.html").read_text(
+            encoding="utf-8")
+        self.HOME = (REPO / "webui" / "services" / "home.py").read_text(
+            encoding="utf-8")
+
+    def test_the_macro_composite_card(self):
+        """[v2.2.1.15] U4 — the 📈 KPIs macro render as ONE composite
+        card: the first macro layout entry owns the grid identity, the
+        other entries ride the client-only _mc flag (render nothing,
+        never pack), and the saves strip the flag (the server rebuilds
+        the fixed field set anyway — belt under suspenders)."""
+        assert "function homeMacroCompositeCard(kpis, width, entry)" \
+            in self.JS
+        assert 'data-painel-composite="macro"' in self.JS
+        assert ("html += homeMacroCompositeCard(data.kpis || [], "
+                "e.width, e);") in self.JS
+        # the children flag + the packer's skip
+        assert "e._mc = true;" in self.JS
+        assert "entries.filter(function(e) { return !e._mc; })" in self.JS
+        # the saves strip the client-only flags (_mc + the one-time
+        # fit marker)
+        assert ("for (var k in e) { if (k !== '_mc' && k !== '_mcFit') "
+                "c[k] = e[k]; }") in self.JS
+        # THE FIRST-SIZE MIGRATION — the saved per-KPI defaults (small
+        # × 1) described N separate cards, not the ONE composite: the
+        # owner entry grows ONCE to a shape that holds its grid (the
+        # height capped at the system's 9-unit limit, small → medium),
+        # the _mcFit marker makes it one-time, and the inner grid
+        # scrolls when the user resizes below the content.
+        assert "e._mcFit = true;" in self.JS
+        assert ("var _fit = Math.min(9,\n"
+                "            Math.round(((0.55 * _rows) + 1.5) * 2) / 2);") \
+            in self.JS
+        assert "if (e.width === 'small') e.width = 'medium';" in self.JS
+        assert "flex: 1 1 auto; min-height: 0; overflow-y: auto;" in self.CSS
+        assert "var _cleanLayout = st.layout.map(function(e)" in self.JS
+        # the composite's own chrome (drag + resize, no ✕ — the ⚙️ owns
+        # the per-KPI visibility)
+        i = self.JS.index("function homeMacroCompositeCard")
+        head = self.JS[i:i + 1400]
+        assert "painelDragHandle()" in head
+        assert "painelResizeHandle()" in head
+        assert "painelHideHandle()" not in head
+        # the 2–3 column grid
+        assert ".home-macro-grid" in self.CSS
+        assert "minmax(150px, 1fr)" in self.CSS
+
+    def test_the_resumo_three_metric_groups(self):
+        """[v2.2.1.15] U3 — the 💼 resumo card speaks its three metric
+        groups: 💼 Patrimônio and 💰 Caixa as the hero pair (the big
+        values), 📈 Resultados as the titled section with the four
+        result cells in the 2-column grid."""
+        assert "home-port-hero-row" in self.JS
+        assert "home-port-hero-lbl" in self.JS
+        assert "home-port-hero-val" in self.JS
+        assert "<span>📈 Resultados</span></div>" in self.JS
+        assert "home-port-sec-title" in self.CSS
+        assert ".home-port-hero {" in self.CSS
+        assert ".home-port-hero-row {" in self.CSS
+
+    def test_the_placement_writeback(self):
+        """[v2.2.1.15] U5 — THE KPI GRID POSITION SAVE BUG (caught live
+        on the macro overview): the packer's placements lived only in
+        the DOM, so a commit saved the UNTOUCHED cards with no
+        coordinates (the −1 "never placed" sentinel) and the next pack
+        re-flowed them around the moved card — the neighbors slid and
+        the arrangement never stuck. Every commit now writes the
+        packer's own placement back into the entries."""
+        assert "function packInto(entries, cols) {" in self.JS
+        assert "var placed = pack(visible, cols);" in self.JS
+        assert "if (p) { e.row = p.row; e.col = p.col; }" in self.JS
+        # the writeback rides setEntries' loaded branch (drop · resize
+        # · hide · the manager's edits — one door)
+        i = self.JS.index("function setEntries(key, entries, dirtyIds, whole)")
+        body = self.JS[i:i + 2200]
+        assert "packInto(entries, grid._pgCols || 6);" in body
+
+    def test_the_logo_double_slot(self):
+        """[v2.2.1.15] U1 — the BraFin logo rides 2× the v2.2.1.14 slot
+        (26 → 52px, the CSS AND the template's own width/height)."""
+        assert "width: 52px; height: 52px; flex-shrink: 0;" in self.CSS
+        assert 'width="52" height="52"' in self.BASE
+        assert 'width="26"' not in self.BASE
+
+    def test_the_merged_carteiras_tab(self):
+        """[v2.2.1.15] U8 — the 💼 Carteira manage subtab retired into
+        ⭐ Carteiras: the chip left the family strip, the ports SECTION
+        rides inside the stars filter, and a stale pick falls back."""
+        assert "['ports', 'Carteira']" not in self.JS
+        assert ('#sp-manage-body[data-subsec="stars"] '
+                '.cart-manage-sec[data-hm-sec="ports"]') in self.CSS
+        assert ('[data-hm-body][data-subsec="stars"] '
+                '.cart-manage-sec[data-hm-sec="ports"]') in self.CSS
+        assert ("if (_fams.indexOf(fam) < 0) fam = _panelSubsec = "
+                "_fams[0];") in self.JS
+
+    def test_the_hidden_kpis_by_category(self):
+        """[v2.2.1.15] U7 — the ⚙️'s hidden macro KPIs ride organized by
+        category (Juros · Inflação · Câmbio · Índices · Cripto ·
+        Commodities), every family its own labeled row."""
+        assert "var KPI_CATEGORY = {" in self.JS
+        assert "var CAT_ICON = { 'Juros': '🏦'" in self.JS
+        assert "'Commodities': '🛢️'" in self.JS
+        assert "catOrder.map(function(c) {" in self.JS
+        assert "hm-hidden-block" in self.JS
+
+    def test_the_digest_degraded_note(self):
+        """[v2.2.1.15] openai 4 — the degraded digest paints its
+        partial note ("resumo parcial" + the why), never the
+        clean-looking empty book it used to."""
+        assert "var degraded = !!(d && d.degraded_book);" in self.JS
+        assert "' · resumo parcial'" in self.JS
+        assert "Resumo parcial</span>" in self.JS
+        assert "a leitura da carteira falhou" in self.JS
+        # the server carries the flag
+        assert 'out["degraded_book"] = True' in self.HOME
