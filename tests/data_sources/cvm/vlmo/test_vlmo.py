@@ -12,11 +12,14 @@ from data_sources.cvm.vlmo.catalog import SCHEMA_SQL
 
 
 def _idx_reset():
-    """[v2.2.2.2] the ensure state machine's reset (was the one-flag
-    _IDX_TRIED flip): 0/1/2 + the attempt counter."""
+    """[v2.2.2.3] the ensure state machine's reset: the state
+    (0/1/2), the cooldown deadline, the failure class and the busy
+    ladder's step."""
     from data_sources.cvm.vlmo import query_engine as qe
     qe._IDX_STATE = 0
     qe._IDX_ATTEMPTS = 0
+    qe._IDX_NEXT_AT = 0.0
+    qe._IDX_LAST_CLASS = ""
 
 
 
@@ -362,28 +365,34 @@ class TestTheV2221PerfContract:
             _idx_reset()
 
 
-class TestTheV2222IdxLatchFix:
-    """[v2.2.2.2] openai's MEDIUM — the v2.2.2.1 latch bug, fixed
-    behaviorally: _IDX_TRIED latched True BEFORE the attempt, so a
-    transient SQLITE_BUSY/locked (a concurrent sync holding the write
-    lock at the first read) suppressed the index build for the whole
-    process life. The state machine now: only SUCCESS latches (after
-    both CREATE INDEX statements AND the commit), a transient failure
-    stays retryable on the next read, and the attempt count bounds the
-    retries (a permanently-broken db stops paying the write on every
-    read — the next process tries again)."""
+class TestV2223IdxCooldownLadder:
+    """[v2.2.2.3] openai F3 — the cooldown ladder replaces the
+    3-strike latch: three TRANSIENT busy failures in a row used to
+    latch state 2 for the whole process life (every later read kept
+    the slow plan until restart). Now every failure class arms its own
+    cooldown and only SUCCESS latches — a busy db retries on the
+    exponential ladder (60s doubling, capped 1h) forever; a read-only
+    filesystem and a half-synced schema pay one attempt per 12h; a
+    missing db defers to the sync lifecycle (state 2, re-synced by
+    ensure_schema itself)."""
 
-    def test_transient_busy_then_success(self, tmp_path, monkeypatch):
-        """The exact openai scenario: the FIRST ensure attempt dies
-        with 'database is locked' — the SECOND read retries, succeeds,
-        and only then latches."""
-        from data_sources.cvm.vlmo import query_engine as qe
+    def _db(self, tmp_path, monkeypatch):
         db = tmp_path / "vlmo.db"
         conn = sqlite3.connect(str(db))
         conn.executescript(SCHEMA_SQL)
         conn.close()
         monkeypatch.setattr(
             "data_sources.cvm._db.vlmo_db_path", lambda: db)
+        return db
+
+    def test_transient_busy_then_success_after_cooldown(
+            self, tmp_path, monkeypatch):
+        """The openai scenario, honestly: the FIRST ensure attempt dies
+        with 'database is locked' — a read WITHIN the cooldown pays no
+        new attempt, and the first read AFTER the cooldown retries,
+        succeeds, and only then latches."""
+        from data_sources.cvm.vlmo import query_engine as qe
+        self._db(tmp_path, monkeypatch)
 
         calls = {"n": 0}
         real_connect = qe.connect_vlmo
@@ -398,11 +407,19 @@ class TestTheV2222IdxLatchFix:
         _idx_reset()
         try:
             qe._ensure_query_indexes()
-            # the transient failure did NOT latch — the state still
-            # allows a retry (the v2.2.2.1 bug latched right here)
+            # the transient failure armed the busy cooldown — the state
+            # stayed retryable (0) and the class is honest
             assert qe._IDX_STATE == 0
+            assert qe._IDX_LAST_CLASS == "busy"
+            assert qe._IDX_NEXT_AT > 0.0
             assert calls["n"] == 1
-            # the NEXT read retries the ensure — and succeeds
+            # a read INSIDE the cooldown pays no new attempt (the
+            # ladder never spams DDL on every request)
+            qe._ensure_query_indexes()
+            assert calls["n"] == 1
+            # the cooldown expires (the test kit's own seam: the
+            # deadline is the ONLY gate) — the retry runs and succeeds
+            qe._IDX_NEXT_AT = 0.0
             qe._ensure_query_indexes()
             assert qe._IDX_STATE == 1
             assert calls["n"] == 2
@@ -412,18 +429,13 @@ class TestTheV2222IdxLatchFix:
         finally:
             _idx_reset()
 
-    def test_give_up_is_bounded_not_eternal(self, tmp_path, monkeypatch):
-        """A permanently-broken db (read-only filesystem) stops paying
-        the write attempt after _IDX_MAX_ATTEMPTS reads — the queries
-        keep answering on the old plan, never raise, and the NEXT
-        process tries again."""
+    def test_busy_never_latches_permanently(self, tmp_path, monkeypatch):
+        """The F3 table itself: SQLITE_BUSY three times in a row used
+        to end at state 2 with read 4 never attempting — the ladder
+        retries forever instead (each rung one attempt, within the
+        cooldown free)."""
         from data_sources.cvm.vlmo import query_engine as qe
-        db = tmp_path / "vlmo.db"
-        conn = sqlite3.connect(str(db))
-        conn.executescript(SCHEMA_SQL)
-        conn.close()
-        monkeypatch.setattr(
-            "data_sources.cvm._db.vlmo_db_path", lambda: db)
+        self._db(tmp_path, monkeypatch)
 
         calls = {"n": 0}
 
@@ -434,18 +446,114 @@ class TestTheV2222IdxLatchFix:
         monkeypatch.setattr(qe, "connect_vlmo", _always_busy)
         _idx_reset()
         try:
-            # the first MAX-1 attempts stay retryable (state 0)
-            for _i in range(qe._IDX_MAX_ATTEMPTS - 1):
+            import time as _time
+            for step in range(1, 6):
+                qe._IDX_NEXT_AT = 0.0          # cooldown expiry seam
+                _now = _time.monotonic()
                 qe._ensure_query_indexes()
                 assert qe._IDX_STATE == 0, (
-                    "a failure must never latch the ensured state")
-            # the attempt budget's LAST trip gives up
+                    "a busy failure must NEVER latch a permanent state")
+                assert qe._IDX_LAST_CLASS == "busy"
+                assert calls["n"] == step
+                # the ladder: 60s · 2^step-1, capped at 1h (the
+                # DELTA off the pre-attempt clock, never the absolute
+                # monotonic value)
+                want = min(60.0 * (2 ** (step - 1)), qe._IDX_BUSY_CAP)
+                delta = qe._IDX_NEXT_AT - _now
+                assert want - 5.0 <= delta <= want + 5.0
+                # inside the cooldown: free
+                qe._ensure_query_indexes()
+                assert calls["n"] == step
+        finally:
+            _idx_reset()
+
+    def test_readonly_is_a_daily_cooldown_not_never(
+            self, tmp_path, monkeypatch):
+        """A read-only filesystem is permanent-until-config — but a
+        mount/config change can revive it, so the retry stays armed
+        at one attempt per 12h (never a whole-process latch)."""
+        from data_sources.cvm.vlmo import query_engine as qe
+        self._db(tmp_path, monkeypatch)
+
+        calls = {"n": 0}
+
+        def _readonly(read_only=True):
+            calls["n"] += 1
+            raise sqlite3.OperationalError(
+                "attempt to write a readonly database")
+
+        monkeypatch.setattr(qe, "connect_vlmo", _readonly)
+        _idx_reset()
+        try:
+            import time as _time
+            _now = _time.monotonic()
+            qe._ensure_query_indexes()
+            assert qe._IDX_STATE == 0
+            assert qe._IDX_LAST_CLASS == "readonly"
+            # the 12h cooldown (the DELTA), not the never of the old latch
+            assert (qe._IDX_NEXT_AT - _now) >= qe._IDX_LONG_COOLDOWN - 5.0
+            qe._ensure_query_indexes()
+            assert calls["n"] == 1          # inside: free
+            qe._IDX_NEXT_AT = 0.0          # half a day later
+            qe._ensure_query_indexes()
+            assert calls["n"] == 2          # the daily re-check runs
+            assert qe._IDX_STATE == 0      # and stays retryable
+        finally:
+            _idx_reset()
+
+    def test_schema_error_defers_to_the_sync_lifecycle(
+            self, tmp_path, monkeypatch):
+        """A 'no such table' answer (a db the sync left half-built)
+        pays at most one attempt per 12h — the sync owns the schema."""
+        from data_sources.cvm.vlmo import query_engine as qe
+        self._db(tmp_path, monkeypatch)
+
+        real_connect = qe.connect_vlmo
+
+        class _NoTable:
+            def __init__(self, real):
+                self._real = real
+
+            def execute(self, *a):
+                raise sqlite3.OperationalError(
+                    "no such table: vlmo_movements")
+
+            def close(self):
+                self._real.close()
+
+            def __getattr__(self, name):
+                return getattr(self._real, name)
+
+        monkeypatch.setattr(
+            qe, "connect_vlmo",
+            lambda read_only=True: _NoTable(
+                real_connect(read_only=read_only)))
+        _idx_reset()
+        try:
+            import time as _time
+            _now = _time.monotonic()
+            qe._ensure_query_indexes()
+            assert qe._IDX_STATE == 0
+            assert qe._IDX_LAST_CLASS == "schema"
+            assert (qe._IDX_NEXT_AT - _now) >= qe._IDX_LONG_COOLDOWN - 5.0
+        finally:
+            _idx_reset()
+
+    def test_missing_db_defers_to_the_sync(self, tmp_path, monkeypatch):
+        """No db at all → state 2, the honest defer: the sync path
+        itself creates the indexes (catalog.ensure_schema on every
+        sync), so THIS process never re-probes an absent file."""
+        from data_sources.cvm.vlmo import query_engine as qe
+        monkeypatch.setattr(
+            "data_sources.cvm._db.vlmo_db_path",
+            lambda: tmp_path / "vlmo.db")     # never created
+        _idx_reset()
+        try:
             qe._ensure_query_indexes()
             assert qe._IDX_STATE == 2
-            assert calls["n"] == qe._IDX_MAX_ATTEMPTS
-            # gave-up latches too: no further attempts ever
+            assert qe._IDX_LAST_CLASS == "no_db"
             qe._ensure_query_indexes()
-            assert calls["n"] == qe._IDX_MAX_ATTEMPTS
+            assert qe._IDX_STATE == 2
         finally:
             _idx_reset()
 
@@ -453,15 +561,10 @@ class TestTheV2222IdxLatchFix:
                                                    monkeypatch):
         """A failure BETWEEN the two CREATE statements (the second one
         raises — the commit never runs) must NOT latch: only the
-        state-after-commit is 'ensured' (openai's 'latch success after
-        both indexes and the commit complete')."""
+        state-after-commit is 'ensured' — and the mid-batch failure
+        arms the busy cooldown like any other transient."""
         from data_sources.cvm.vlmo import query_engine as qe
-        db = tmp_path / "vlmo.db"
-        conn = sqlite3.connect(str(db))
-        conn.executescript(SCHEMA_SQL)
-        conn.close()
-        monkeypatch.setattr(
-            "data_sources.cvm._db.vlmo_db_path", lambda: db)
+        self._db(tmp_path, monkeypatch)
 
         real_connect = qe.connect_vlmo
 
@@ -500,6 +603,8 @@ class TestTheV2222IdxLatchFix:
             assert qe._IDX_STATE == 0, (
                 "a mid-batch failure latched the ensured state — only "
                 "the completed commit may latch")
+            assert qe._IDX_LAST_CLASS == "busy"
+            assert qe._IDX_NEXT_AT > 0.0
         finally:
             _idx_reset()
 

@@ -672,10 +672,23 @@ class InsiderService:
         nothing clusters in the window (the section simply does not
         render — the hide rule). Was _buy_clusters (v2.1.13); the
         vendas twin rides the same shape, the same honest REGISTROS
-        label."""
+        label.
+        [v2.2.2.3] openai F5 — the window reads BRASÍLIA's calendar
+        (the same webui.ports seam the portfolio twin and the Painel
+        card already own), not the host's UTC date; the rows ride
+        NEWEST-FIRST (the user's ask — the timeline reads today→past,
+        matching the carteira and Painel surfaces)."""
         from datetime import date as _date, timedelta as _td
+        # [v2.2.2.3] openai F5 — one clock for every cluster window
+        try:
+            from webui.ports import brazil_now as _brazil_now
+            _bnow = _brazil_now()
+        except Exception:
+            _bnow = None
+        today = (_bnow.date() if _bnow is not None
+                 else _date.today())
         want = _is_buy if side == "compra" else _is_sell
-        cutoff = (_date.today()
+        cutoff = (today
                   - _td(days=self._CLUSTER_WINDOW_DAYS)).isoformat()
         weeks: dict[str, dict[str, Any]] = {}
         for m in movements or []:
@@ -697,7 +710,9 @@ class InsiderService:
                 pass
         if not weeks:
             return None
-        rows = sorted(weeks.items())
+        # [v2.2.2.3] NEWEST-FIRST (the user's ask): week desc — the
+        # most recent cluster week leads
+        rows = sorted(weeks.items(), reverse=True)
         cols: list[Any] = [
             {"text": "Semana",
              "tooltip": f"Semana civil (segunda-feira) dos registros "
@@ -1318,19 +1333,23 @@ class InsiderService:
     #    do just clusters eventually we can expand to add Últimas
     #    Movimentações as well") — the portfolio-scoped cluster read:
     #    for every HELD ticker, both sides' weekly clusters, one
-    #    CHRONOLOGICAL list (week asc → ticker → side), the honest
-    #    REGISTROS label throughout. ──────────────────────────────────
+    #    NEWEST-FIRST list (week desc → ticker → side — [v2.2.2.3] the
+    #    user's ordering ask), the honest REGISTROS label throughout.
+    #    ────────────────────────────────────────────────────────────────
 
     def portfolio_clusters(self, scope: str) -> dict[str, Any]:
         """The carteira tab's payload: cluster rows for the held
-        tickers of the scope, chronological. Shape (the tab's own
+        tickers of the scope, NEWEST-FIRST. Shape (the tab's own
         renderer consumes it directly — NOT the generic section
         contract; the payload is one flat table feed):
 
         {"status": "ok", "scope": scope, "window_days": 90,
          "rows": [{ticker, side, week_br, count, vol_br, href}],
          "empty": str (when no cluster fires),
-         "failed": [tickers the VLMO read raised for]}
+         "failed": [tickers the VLMO read raised for],
+         "vlmo_not_synced": True (when the VLMO db is absent — the
+         renderer owns the sync-hint card, never a false "Nenhum
+         cluster")}
         """
         from datetime import date as _date, timedelta as _td
         try:
@@ -1364,6 +1383,12 @@ class InsiderService:
 
         rows: list[dict[str, Any]] = []
         failed: list[str] = []
+        # [v2.2.2.3] openai F4 — the status-error answers disclose
+        # themselves instead of dying as a false "Nenhum cluster":
+        # not_synced is db-level (the renderer's sync-hint card),
+        # not_found is the engine's own honest no-data-for-this-ticker
+        # (silent), and any other status counts as a failed read.
+        not_synced = False
         readers = (("compra", purchases_window),
                    ("venda", sales_window))
         for tk in held:
@@ -1373,7 +1398,17 @@ class InsiderService:
                 except Exception:
                     failed.append(tk)
                     continue
-                if not isinstance(res, dict) or res.get("status") != "ok":
+                if not isinstance(res, dict):
+                    failed.append(tk)
+                    continue
+                st = res.get("status")
+                if st == "not_synced":
+                    not_synced = True
+                    continue
+                if st == "not_found":
+                    continue      # the engine's honest no-data answer
+                if st != "ok":
+                    failed.append(tk)
                     continue
                 weeks: dict[str, dict[str, Any]] = {}
                 for m in res.get("movements") or []:
@@ -1403,9 +1438,10 @@ class InsiderService:
                         "vol_br": fmt_brl(w["vol"]),
                         "href": f"/webui/company/{tk}/insiders",
                     })
-        # CHRONOLOGICAL (the user's ask): week asc, then ticker, then
-        # side — the timeline read, newest last.
-        rows.sort(key=lambda r: (r["week"], r["ticker"], r["side"]))
+        # [v2.2.2.3] NEWEST-FIRST (the user's ask): week desc → ticker
+        # → side — the timeline reads today→past
+        rows.sort(key=lambda r: (r["week"], r["ticker"], r["side"]),
+                  reverse=True)
         out: dict[str, Any] = {
             "status": "ok", "scope": scope,
             "window_days": self._CLUSTER_WINDOW_DAYS,
@@ -1414,10 +1450,21 @@ class InsiderService:
         }
         if failed:
             out["failed"] = sorted(set(failed))
+        if not_synced:
+            out["vlmo_not_synced"] = True
         if not rows:
-            out["empty"] = (
-                "Nenhum cluster de insider (≥ "
-                f"{self._CLUSTER_MIN} registros na mesma semana) nos "
-                f"últimos {self._CLUSTER_WINDOW_DAYS} dias nos papéis "
-                "mantidos por este escopo.")
+            if not_synced:
+                # [v2.2.2.3] openai F4 — a missing VLMO db never wears
+                # the "Nenhum cluster" costume: the sync hint owns it
+                out["empty"] = (
+                    "A fonte vlmo (CVM — movimentação de valores "
+                    "mobiliários por administradores) não está "
+                    "sincronizada — sincronize-a na página "
+                    "Sincronização para ler os clusters.")
+            else:
+                out["empty"] = (
+                    "Nenhum cluster de insider (≥ "
+                    f"{self._CLUSTER_MIN} registros na mesma semana) nos "
+                    f"últimos {self._CLUSTER_WINDOW_DAYS} dias nos papéis "
+                    "mantidos por este escopo.")
         return out

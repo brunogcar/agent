@@ -21,6 +21,7 @@
 
 | Version | Date | Summary |
 |---------|------|---------|
+| **v2.2.2.3** | 2026-12-15 | REVIEW-FIX + COLUNAS: openai .2.2 **F1–F8** — **closure RECURSIVA** (864 mód · 284 agent-root · 21 callsites · manifesto re-congelado) · VLMO **escada de cooldown** · clusters **not_synced honesto** · insiders **relógio Brasília** · js_bundle **pin 9** · `--standalone --sync` · pedidos: clusters **recentes primeiro** (3 superfícies) · 🏢 **colunas Registros·Semana·Volume** · 📅/💰 **coluna Data ex**; v=188/186. |
 | **v2.2.2.2** | 2026-12-15 | SPINOFF-PREP: **auditoria de closure** (manifesto congelado 585 mód · 95 arestas agent-only · gate no suite) · **pyproject semente + requirements-webui.txt medido** · `--standalone` **modo fumaça** · app.js **SPLIT 9 módulos** (byte-a-byte) · SHUL4: clusters **compra ∥ venda** · widget **Registro de cluster** · 💼 aba **🕵️ Insiders** · reviews .2.1 (VLMO latch · nums · identidade); v=187/186. |
 | **v2.2.2.1** | 2026-12-15 | Painel honesto + prontidão 2: proventos **sem ruído do contrato** (sustentabilidade/consistência nomeadas) · 🔥 **CONTA: só ⭐** (o builder ÚNICO `_hsScopeSelect`) · futuro **COLUNAS por contrato, sem Σ da família** · 🏢 insiders **índices de expressão + leitura em janela** (fim do travamento de 45s) · abort **linha inteira** (CSS) · reviews .2.0 (header **2 linhas** · straggler **comportamental** · meses **X26/Z26/F27**) · SPINOFF **§12**; v=186/185. |
 | **v2.2.2.0** | 2026-12-15 | Review .18 + prontidão do spin-off: split-chain **gate desinvertido** (deepseek) · ⭐ **só a conta correspondente** (openai M1) · 💼 **sem "Todas as contas"** · live **neg aposentado** (openai M2) · **testes node** · KPI **categoria uma fonte (🧩 Outros extinto)** · volumes **escalonados** · futuro **Vol. por ticker + MÊS** · after-hours **preço médio** · header **ícone|ticker+nome** · **BraFin bicolor** · busca **sem linha** · SPINOFF **§11**; v=185/184. |
@@ -156,4 +157,3 @@
 | **v1.3** | 2026-11-18 | **FINANCEIRO TAB** (REAL TTM resultado, the 10-year trajectory, all 5 demonstrações). |
 | **v1.2** | 2026-09-16 | **PREÇO TAB** (OHLCV candlestick + MMs, zoom/pan; 5 lazy subtabs incl. RSI/MACD, Bollinger, Fibonacci). |
 | **v1.1** | 2026-09-16 | **COMPANY PAGE RESTRUCTURE** (the persistent identity header + Visão Geral; search relevance fix). |
-| **v1** | 2026-09-16 | **INITIAL VERTICAL SLICE** (`python webui.py` — one process, one port; service layer over the skill engines, vendored JS, SSE sync, the 3-layer theme system). |

@@ -3842,7 +3842,7 @@ class TestV2218UnionIsolation:
 # ═══ [v2.2.2.2] THE 🕵️ INSIDERS VIEW (the user's SHUL4 ask) ═════════════
 class TestV2222InsidersView:
     """The carteira's own insider read: the pill + the pane + the lazy
-    loader wire the view; the renderer rides the chronological table
+    loader wire the view; the renderer rides the newest-first table
     (both sides, the ticker pill, the per-row insiders link)."""
 
     def test_the_view_wiring(self):
@@ -3863,15 +3863,23 @@ class TestV2222InsidersView:
 
     def test_the_renderer_shape(self):
         from tests.webui.js_bundle import WEBUI_JS
-        # chronological timeline table: Ticker · Lado · Semana ·
-        # Registros · Volume; the side badges + the per-row link
+        # [v2.2.2.3] U2 — the NEWEST-FIRST timeline table (the user's
+        # ask): Ticker · Lado · Semana · Registros · Volume — week
+        # desc; the side badges + the per-row link
         assert "Clusters de insider" in WEBUI_JS
-        assert "cronológico" in WEBUI_JS
+        assert "mais recentes primeiro" in WEBUI_JS
+        assert "cronológico" not in WEBUI_JS
         assert "prov-badge prov-badge-' + (buy ? 'compras' : 'vendas')" in WEBUI_JS
         assert "'/insiders'" in WEBUI_JS
         assert "tkPillHtml(r.ticker)" in WEBUI_JS
         # the honest partial disclosure
         assert "leitura parcial" in WEBUI_JS
+        # [v2.2.2.3] openai F4 — the NOT-SYNCED card renders BEFORE any
+        # empty-state early return (the old `if (j.empty) return` painted
+        # "Nenhum cluster" over a failed read — the disclosure below it
+        # was unreachable)
+        assert "vlmo_not_synced" in WEBUI_JS
+        assert "VLMO não sincronizado" in WEBUI_JS
 
 
 class TestV2222InsidersRoute:
@@ -3907,3 +3915,94 @@ class TestV2222InsidersRoute:
         r = client.get("/api/webui/portfolio/insiders?scope=all")
         assert r.status_code == 500
         assert r.json()["_error"] == "boom"
+
+
+# ═══ [v2.2.2.3] U2 + openai F4 — the honest service contract ═══════════
+class TestV2223InsidersHonestContract:
+    """[v2.2.2.3] the carteira insiders' own contract: the timeline
+    reads NEWEST-FIRST (the user's ask — week desc); a not_synced
+    VLMO read owns the sync hint (never a false "Nenhum cluster" over
+    a missing source); the engine's not_found stays the honest silent
+    empty (openai F4's three-way split)."""
+
+    def _holdings(self, monkeypatch):
+        import webui.services.portfolio as _pf
+
+        class _SVC:
+            def positions(self, scope):
+                return {"positions": [{"ticker": "PETR4", "qty": 100}]}
+
+        monkeypatch.setattr(_pf, "portfolio_service", lambda: _SVC())
+
+    def test_the_timeline_reads_newest_first(self, monkeypatch):
+        from datetime import date, timedelta
+        from webui.services.insiders import InsiderService
+        self._holdings(monkeypatch)
+        _today = date.today()
+        mondays = [_today - timedelta(days=_today.weekday())
+                   - timedelta(weeks=k) for k in (0, 2, 6)]
+
+        def _mk(side):
+            def _rd(company, since_iso, **kw):
+                movs = []
+                for wk in mondays:
+                    for i in range(4):        # 4 records → a cluster
+                        movs.append({
+                            "Data_Movimentacao": (
+                                wk + timedelta(days=i)).isoformat(),
+                            "Tipo_Movimentacao": (
+                                "Compra" if side == "compra"
+                                else "Venda à vista"),
+                            "Volume": 100.0})
+                return {"status": "ok", "company": company,
+                        "movements": movs}
+            return _rd
+
+        monkeypatch.setattr(
+            "webui.services.insiders.purchases_window", _mk("compra"))
+        monkeypatch.setattr(
+            "webui.services.insiders.sales_window", _mk("venda"))
+        out = InsiderService().portfolio_clusters("all")
+        assert out["status"] == "ok"
+        got = [r["week"] for r in out["rows"]]
+        assert got == sorted(got, reverse=True), (
+            "the carteira timeline reads NEWEST-FIRST — week desc "
+            "(the user's v2.2.2.3 ask)")
+
+    def test_not_synced_owns_the_sync_hint(self, monkeypatch):
+        from webui.services.insiders import InsiderService
+        self._holdings(monkeypatch)
+
+        def _ns(company, since_iso, **kw):
+            return {"status": "not_synced", "error": "vlmo db not found"}
+
+        monkeypatch.setattr(
+            "webui.services.insiders.purchases_window", _ns)
+        monkeypatch.setattr(
+            "webui.services.insiders.sales_window", _ns)
+        out = InsiderService().portfolio_clusters("all")
+        assert out["rows"] == []
+        assert out.get("vlmo_not_synced") is True
+        assert "sincronize" in out["empty"].lower()
+        assert "Nenhum cluster" not in out["empty"], (
+            "a missing VLMO db never wears the clean-empty costume")
+
+    def test_not_found_stays_the_honest_silent_empty(self, monkeypatch):
+        from webui.services.insiders import InsiderService
+        self._holdings(monkeypatch)
+
+        def _nf(company, since_iso, **kw):
+            return {"status": "not_found",
+                    "error": f"Company '{company}' not found"}
+
+        monkeypatch.setattr(
+            "webui.services.insiders.purchases_window", _nf)
+        monkeypatch.setattr(
+            "webui.services.insiders.sales_window", _nf)
+        out = InsiderService().portfolio_clusters("all")
+        assert out["rows"] == []
+        assert "vlmo_not_synced" not in out
+        assert "failed" not in out
+        assert "Nenhum cluster" in out["empty"], (
+            "the engine's own no-data answer is the honest empty — "
+            "never a failure")

@@ -26,6 +26,11 @@ Usage:
                                          # boots WITHOUT the agent gateway
                                          # mount (SPINOFF.md §6 Phase 1's
                                          # bootstrap-trial proof)
+    python webui.py --standalone --sync  # [v2.2.2.3] openai F8 — the smoke
+                                         # mode WITH the startup freshness
+                                         # check kept on (the explicit
+                                         # override; without it the smoke
+                                         # boot stays fast and quiet)
 
 Security note [v1.5]: the app is loopback-only by default. To bind a
 non-loopback host (--host 0.0.0.0) you must ALSO set WEBUI_ALLOW_LAN=1 —
@@ -85,11 +90,17 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=8000, help="Port (default: 8000)")
     parser.add_argument("--reload", action="store_true", help="Dev mode: auto-restart on file change")
     parser.add_argument("--no-sync", action="store_true", help="Skip startup freshness check / auto-sync")
+    parser.add_argument("--sync", action="store_true",
+                        help="[v2.2.2.3] openai F8 — keep the startup "
+                             "freshness check ON even in --standalone "
+                             "smoke mode (the explicit override; the "
+                             "smoke boot defaults to no-sync)")
     parser.add_argument("--standalone", action="store_true",
                         help="[v2.2.2.2] Spin-off smoke mode (SPINOFF.md "
                              "§6 Phase 1): boot WITHOUT the agent gateway "
                              "mount — the §4.1 cut line dropped exactly as "
-                             "the spin-off drops it (loopback, no-sync).")
+                             "the spin-off drops it (loopback; no-sync "
+                             "unless --sync overrides).")
     args = parser.parse_args()
 
     # ── [v2.2.2.2] The standalone smoke flag → the env channel the
@@ -97,10 +108,15 @@ def main() -> None:
     # --reload the app runs in a child process — an env var is the one
     # channel that survives both). webui/app.py skips the gateway
     # mount when it reads WEBUI_STANDALONE=1; the default mount is
-    # untouched. ──
+    # untouched.
+    # [v2.2.2.3] openai F8 — the sync contract is EXPLICIT: standalone
+    # boots smoke-quiet (no freshness walk) by default; --no-sync
+    # agrees; --sync is the ONE override that keeps the check on.
+    # (The v2.2.2.2 comment said "unless the operator explicitly asked"
+    # — but no flag existed to ask; --sync is that flag now.)
     if args.standalone:
         os.environ["WEBUI_STANDALONE"] = "1"
-        if not args.no_sync:
+        if not args.sync:
             # the smoke run wants a fast, quiet boot (no freshness
             # walk) unless the operator explicitly asked for it
             os.environ["WEBUI_NO_SYNC"] = "1"

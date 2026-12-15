@@ -117,7 +117,17 @@ SALARIO_MIN = 1619   # R$ (mensal)
 # unchanged): the tables show 60 monthly rows now (5 years — a
 # scannable table; the chart's Tudo/20A chips own the deep window).
 # _MONTHS_TABLE also feeds the atividade (PIB/salário) tables.
-_DAYS = 7305          # daily-series row cap (~20 years)
+# [v2.2.2.3] openai 1 (the v2.2.0.11 review) — THE HONEST NAME: these
+# are OBSERVATION CAPS, not calendar windows. 7305 daily rows ≈ 20
+# years only for a 7-days-a-week series; the SGS's daily families are
+# business-day series (≈29 calendar years at 7305 rows — a cap that
+# NEVER binds, because the sync's own backfill fetches ~20y since
+# 2006 and the local DB never carries more). The label the subtab
+# shows (_window_note) derives its span from the SAMPLE's own
+# first→last dates — the window named is the window SERVED; the
+# deeper-DB question the review raised cannot bite while the sync's
+# backfill window and this cap stay in that relation.
+_DAYS = 7305          # daily-series OBSERVATION cap (≥ the sync's own ~20y backfill)
 _MONTHS = 240         # monthly-series row cap (~20 years)
 _MONTHS_TABLE = 60    # monthly table rows shown
 _FX_TABLE = 60        # câmbio monthly-average table rows
@@ -297,7 +307,13 @@ def _window_note(observations: list[dict[str, Any]] | None) -> str:
     says exactly which window the DB carries, so a backfill that
     landed (or didn't) is visible at a glance. Reads the series' own
     first/last ref dates; an empty series answers the ask-to-sync
-    hint (never raises — a disclosure, not a blocker)."""
+    hint (never raises — a disclosure, not a blocker).
+    [v2.2.2.3] openai 1 (the v2.2.0.11 review) — THE LABEL'S OWN
+    HONESTY CONTRACT: the span is computed from the SERVED SAMPLE's
+    first→last dates (the exact rows the subtab's tables/charts show),
+    so the window named is the window served — never a rounded claim
+    about the DB at large (the "≈20 anos" is this arithmetic, not a
+    constant)."""
     try:
         if not observations:
             return ("Janela SGS: — (sincronize a fonte sgs para o "

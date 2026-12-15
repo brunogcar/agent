@@ -228,7 +228,7 @@ Every entry answers the same three questions, always in this order:
 ### The SGS OData family (BCB Comunicado Nº 46.468)
 
 - [ ] **SGS OData cutover: retire the BCData fallback** `[dados]`
-  - **Status (v2.2.1.15)**: 🔔 PARTIAL — the dual-transport hardening shipped (the Shipped so far line); the cutover waits on the 15/01/2027 sunset observation window.
+  - **Status (v2.2.2.3)**: 🔔 PARTIAL — the dual-transport hardening shipped (the Shipped so far line); the OBSERVATION WINDOW opened 15/12/2026 (the service's own go-live day): the day-one startup log already read "odata unavailable — falling back to legacy" for series 11 (the policy's fallback doing exactly its job — the first observation of the window). The cutover waits on the 15/01/2027 SOAP-sunset observation through; flip only on a month of proven OData.
 
   - **Where**: data_sources/bcb/sgs/fetcher.py (the transport policy).
   - **What changes**: once the OData service (live 15/12/2026) proves itself through the 15/01/2027 SOAP sunset, flip the auto default to OData-first permanently (drop the calendar gate) and eventually retire the legacy path the way brapi was retired.
@@ -251,10 +251,10 @@ Every entry answers the same three questions, always in this order:
   - **Result**: the Macro page documents today's 20y window; the roadmap names the next doors the API opens.
 
 - [ ] **The Macro "20 years" is a row cap, not a date window** (openai 1 — the v2.2.0.11 review) `[dados]`
-  - **Status (v2.2.1.15)**: 🔕 OPEN — the label/data agreement fix is unbuilt.
+  - **Status (v2.2.2.3)**: 🔔 PARTIAL — the DOCUMENTED route shipped (v2.2.2.3): `_DAYS`/`_MONTHS` are named OBSERVATION CAPS in the code (7305 daily rows ≈ 20y only for 7-days-a-week series; the SGS daily families are business-day ≈ 29y — a cap that never binds because the sync's own backfill fetches ~20y since 2006), and `_window_note`'s label derives its span from the SERVED SAMPLE's own first→last dates — the window named is the window served, never a rounded constant. The explicit date-boundary read stays open below.
 
-  - **Where**: webui/services/macro.py (`_DAYS = 7305`) + the freshness line.
-  - **What changes**: the SGS query engine's `days` reads most-recent OBSERVATIONS (business-day series ≈ 29 years at 7.305 rows), so the "≈20 anos" label overstates the window; the honest options are an explicit date boundary (a true 20-calendar-year read) or renaming/documenting `_DAYS` as an observation cap. The freshness line also reports the FETCHED SAMPLE's bounds, not `MIN(ref_date)` from the DB — a deeper DB reads as narrower than it is.
+  - **Where**: webui/services/macro.py (`_DAYS = 7305`) + the window note.
+  - **What changes**: the residual (unbuilt): an explicit date boundary (a true 20-calendar-year read) instead of the observation cap, and the sample-vs-DB bounds question stays moot while the sync's backfill window (~20y) is never deeper than the cap.
   - **Result**: the label and the data agree — the window named is the window served.
 
 ### The financials pipeline (the v2.2.1.4–1.8 perf line — the spinoff prep)
@@ -427,6 +427,29 @@ Every entry answers the same three questions, always in this order:
 > round's own **User asks**, and **Open** (the honest remainder). The
 > full engineering detail lives in each round's commit; this is the
 > reader's index, not the history book.
+
+### REVIEW-19 (v2.2.2.3) — THE CLOSURE-COMPLETENESS + HONEST-CLUSTER ROUND (openai on v2.2.2.2)
+
+**Result**: shipped, each finding pinned by a regression test (vlmo 20 · painel-carteira-governanca insiders · the re-frozen closure gate); the audit's own numbers moved — the manifest re-froze at 864 closure modules (580 moving · 284 agent-root transitive) with the §4.7 direct table at 90 edges / 20 distinct modules.
+
+**Shipped (the openai review of v2.2.2.2, F1–F8):**
+- F1 (P1) — the closure audit walks the RECURSIVE closure now: relative imports resolve against the importing module's package, `from X import y` enqueues y when it is a submodule, and every discovered agent-root module gets its own imports walked (core.config's config_backend.* tree was invisible to the one-level walk). The seven BOM'd agent-root files parse (utf-8-sig).
+- F2 (P2) — dynamic imports are detected at the CALL SITE: `__import__`/`importlib.import_module` (and every alias/assignment form) recognized; a literal argument resolves as a real edge, a COMPUTED argument (21 call sites — the plugin loaders) lands in computed_dynamic_imports and is never trusted; the prefix-string scan survives as advisory only.
+- F3 (P2) — the VLMO index retry's cooldown ladder: busy/locked retries 60s·2ⁿ capped at 1h (never a permanent latch — the old 3-strike gave up after exactly three busy reads); readonly filesystem and half-synced schema pay one attempt per 12h; a missing db defers to the sync lifecycle (ensure_schema indexes it on the sync).
+- F4 (P2) — the cluster surfaces' honest status contract: not_synced owns the sync-hint card (the carteira renderer's empty early-return reordered so the disclosures render first; the Painel card carries vlmo_not_synced), not_found is the engine's honest no-data, every other status joins the failed list.
+- F5 (P2) — `_side_clusters` reads the Brasília clock (the same webui.ports seam the portfolio twin and the Painel card own).
+- F6 (P2) — js_bundle.py PINS the nine modules (names, order, presence, one shared cache version — asserted at import).
+- F7 (P3) — the identity card's empty name still reserves its line (min-height 24px).
+- F8 (P3) — `--standalone --sync` is the explicit override (the smoke boot defaults to no-sync; the flag the v2.2.2.2 comment implied now exists).
+
+**Shipped (the user's round):**
+- U1/U2/U3 — every insider cluster surface reads NEWEST-FIRST (company twins · carteira 🕵️ · Painel 🏢 — week desc).
+- U3b — the 🏢 Registro de cluster rows read FIVE columns (Ticker · Lado · Registros · Semana · Volume Total) with a header row.
+- U4/U5 — the 📅/💰 proventos cards carry the DATA EX column (the 📅 card ordered por data ex, subtitle updated).
+- The Macro "_DAYS is an observation cap" honesty (openai 1 — the v2.2.0.11 review, the documented route).
+
+**Open:**
+- The wheel-build-and-inspect-from-a-clean-environment step the packaging seed still owes (SPINOFF §14).
 
 ### REVIEW-18 (v2.2.1.18) — UNION-ISOLATION + FINANCIAL-PARSE + BRASILIA-BOUND + CACHE-DEDUPE + MACRO-EXTENSION
 

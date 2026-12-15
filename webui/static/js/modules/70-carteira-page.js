@@ -4582,24 +4582,31 @@ function initCarteiraPage() {
       box.innerHTML = '<div class="error">' + esc(j._error) + '</div>';
       return;
     }
-    if (j.empty) {
-      box.innerHTML = '<div class="cart-empty"><h3>🕵️ Nenhum cluster de insider</h3>' +
-        '<p>' + esc(j.empty) + '</p></div>';
-      return;
-    }
+    // [v2.2.2.3] openai F4 — the FAILURE DISCLOSURES render before any
+    // empty-state early return: the old `if (j.empty) return` branch
+    // painted "Nenhum cluster" over a failed read (the failed note
+    // below it was unreachable) and the not_synced answer never got
+    // its own card. The flow now: rows → partial note → not-synced
+    // card → and only a genuinely clean read owns the empty message.
     var rows = j.rows || [];
     var days = j.window_days || 90;
+    var ns = !!j.vlmo_not_synced;
+    var failed = j.failed || [];
     var html = kpiCardsHtml([
       { label: 'Papéis monitorados', value: String((j.held || []).length),
         tooltip: 'Tickers que este escopo MANTÉM (posições longas) — ' +
                  'cada um lido na janela de ' + days + ' dias' },
       { label: 'Clusters na janela', value: String(rows.length),
         tooltip: 'Semanas com ≥3 registros de compra OU de venda em um ' +
-                 'mesmo papel — o timeline abaixo, cronológico' },
+                 'mesmo papel — o timeline abaixo, mais recentes primeiro' },
     ]);
     if (rows.length) {
+      // [v2.2.2.3] U2 — NEWEST-FIRST (the user's ask: the old
+      // oldest-first read became today→past — the service sorts week
+      // desc; the heading says what it does)
       html += '<div class="cart-sec-head"><h3>🕵️ Clusters de insider ' +
-        '· cronológico <span class="muted">(últimos ' + days + ' dias)</span></h3></div>' +
+        '· mais recentes primeiro <span class="muted">(últimos ' + days +
+        ' dias)</span></h3></div>' +
         '<div class="cart-table-wrap"><table class="val-table cart-table"><thead><tr>' +
         '<th>Ticker</th><th>Lado</th><th>Semana</th><th>Registros</th><th>Volume</th>' +
         '</tr></thead><tbody>' +
@@ -4618,15 +4625,22 @@ function initCarteiraPage() {
             '</tr>';
         }).join('') + '</tbody></table></div>';
     }
-    if (j.failed && j.failed.length) {
+    if (failed.length) {
       html += '<div class="cart-note" style="display:block">' +
-        'VLMO indisponível para ' + esc(j.failed.join(', ')) +
+        'VLMO indisponível para ' + esc(failed.join(', ')) +
         ' — leitura parcial.</div>';
     }
-    if (!rows.length && !(j.failed || []).length) {
+    if (ns) {
+      html += '<div class="cart-empty"><h3>🕵️ VLMO não sincronizado</h3>' +
+        '<p>' + esc(j.empty ||
+          'A fonte vlmo (CVM) não está sincronizada — sincronize-a na ' +
+          'página Sincronização para ler os clusters.') + '</p></div>';
+    }
+    if (!rows.length && !failed.length && !ns) {
       html += '<div class="cart-empty"><h3>🕵️ Nenhum cluster de insider</h3>' +
-        '<p>Nenhuma semana com ≥3 registros de compra ou venda nos ' +
-        'últimos ' + days + ' dias nos papéis mantidos.</p></div>';
+        '<p>' + esc(j.empty ||
+          ('Nenhuma semana com ≥3 registros de compra ou venda nos ' +
+           'últimos ' + days + ' dias nos papéis mantidos.')) + '</p></div>';
     }
     box.innerHTML = html;
   }

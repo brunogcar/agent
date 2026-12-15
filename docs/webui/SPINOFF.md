@@ -1175,3 +1175,64 @@ Adjudication of its suggestions (§10's rule — recorded, not litigated):
   consult's ask is the manifest's existing field); build-time tools
   (the moving trees carry their own assets — there IS no asset
   pipeline; preflight's vendor gate is the build check).
+
+
+## 14 · The v2.2.2.3 round (the closure COMPLETED + the honest cluster contract)
+
+§13's instrument passed its first review — openai's F1+F2 found the
+walk incomplete, and the fix is the round's core:
+
+**The recursive closure (F1).** The v2.2.2.2 audit enumerated the
+moving trees ONCE and recorded their imports; it never FOLLOWED them.
+The v2.2.2.3 walk resolves relative imports against the importing
+module's package, enqueues `from X import y`'s submodule when y
+resolves, and walks EVERY discovered agent-root module's own imports
+(the visited set keeps it finite). The frozen manifest re-froze:
+
+- 864 closure modules (580 moving · **284 agent-root, transitive** —
+  the honest size of the compat chain's own continent: core.config's
+  config_backend.* tree, the gateway backend, kgraph, llm_backend,
+  memory_backend — §4.7's DECISION now sees what a shimmed core.config
+  actually drags in);
+- §4.7's DIRECT table (moving→agent) at 90 edges / **20 distinct
+  modules** — the better ImportFrom handling surfaced the gateway
+  routes' SEVEN SUBMODULES and tools.report_ops.html, which the old
+  one-level walk collapsed into their parents (the "95 edges / 23
+  modules" of v2.2.2.2 mixed direct edges with the compat chain's
+  own imports — the new gate separates the views);
+- the compat chain's OWN deps surface explicitly: 13 agent-root
+  modules + dotenv + pydantic (the third-party set that
+  requirements-webui.txt actually serves — the SPINOFF RUNTIME view
+  = moving ∪ compat);
+- seven BOM'd agent-root files parse (utf-8-sig — the files Python
+  itself imports; the old walk simply never reached them).
+
+**The dynamic-import call sites (F2).** Detection moved from
+prefix-string flagging to the CALL SITE: `__import__` and
+`importlib.import_module` (plus every alias/assignment form) are
+recognized; a LITERAL argument resolves as a real edge, a COMPUTED
+argument lands in `computed_dynamic_imports` — **21 sites, all the
+data_sources/skills plugin loaders** — and is never trusted safe. The
+prefix-string scan survives as ADVISORY only (flagged, not counted,
+not closure). The gate pins the count: a new loader joins the list
+loudly.
+
+**The honest cluster contract (F4/F5).** The three insider cluster
+surfaces (company twins · carteira 🕵️ · Painel 🏢) answer the same
+status contract now: not_synced owns the sync hint (never a false
+"Nenhum cluster" over a missing db — the carteira renderer's
+empty-state early-return reordered so the disclosures render FIRST),
+not_found is the engine's own honest no-data, every other status
+joins the failed list. The company twins' window reads the Brasília
+clock (F5). All three surfaces read NEWEST-FIRST (the user's ask),
+and the Painel card's rows ride FIVE columns (Ticker · Lado ·
+Registros · Semana · Volume Total) with a header row.
+
+**The audit as the spin-off's standing gate.** Phase 2's re-verification
+unchanged from §13's contract, now stronger: the standalone's own
+closure walk must reproduce the NEW frozen manifest
+(docs/webui/spinoff-closure-v2.2.2.3.json — 864 modules, the 20-module
+direct table, the 11-package runtime third-party set, the 21 computed
+sites named). The §10 consult's accepted future checklist stands
+(version pinning at the wheel build; the environment/config surface;
+the functional-equivalence run).

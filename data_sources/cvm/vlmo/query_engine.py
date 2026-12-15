@@ -48,22 +48,62 @@ _CNPJ_NORM = "REPLACE(REPLACE(REPLACE(CNPJ_Companhia, '.', ''), '/', ''), '-', '
 # [v2.2.2.1] The once-per-process ensure state — [v2.2.2.2] openai's
 # MEDIUM fix: the flag latched BEFORE the attempt, so a TRANSIENT
 # SQLITE_BUSY/locked (a concurrent sync holding the write lock on the
-# first read) suppressed the index build for the whole process life —
-# every later read kept the slow plan even after the lock cleared.
-# The state machine now distinguishes:
-#   0 = not yet attempted (retry on the next read)
-#   1 = ENSURED (only latched AFTER both CREATE INDEX statements AND
-#       the commit complete)
-#   2 = gave up (after _IDX_MAX_ATTEMPTS failed attempts — a read-only
-#       filesystem or a permanently-broken db stops paying the write
-#       attempt on every read; the next PROCESS tries again)
-# A transient failure retries on the NEXT read (no sleep — the natural
-# backoff is the arrival of the next request, bounded by the attempt
-# count), so the request itself never waits on the lock.
-_IDX_STATE = 0
-_IDX_ATTEMPTS = 0
-_IDX_MAX_ATTEMPTS = 3
+# first read) suppressed the index build for the whole process life.
+# [v2.2.2.3] openai F3 — THE COOLDOWN LADDER replaces the 3-strike
+# latch (three BUSY reads in a row used to permanently disable the
+# index build until restart — a lock held across exactly three reads
+# poisoned the whole process). Every failure CLASS gets its own
+# cooldown now instead of a shared attempt budget:
+#   busy/locked     → exponential ladder: 60s · 2^n, capped at 1h —
+#                     ALWAYS retryable, never permanent (an available
+#                     db gets the indexes on the next cooldown expiry)
+#   readonly fs     → 12h cooldown (a mount/config change can revive
+#                     it — permanent-until-config, but re-checked daily)
+#   schema (no such
+#    table/column)  → 12h cooldown (the sync lifecycle owns the
+#                     schema; a half-synced db stops paying DDL on
+#                     every read)
+#   missing db      → state 2, the old honest defer — the sync path
+#                     itself creates the indexes (catalog.ensure_schema
+#                     runs on every sync), so THIS process never needs
+#                     to re-probe an absent file
+# Only SUCCESS latches state 1 (after both CREATE INDEX statements AND
+# the commit complete). A request itself never waits on the lock (no
+# sleep — the cooldown only gates the NEXT attempt).
+_IDX_STATE = 0            # 0 = retryable (after cooldown) · 1 = ENSURED
+                           # 2 = no_db (deferred to the sync lifecycle)
+_IDX_NEXT_AT = 0.0        # monotonic deadline gating state 0's retry
+_IDX_LAST_CLASS = ""      # "" | busy | readonly | schema | other | no_db
+_IDX_ATTEMPTS = 0         # the busy ladder's step (resets on success)
 _IDX_LOCK = threading.Lock()
+_IDX_BUSY_BASE = 60.0      # the ladder's first rung (seconds)
+_IDX_BUSY_CAP = 3600.0     # the ladder's ceiling (one attempt per hour)
+_IDX_LONG_COOLDOWN = 12 * 3600.0   # readonly / schema: half a day
+
+
+def _idx_cooldown(exc: Exception) -> None:
+    """[v2.2.2.3] openai F3 — classify one ensure failure and arm its
+    cooldown. Never raises, never latches permanent (except no_db, the
+    sync lifecycle's own case, handled by the caller)."""
+    global _IDX_NEXT_AT, _IDX_LAST_CLASS, _IDX_ATTEMPTS
+    import time as _time
+    msg = str(exc).lower()
+    now = _time.monotonic()
+    if "locked" in msg or "busy" in msg:
+        _IDX_ATTEMPTS += 1
+        _IDX_LAST_CLASS = "busy"
+        _IDX_NEXT_AT = now + min(
+            _IDX_BUSY_BASE * (2 ** (_IDX_ATTEMPTS - 1)), _IDX_BUSY_CAP)
+    elif ("readonly" in msg or "read-only" in msg
+          or (isinstance(exc, OSError) and exc.errno in (13, 30))):
+        _IDX_LAST_CLASS = "readonly"
+        _IDX_NEXT_AT = now + _IDX_LONG_COOLDOWN
+    elif "no such table" in msg or "no such column" in msg:
+        _IDX_LAST_CLASS = "schema"
+        _IDX_NEXT_AT = now + _IDX_LONG_COOLDOWN
+    else:
+        _IDX_LAST_CLASS = "other"
+        _IDX_NEXT_AT = now + _IDX_LONG_COOLDOWN
 
 
 def _ensure_query_indexes() -> None:
@@ -75,25 +115,29 @@ def _ensure_query_indexes() -> None:
     re-syncs on their own schedule, so the first insider read after
     the upgrade pays the one-time build here (~seconds at real scale;
     afterwards every query is an index seek). One writable connection,
-    at most _IDX_MAX_ATTEMPTS times per process; never creates the db
-    (the not_synced contract stays FileNotFoundError); never raises
-    (any failure — a read-only filesystem, a busy db, a locked WAL —
-    just leaves the old plan answering, and a TRANSIENT failure stays
-    retryable on the next read).
+    gated by the failure-class cooldowns (a busy db retries on the
+    ladder — 60s doubling to 1h; a read-only filesystem and a
+    half-synced schema pay at most one attempt per 12h); never creates
+    the db (the not_synced contract stays FileNotFoundError); never
+    raises (any failure just leaves the old plan answering).
     """
-    global _IDX_STATE, _IDX_ATTEMPTS
+    global _IDX_STATE, _IDX_ATTEMPTS, _IDX_LAST_CLASS
     import sqlite3
+    import time as _time
     with _IDX_LOCK:
         if _IDX_STATE != 0:
             return
+        if _IDX_NEXT_AT and _time.monotonic() < _IDX_NEXT_AT:
+            return          # still inside the last failure's cooldown
         try:
             # the LOCAL import re-reads the module attribute at call time —
             # a monkeypatched vlmo_db_path (the test kit's own seam) lands
             # here too, not the module-import copy taken at boot.
             from data_sources.cvm._db import vlmo_db_path
             if not vlmo_db_path().exists():
-                _IDX_STATE = 2   # not_synced stays the honest answer —
-                return            # and there is nothing to index yet
+                _IDX_LAST_CLASS = "no_db"
+                _IDX_STATE = 2   # the sync lifecycle owns this one —
+                return            # ensure_schema indexes it on the sync
             conn = connect_vlmo(read_only=False)
             try:
                 conn.execute(
@@ -105,16 +149,15 @@ def _ensure_query_indexes() -> None:
                     f"Data_Entrega)")
                 conn.commit()
                 _IDX_STATE = 1    # ONLY success latches the ensured state
+                _IDX_ATTEMPTS = 0
             finally:
                 conn.close()
-        except (sqlite3.Error, OSError):
-            # a busy/locked/read-only db — the queries still answer on
-            # the old plan (slow, honest, never a crash). A TRANSIENT
-            # busy/locked stays RETRYABLE on the next read (openai's
-            # fix: only the attempt count bounds it, never a latch).
-            _IDX_ATTEMPTS += 1
-            if _IDX_ATTEMPTS >= _IDX_MAX_ATTEMPTS:
-                _IDX_STATE = 2
+        except (sqlite3.Error, OSError) as e:
+            # the queries still answer on the old plan (slow, honest,
+            # never a crash); the failure's CLASS arms its own cooldown
+            # (openai F3: a TRANSIENT busy never disables the build
+            # permanently — the ladder retries until it clears)
+            _idx_cooldown(e)
 
 
 def query(

@@ -1701,6 +1701,38 @@ class TestV2222InsiderClusterTwins:
         assert "R$ 6.000" in buys["rows"][0][2]
         assert "R$ 5.000" in sells["rows"][0][2]
 
+    def test_the_company_clusters_read_newest_first(self):
+        """[v2.2.2.3] U1 — the company page's twins read NEWEST-FIRST
+        (the user's ask: "are sorted from oldest to newest, i want
+        newest first"): the most recent cluster week leads each
+        table."""
+        from datetime import date, timedelta
+        from webui.services.insiders import InsiderService
+        svc = InsiderService()
+        _today = date.today()
+        # three cluster weeks anchored on their OWN Mondays (1 · 3 ·
+        # 6 weeks back — all inside the 90-day window, 4 records each)
+        mondays = [_today - timedelta(days=_today.weekday())
+                   - timedelta(weeks=k) for k in (0, 2, 5)]
+        movs = []
+        for wk in mondays:
+            for i in range(4):
+                movs.append({
+                    "Data_Movimentacao": (
+                        wk + timedelta(days=i)).isoformat(),
+                    "Tipo_Movimentacao": "Compra", "Volume": 10.0})
+        buys = svc._side_clusters(movs, "compra")
+        assert buys and len(buys["rows"]) == 3
+        # the week cell reads "⚠️ semana de dd/mm/yyyy" — parse the
+        # date and assert the order, not the display string
+        def _d(cell):
+            dd, mm, yy = cell.split("de ")[1].split("/")
+            return date(int(yy), int(mm), int(dd))
+        got = [_d(r[0]) for r in buys["rows"]]
+        assert got == sorted(got, reverse=True), (
+            "the company page's cluster tables read NEWEST-FIRST — "
+            "the newest week leads")
+
     def test_nothing_clusters_hides_both(self):
         svc = self._svc()
         movs = [{"Data_Movimentacao": "2026-01-05",
@@ -1771,7 +1803,7 @@ class TestV2222PortfolioInsidersTab:
             "webui.services.portfolio.portfolio_service",
             lambda: _FakeSvc())
 
-    def test_rows_are_chronological_with_both_sides(self, monkeypatch):
+    def test_rows_are_newest_first_with_both_sides(self, monkeypatch):
         from datetime import date, timedelta
         from webui.services.insiders import InsiderService
         self._patch_scope(monkeypatch, ["PETR4", "VALE3"])
@@ -1817,20 +1849,25 @@ class TestV2222PortfolioInsidersTab:
         assert out["status"] == "ok"
         rows = out["rows"]
         assert len(rows) == 3
-        # CHRONOLOGICAL: week asc first (the older VALE3 compra week
-        # before the recent PETR4/VALE3 week), then ticker, then side
+        # [v2.2.2.3] U2 — NEWEST-FIRST: week desc first (the recent
+        # PETR4/VALE3 week before the older VALE3 compra week), the
+        # reverse tie-breaks inside the same week
         weeks = [r["week"] for r in rows]
-        assert weeks == sorted(weeks)
-        assert rows[0]["ticker"] == "VALE3" and rows[0]["side"] == "compra"
-        # the same recent week: PETR4 compra before VALE3 venda
+        assert weeks == sorted(weeks, reverse=True)
+        assert rows[0]["ticker"] == "VALE3" and rows[0]["side"] == "venda"
+        # the same recent week: VALE3 venda after PETR4 compra? no —
+        # the reverse key (ticker, side) desc: VALE3·venda > PETR4·compra
         assert rows[1]["ticker"] == "PETR4" and rows[1]["side"] == "compra"
-        assert rows[2]["ticker"] == "VALE3" and rows[2]["side"] == "venda"
+        assert rows[2]["ticker"] == "VALE3" and rows[2]["side"] == "compra"
         # every row links to its company's insiders page
         assert all(r["href"] == f"/webui/company/{r['ticker']}/insiders"
                     for r in rows)
         assert "empty" not in out or not out["empty"]
 
     def test_empty_answer_is_honest(self, monkeypatch):
+        """[v2.2.2.3] openai F4 — the not_synced answer owns the SYNC
+        HINT, never the false "Nenhum cluster" (the v2.2.2.2 shape
+        this test pinned was exactly the costume the review killed)."""
         from webui.services.insiders import InsiderService
         self._patch_scope(monkeypatch, ["PETR4"])
         monkeypatch.setattr(
@@ -1841,7 +1878,9 @@ class TestV2222PortfolioInsidersTab:
             lambda company, since_iso: {"status": "not_synced"})
         out = InsiderService().portfolio_clusters("account:1")
         assert out["rows"] == []
-        assert "nenhum cluster" in out["empty"].lower()
+        assert out.get("vlmo_not_synced") is True
+        assert "sincronize" in out["empty"].lower()
+        assert "nenhum cluster" not in out["empty"].lower()
 
     def test_failed_reads_disclose_the_ticker(self, monkeypatch):
         from webui.services.insiders import InsiderService

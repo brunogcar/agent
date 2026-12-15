@@ -1183,6 +1183,59 @@ tr.ir-subnote-row > td { padding: 0 !important; border-bottom: 1px solid var(--c
   font-size: 11.5px; color: var(--color-text-sec); text-align: right;
   white-space: nowrap;
 }
+/* [v2.2.2.3] U3b — THE CLUSTER ROW'S SPLIT COLUMNS (the user's ask:
+   "split the last one into proper columns with Registros - Semana -
+   Volume Total"): the 🏢 Registro de cluster rows read five spans now
+   — Ticker · Lado · Registros · Semana · Volume Total — the volume
+   right-aligned on the 1fr tail, the numbers mono tabular like every
+   signed read in the app. */
+.home-alert-item.home-alert-cluster {
+  grid-template-columns: minmax(44px, auto) minmax(52px, auto)
+                         minmax(56px, auto) minmax(72px, auto)
+                         minmax(0, 1fr);
+  justify-content: space-between;
+}
+.home-alert-item.home-alert-cluster .alert-n {
+  font-family: var(--font-mono); font-size: 12.5px;
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+  text-align: right;
+}
+.home-alert-item.home-alert-cluster .alert-wk {
+  font-size: 11.5px; color: var(--color-text-sec); white-space: nowrap;
+}
+.home-alert-item.home-alert-cluster .alert-vol {
+  font-family: var(--font-mono); font-size: 12.5px;
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+  text-align: right;
+}
+/* [v2.2.2.3] U4/U5 — THE DATA EX COLUMN (the user's ask: the 📅/💰
+   proventos cards gain the ex-date column beside the actionable
+   com/paga read): the row's own fifth span, the due column's own
+   muted styling. */
+.home-alert-item.home-alert-has-ex {
+  grid-template-columns: minmax(44px, auto) minmax(30px, auto)
+                         minmax(52px, auto) minmax(64px, auto) auto;
+}
+.home-alert-item .alert-ex {
+  font-size: 11.5px; color: var(--color-text-sec); text-align: right;
+  white-space: nowrap;
+}
+/* [v2.2.2.3] U3b/U4/U5 — THE COLUMN HEADERS row (the cards that
+   carry a cols array): a light label line above the items, the
+   same five tracks the rows below wear (the last label right-
+   aligned on the 1fr tail). */
+.home-alert-cols {
+  display: grid;
+  grid-template-columns: minmax(44px, auto) auto auto auto minmax(0, 1fr);
+  justify-content: space-between;
+  gap: var(--space-2);
+  align-items: center;
+  padding: 5px var(--space-4) 3px;
+  font-size: 10px; text-transform: uppercase;
+  letter-spacing: .04em; color: var(--color-text-sec);
+  border-bottom: 1px solid var(--color-border);
+}
+.home-alert-cols span:last-child { text-align: right; }
 .home-alert-empty {
   padding: var(--space-4);
   font-size: 12px;
@@ -1329,6 +1382,22 @@ tr.ir-subnote-row > td { padding: 0 !important; border-bottom: 1px solid var(--c
   font-size: 10.5px;
 }
 .home-alert-tabbed .home-alert-item .alert-val:empty { display: none; }
+/* [v2.2.2.3] the tabbed proventos rows keep their own five-column
+   read with the Data ex cell — the same even-gaps contract the
+   four-column v2.1.11 rule owns (space-between, the date wrapping
+   never truncating). */
+.home-alert-tabbed .home-alert-item.home-alert-has-ex {
+  grid-template-columns: minmax(44px, auto) minmax(30px, auto)
+                         minmax(52px, auto) minmax(64px, auto) auto;
+  justify-content: space-between;
+  column-gap: 6px;
+}
+.home-alert-tabbed .home-alert-item .alert-ex {
+  font-size: 11px;
+  white-space: normal;          /* the ex date NEVER truncates */
+  overflow-wrap: anywhere;
+  line-height: 1.25;
+}
 .home-alert-tabbed .home-alert-item .alert-due {
   font-size: 11px;
   white-space: normal;          /* the date NEVER truncates */
@@ -1603,6 +1672,12 @@ tr.ir-subnote-row > td { padding: 0 !important; border-bottom: 1px solid var(--c
 .identity-card .name {
   font-size: 20px; font-weight: 700; margin: 0;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  /* [v2.2.2.3] openai F7 — the EMPTY name still reserves its line: a
+     min-height keeps the two-line stack's geometry when both names
+     are absent (the header never shrinks under the 44px icon — the
+     consistent header geometry the review asked to verify) */
+  line-height: 1.2;
+  min-height: 24px;
 }
 /* [v2.2.2.1] openai's review — the trade name rides the NAME line's own
    tail (· nome de pregão), muted + smaller: the block stays two lines

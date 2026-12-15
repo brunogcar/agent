@@ -3710,6 +3710,15 @@ function homeAlertBodyHtml(card, list) {
       // every table in the app wears) and the value wears the DPA
       // chip (the payload's own {bg, color, range} from
       // skills/_colors/dpa.py — the salmon → blues range ranking).
+      // [v2.2.2.3] U3b — THE CLUSTER ROW'S SPLIT COLUMNS (the user's
+      // ask: "ticker - compra/venda - text with Registros Volume Total
+      // Semana → split the last one into proper columns"): Registros
+      // · Semana · Volume Total each own their own span now (the
+      // payload's cluster/n_br/week_br/vol_br fields), the header row
+      // above them naming the five columns.
+      // [v2.2.2.3] U4/U5 — THE DATA EX CELL (the user's ask: the 📅/💰
+      // proventos cards' rows carry ex_br — the paper's own ex-date
+      // — beside the actionable com/paga read).
       if (it.ticker) {
         var tkey = String(it.type_key || 'outros');
         var tkCss = 'prov-badge prov-badge-' +
@@ -3721,17 +3730,40 @@ function homeAlertBodyHtml(card, list) {
             '" title="Faixa de valor (DPA): ' + valEsc(it.dpa.range || '') +
             '">' + valCell + '</span>';
         }
+        var exCell = (it.ex_br && !it.cluster)
+          ? '<span class="alert-ex" title="Data ex — quando o papel ficou sem ' +
+            'direito">' + valEsc(it.ex_br) + '</span>' : '';
+        if (it.cluster) {
+          return '<div class="home-alert-row">' +
+            '<a class="home-alert-item home-alert-cluster" href="' +
+            (it.href || card.href || '/webui/carteira') + '" title="' +
+            valEsc(it.ticker + ' · ' + (it.type_label || '') + ' · ' +
+                   (it.value_br || '') +
+                   (it.due_br ? ' · ' + it.due_br : '')) + '">' +
+            '<span class="alert-tk">' + tkPillHtml(it.ticker) + '</span>' +
+            '<span class="alert-type"><span class="' + tkCss + '">' +
+            valEsc(it.type_label || '') + '</span></span>' +
+            '<span class="alert-n">' + valEsc(it.n_br || '—') + '</span>' +
+            '<span class="alert-wk">' + valEsc(it.week_br || '—') + '</span>' +
+            '<span class="alert-vol">' + valEsc(it.vol_br || '—') + '</span>' +
+            '</a>' +
+            '</div>';
+        }
         return '<div class="home-alert-row">' +
-          '<a class="home-alert-item" href="' +
+          '<a class="home-alert-item' + (exCell ? ' home-alert-has-ex' : '') +
+          '" href="' +
           // [v2.2.2.2] the per-item href override (the insider
           // cluster rows link to their OWN company's Insiders page).
           (it.href || card.href || '/webui/carteira') + '" title="' +
-          valEsc(it.ticker + ' · ' + (it.value_br || '') +
+          valEsc(it.ticker + ' · ' + (it.type_label || '') + ' · ' +
+                 (it.value_br || '') +
+                 (it.ex_br ? ' · ex ' + it.ex_br : '') +
                  (it.due_br ? ' · ' + it.due_br : '')) + '">' +
           '<span class="alert-tk">' + tkPillHtml(it.ticker) + '</span>' +
           '<span class="alert-type"><span class="' + tkCss + '">' +
           valEsc(it.type_label || '') + '</span></span>' +
           '<span class="alert-val">' + valCell + '</span>' +
+          exCell +
           '<span class="alert-due">' + valEsc(it.due_br || '—') + '</span>' +
           '</a>' +
           '</div>';
@@ -3769,6 +3801,16 @@ function homeAlertBodyHtml(card, list) {
         '</a>' +
         '</div>';
     }).join('') + '</div>';
+    // [v2.2.2.3] U3b/U4/U5 — the COLUMN HEADERS (the cards that
+    // carry a cols array — the 🏢 cluster card's five columns, the
+    // 📅/💰 proventos pair's Data ex column): a light label row
+    // above the items, the same grid the rows below wear
+    var _cols = (list && list.cols) || card.cols;
+    if (_cols && _cols.length) {
+      h = '<div class="home-alert-cols">' + _cols.map(function(c) {
+        return '<span>' + valEsc(c) + '</span>';
+      }).join('') + '</div>' + h;
+    }
     if (list && list.extra_br) {
       h += '<div class="home-card-sub home-alert-extra">' +
         valEsc(list.extra_br) + '</div>';

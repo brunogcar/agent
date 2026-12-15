@@ -2976,13 +2976,18 @@ class HomeService:
         """
         card: dict[str, Any] = {
             "key": "prov", "title": "📅 Próximos proventos",
-            "subtitle": "DPA anunciados · por data com",
+            # [v2.2.2.3] U4 — the ordering key is DATA EX now (the
+            # user's ask: "DPA anunciados · por data com → change to
+            # data ex"): the ex-date column + the ex-first sort; the
+            # due column keeps the ACTIONABLE date (com/paga)
+            "subtitle": "DPA anunciados · por data ex",
             "href": "/webui/carteira",
+            "cols": ["Ticker", "Tipo", "DPA", "Data ex", "Data"],
             "tabs": [],
             "empty": "Nenhum provento anunciado a caminho — os eventos "
                      "com data com (ou pagamento) futura aparecem aqui.",
             "tooltip": "Os próximos proventos ANUNCIADOS (DPA por ação, "
-                       "agrupados pela data com): a aba MINHA CARTEIRA "
+                       "ordenados pela DATA EX): a aba MINHA CARTEIRA "
                        "mostra só o que os tickers que você MANTÉM hoje "
                        "anunciaram; a aba TODOS mostra o mercado inteiro "
                        "(dividendo, JCP, rendimento… de qualquer ticker "
@@ -3012,13 +3017,18 @@ class HomeService:
             tlabel = HomeService._PROV_SHORT_TYPE.get(tkey, "OUTROS")
             dpa = (fmt_num(rate, decimals=4 if rate < 1 else 2))
             # [v2.1.7] the row reads the ACTIONABLE date (a past ex-date
-            # with a future payment reads "paga dd/mm"); the sort too.
+            # with a future payment reads "paga dd/mm").
+            # [v2.2.2.3] U4 — the ORDER is data ex now (the user's ask):
+            # sort_date = ex when the row has one (past ex + future pay
+            # sorts by its ex), pay only as the no-ex fallback; the
+            # DATA EX column shows it alongside the actionable date.
             if ex and ex >= today:
-                due, sort_date = f"com {_fmt_date(ex)}", ex
+                due = f"com {_fmt_date(ex)}"
             elif pay:
-                due, sort_date = f"paga {_fmt_date(pay)}", pay
+                due = f"paga {_fmt_date(pay)}"
             else:
-                due, sort_date = "anunciado", ""
+                due = "anunciado"
+            sort_date = ex or pay
             return {
                 # [v2.1.10] the row reads TICKER + TIPO as SEPARATE
                 # slots (the user's widgets.png: "split DIV and JCP from
@@ -3035,6 +3045,10 @@ class HomeService:
                 "type_label": tlabel,
                 "value_br": f"R$ {dpa}",
                 "dpa": HomeService._prov_dpa(rate),
+                # [v2.2.2.3] U4 — the DATA EX column (the user's ask):
+                # the ex-date always visible — the date the paper goes
+                # ex — beside the actionable com/paga read
+                "ex_br": (_fmt_date(ex) if ex else "—"),
                 "due_br": due,
                 "sort": (sort_date, tk, tkey),
             }
@@ -3187,12 +3201,10 @@ class HomeService:
                 ddm_failed = True
             all_rows = sorted(all_rows,
                               key=lambda r: (
-                                  # [v2.1.7] the actionable date owns the
-                                  # sort (a past-ex/future-pay record
-                                  # sorts by its PAYMENT, not its past ex).
-                                  (r["ex"]
-                                   if (r["ex"] and r["ex"] >= today) else
-                                   (r["pay"] or r["ex"])),
+                                  # [v2.2.2.3] U4 — the DATA EX owns the
+                                  # order (pay only as the no-ex fallback
+                                  # — the mine tab's own rule)
+                                  (r["ex"] or r["pay"] or ""),
                                   r["ticker"]))
         except FileNotFoundError:
             all_rows = []   # the B3 source was never synced — the honest
@@ -3214,6 +3226,9 @@ class HomeService:
                     "value_br": "R$ " + fmt_num(
                         r["rate"], decimals=4 if r["rate"] < 1 else 2),
                     "dpa": HomeService._prov_dpa(r["rate"]),
+                    # [v2.2.2.3] U4 — the DATA EX column (the mine tab's
+                    # own contract: ex always, pay as the fallback)
+                    "ex_br": (_fmt_date(r["ex"]) if r["ex"] else "—"),
                     # [v2.1.7] the actionable-date read (com when the ex
                     # is still ahead, paga when only the credit remains).
                     "due_br": ((f"com {_fmt_date(r['ex'])}"
@@ -3265,6 +3280,10 @@ class HomeService:
             "key": "prov_last", "title": "💰 Últimos proventos",
             "subtitle": "Pagos nos últimos 30 dias · mais recentes primeiro",
             "href": "/webui/carteira",
+            # [v2.2.2.3] U5 — the DATA EX column (the user's ask: the
+            # recent credits read WHEN the paper went ex alongside the
+            # payment date)
+            "cols": ["Ticker", "Tipo", "DPA", "Data ex", "Data"],
             "tabs": [],
             "empty": "Nenhum provento pago nos últimos 30 dias — os "
                      "créditos recentes aparecem aqui.",
@@ -3312,6 +3331,10 @@ class HomeService:
                 # [v2.1.11] the DPA chip payload (the same scheme every
                 # Proventos table wears) — see _prov_dpa.
                 "dpa": HomeService._prov_dpa(rate),
+                # [v2.2.2.3] U5 — the DATA EX column: when the paper
+                # went ex (the credit's own antecedent — "—" when the
+                # source carries no ex_date)
+                "ex_br": (_fmt_date(ex) if ex else "—"),
                 "due_br": (f"pago {_fmt_date(pay)}" if pay
                            else f"com {_fmt_date(ex)}"),
                 "sort": (_date_desc_key(credit), tk, tkey),
@@ -3454,6 +3477,9 @@ class HomeService:
                 "value_br": "R$ " + fmt_num(
                     r["rate"], decimals=4 if r["rate"] < 1 else 2),
                 "dpa": HomeService._prov_dpa(r["rate"]),
+                # [v2.2.2.3] U5 — the DATA EX column (the mine tab's
+                # own contract: "—" when the source carries no ex)
+                "ex_br": (_fmt_date(r["ex"]) if r["ex"] else "—"),
                 "due_br": f"pago {_fmt_date(r['pay'])}",
             })
         for tab_key, label, rows in (("mine", "Minha carteira", mine),
@@ -4007,6 +4033,12 @@ class HomeService:
             "subtitle": "Compras e vendas de administradores nos papéis "
                         "mantidos",
             "href": "/webui/carteira",
+            # [v2.2.2.3] U3b — the SPLIT COLUMNS (the user's ask: the
+            # old "ticker · lado · texto corrido" row becomes Ticker ·
+            # Lado · Registros · Semana · Volume Total — each value
+            # its own column, the header row above them)
+            "cols": ["Ticker", "Lado", "Registros", "Semana",
+                     "Volume Total"],
             "empty": "Nenhum cluster de insider (compra ou venda) nos "
                      f"últimos {HomeService._INSIDER_WINDOW_DAYS} dias "
                      "nos papéis mantidos.",
@@ -4060,14 +4092,19 @@ class HomeService:
         # disclosure note — the card says which tickers it could NOT
         # cover, never a clean "Nenhum registro" over partial data.
         vlmo_failed: list[str] = []
+        # [v2.2.2.3] openai F4 — the status-error answers disclose
+        # themselves: not_synced is db-level (the sync-hint empty,
+        # never a false "Nenhum cluster"), not_found is the engine's
+        # own honest no-data-for-this-ticker (silent), any other
+        # status joins the failed list.
+        vlmo_not_synced = False
         # [v2.2.2.2] BOTH SIDES, one walk: the readers pair up per side
         # (the windowed twins — the same expression-indexed shape, so
         # neither side ever re-opens the full-history hang the .1 round
         # closed). The items ride the ticker-pill row shape (the
         # renderer's it.ticker branch: the ending's hue + the side
-        # badge + the per-item href) and sort CHRONOLOGICALLY (week
-        # asc → ticker → side — the user's "display the info
-        # cronologicly").
+        # badge + the per-item href) and sort NEWEST-FIRST (week desc
+        # → ticker → side — [v2.2.2.3] the user's ordering ask).
         readers = (("compra", purchases_window, "compras"),
                    ("venda", sales_window, "vendas"))
         for tk in sorted(HomeService._held_tickers()):
@@ -4077,7 +4114,17 @@ class HomeService:
                 except Exception:
                     vlmo_failed.append(tk)
                     continue
-                if not isinstance(res, dict) or res.get("status") != "ok":
+                if not isinstance(res, dict):
+                    vlmo_failed.append(tk)
+                    continue
+                st = res.get("status")
+                if st == "not_synced":
+                    vlmo_not_synced = True
+                    continue
+                if st == "not_found":
+                    continue   # the engine's honest no-data answer
+                if st != "ok":
+                    vlmo_failed.append(tk)
                     continue
                 # week-key → [count, volume]
                 weeks: dict[str, dict[str, Any]] = {}
@@ -4111,15 +4158,25 @@ class HomeService:
                         "ticker": tk,
                         "type_key": badge,
                         "type_label": side,
+                        # [v2.2.2.3] U3b — the SPLIT-COLUMNS payload:
+                        # n_br (Registros) · week_br (Semana) ·
+                        # vol_br (Volume Total), each its own column
+                        # (the old value_br text stays as the title
+                        # tooltip's own string)
+                        "cluster": True,
+                        "n_br": fmt_num(w["count"], decimals=0),
+                        "week_br": _fmt_date(wk),
+                        "vol_br": fmt_brl(w["vol"]),
                         "value_br": (f"{w['count']} registros · "
                                      + fmt_brl(w["vol"])),
                         "due_br": f"semana de {_fmt_date(wk)}",
                         "href": f"/webui/company/{tk}/insiders",
                         "sort": (wk, tk, side),
                     })
-        # CHRONOLOGICAL — week asc, then ticker, then side (the
-        # timeline read; the old sort was -count, the user's report)
-        items.sort(key=lambda x: x["sort"])
+        # [v2.2.2.3] NEWEST-FIRST (the user's ask): week desc → ticker
+        # → side — the timeline reads today→past (the old sort was
+        # asc, the user's report)
+        items.sort(key=lambda x: x["sort"], reverse=True)
         del items[16:]
         card["items"] = items
         # [v2.2.1.14] openai — the VLMO partial disclosure rides the
@@ -4134,6 +4191,16 @@ class HomeService:
             else:
                 card["empty"] = (card.get("empty")
                                   + " — " + _bit)
+        # [v2.2.2.3] openai F4 — a missing VLMO db never wears the
+        # "Nenhum cluster" costume: the sync hint owns the empty
+        if vlmo_not_synced:
+            card["vlmo_not_synced"] = True
+            if not items:
+                card["empty"] = ("A fonte vlmo (CVM — movimentação de "
+                                 "valores mobiliários por administradores) "
+                                 "não está sincronizada — sincronize-a na "
+                                 "página Sincronização para ler os "
+                                 "clusters.")
         # [v2.2.1.14] openai — NO outer swallow: a card that catches its
         # own exception and answers empty items disguises the failure as
         # "no findings" (the exact false-empty class this round kills);
