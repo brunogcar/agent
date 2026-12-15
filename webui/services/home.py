@@ -1,7 +1,17 @@
 """webui/services/home.py — Painel (landing page) data service.
 
-[v2.2.1.14] The file's header dates its LAST round. The round's
-changes (openai's review on v2.2.1.13): _held_tickers RAISES on a
+[v2.2.2.1] The file's header dates its LAST round. The round's
+changes (the user's reports + the two LLM reviews on v2.2.2.0): the
+🏢 insider card rides the DEDICATED windowed read
+(vlmo.query_engine.purchases_window — the full-history query() with
+its REPLACE-normalized CNPJ defeated every index was the 45s+ Painel
+hang: "the widget doesn't add to the grid and the painel doesn't
+finish loading at all"); deepseek's stale "17-row" note retired; and
+the payload's kpi_catalog keeps carrying the category (confirmed
+clean — the .2.0 review could only read 393 of the file's lines).
+
+[v2.2.1.14] The round's changes (openai's review on v2.2.1.13):
+_held_tickers RAISES on a
 broken book read (never the empty-set swallow that made every
 held-tickers card report "no findings" over a failed store); the
 proventos pair renders honest PARTIAL states (a failed primary B3
@@ -268,7 +278,9 @@ _MIN_TRADES = 100    # liquidity gate for the gainers/losers ranking
 # crypto/commodities block joined it — deepseek 4's v2.1.14 review:
 # the stale "stays seven" note asked the next reader to "restore"
 # seven and silently drop the user's own asks). New entries stay
-# catalog options; the default is the 17-row list below.
+# catalog options; the default list below OWNS the count (deepseek's
+# v2.2.2.0 review flagged the stale "17-row" phrasing — the .18 macro
+# extension grew it to 29; read the list, never the note).
 # [v2.0.18] The LIVE index/crypto options (the user's ask: "i want to
 # add those 3 to 📈 KPIs macro … also Bitcoin and Ethereun") — the REAL
 # indices/crypto, not the ETF proxies the 📊 ticker cards track. The
@@ -4001,9 +4013,18 @@ class HomeService:
                        "registros declarados.",
             "items": [],
         }
-        from data_sources.cvm.vlmo.query_engine import (
-            query as _vlmo_q,
-        )
+        from data_sources.cvm.vlmo.query_engine import purchases_window
+        # [v2.2.2.1] THE DEDICATED WINDOWED READ (the card's own hang —
+        # see query_engine.purchases_window's docstring): the old
+        # ``query(company, limit=200)`` per held ticker walked the FULL
+        # history read (delivery join + anti-join + ORDER BY over all
+        # sessions, ~minutes on a real full-history db because the
+        # REPLACE normalization defeated every index) just to
+        # python-filter a 90-day window of compras — the user's report:
+        # the widget "doesn't add to the grid and the painel doesn't
+        # finish loading at all" (the 45s abort). The windowed read
+        # rides the same anti-join dedupe (a re-presented filing never
+        # double-counts a week) on the new expression indexes.
         # [v2.2.0] G.3 — THE WINDOW READS BRASÍLIA'S CALENDAR: the
         # service walked the HOST clock (date.today()), so a UTC-
         # hosted deployment at 21:00 BRT already sat on the next
@@ -4031,7 +4052,7 @@ class HomeService:
         vlmo_failed: list[str] = []
         for tk in sorted(HomeService._held_tickers()):
             try:
-                res = _vlmo_q(company=tk, limit=200)
+                res = purchases_window(tk, window_start)
             except Exception:
                 vlmo_failed.append(tk)
                 continue
@@ -4040,6 +4061,9 @@ class HomeService:
             # week-key → [count, volume, first_date]
             weeks: dict[str, dict[str, Any]] = {}
             for m in res.get("movements") or []:
+                # the windowed read already filtered to compras inside
+                # the window — the defensive guards stay (the honest
+                # card never trusts a fence it doesn't own).
                 tipo = str(m.get("Tipo_Movimentacao") or "").strip()
                 if not tipo.lower().startswith("compra"):
                     continue

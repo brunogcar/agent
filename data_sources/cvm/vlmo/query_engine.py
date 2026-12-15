@@ -4,6 +4,28 @@ Query modes:
   query(company=...)     -- recent insider transactions for a company
   query(company=..., by_role=True) -- grouped by role (director, officer, etc.)
   query(company=..., summary=True) -- net buy/sell summary per month
+  purchases_window(company=..., since_iso=...) -- [v2.2.2.1] the Painel
+      insider card's own windowed read (the compra records in the last
+      N days, deduped, no delivery join — the dedicated shape the 🏢
+      card builds its weekly clusters from).
+
+[v2.2.2.1] THE PERF CONTRACT (the user's report: the 🏢 Registros de
+compra widget HANGS the whole Painel past the 45s abort on a real
+full-history db): every WHERE term here filters the CNPJ through the
+REPLACE normalization, which defeated EVERY index the schema carried —
+query() degenerated into a full-table correlated anti-join (and the
+delivery join re-scanned its materialized subquery per outer row),
+measured in MINUTES per call at real scale (300k rows: >300s in the
+round's synthetic benchmark). Two fixes, both riding expression
+indexes TEXTUALLY IDENTICAL to the WHERE terms (SQLite matches an
+expression index only on the same shape — see catalog.SCHEMA_SQL):
+  1. _ensure_query_indexes() — an existing db gains the indexes on
+     the first read after this round (one writable connection, once
+     per process, never creating the db, never raising);
+  2. _query_history's delivery join is a CORRELATED MIN subquery now
+     (an index seek per movement row — the old materialized-scan
+     LEFT JOIN was the O(outer × groups) half of the hang even WITH
+     the indexes).
 """
 
 from __future__ import annotations
@@ -13,6 +35,63 @@ from typing import Any
 from data_sources.cvm._db import cnpj_digits
 from data_sources.cvm._bridge import _resolve_via_bridge, _auto_sync_bridge
 from data_sources.cvm._db import connect_vlmo
+
+# [v2.2.2.1] The ONE CNPJ normalization expression — the exact textual
+# shape the catalog's expression indexes carry (any drift between the
+# two silently costs the whole perf contract, so there is ONE home
+# both read from... well, one literal here and its twin in the SCHEMA —
+# the round's tests pin the two together).
+_CNPJ_NORM = "REPLACE(REPLACE(REPLACE(CNPJ_Companhia, '.', ''), '/', ''), '-', '')"
+
+# the once-per-process ensure flag (a failed attempt never retries —
+# a read-only filesystem or a busy db keeps answering on the old
+# plan; the next process tries again).
+_IDX_TRIED = False
+
+
+def _ensure_query_indexes() -> None:
+    """[v2.2.2.1] Create the expression indexes on an EXISTING db.
+
+    The sync path creates them with the schema (catalog.ensure_schema
+    runs on every sync, and CREATE INDEX IF NOT EXISTS is idempotent),
+    but a db synced BEFORE this round has neither — and the user
+    re-syncs on their own schedule, so the first insider read after
+    the upgrade pays the one-time build here (~seconds at real scale;
+    afterwards every query is an index seek). One writable connection,
+    ONCE per process; never creates the db (the not_synced contract
+    stays FileNotFoundError); never raises (any failure — a read-only
+    filesystem, a busy db, a locked WAL — just leaves the old plan
+    answering, and the flag means the next reader doesn't retry the
+    write mid-request).
+    """
+    global _IDX_TRIED
+    if _IDX_TRIED:
+        return
+    _IDX_TRIED = True
+    import sqlite3
+    try:
+        # the LOCAL import re-reads the module attribute at call time —
+        # a monkeypatched vlmo_db_path (the test kit's own seam) lands
+        # here too, not the module-import copy taken at boot.
+        from data_sources.cvm._db import vlmo_db_path
+        if not vlmo_db_path().exists():
+            return            # not_synced stays the honest answer
+        conn = connect_vlmo(read_only=False)
+        try:
+            conn.execute(
+                f"CREATE INDEX IF NOT EXISTS idx_vlmo_mov_cnpjn ON "
+                f"vlmo_movements({_CNPJ_NORM}, Data_Referencia, Versao)")
+            conn.execute(
+                f"CREATE INDEX IF NOT EXISTS idx_vlmo_doc_cnpjn ON "
+                f"vlmo_documents({_CNPJ_NORM}, Data_Referencia, Versao, "
+                f"Data_Entrega)")
+            conn.commit()
+        finally:
+            conn.close()
+    except (sqlite3.Error, OSError):
+        # a busy/locked/read-only db — the queries still answer on the
+        # old plan (slow, honest, never a crash)
+        pass
 
 
 def query(
@@ -42,6 +121,11 @@ def query(
     if not company:
         return {"status": "error", "error": "company is required"}
 
+    # [v2.2.2.1] the perf contract's own boot — an existing db gains
+    # the expression indexes before the first read (once per process,
+    # one writable connection; never creates, never raises).
+    _ensure_query_indexes()
+
     try:
         conn = connect_vlmo(read_only=True)
     except FileNotFoundError as e:
@@ -64,6 +148,73 @@ def query(
             return _query_by_role(conn, cnpj, company, limit)
         else:
             return _query_history(conn, cnpj, company, limit)
+    finally:
+        conn.close()
+
+
+def purchases_window(company: str, since_iso: str) -> dict:
+    """[v2.2.2.1] The Painel insider card's own windowed read.
+
+    The 🏢 Registros de compra card used to call ``query(company, limit=200)``
+    per held ticker — the FULL history read (delivery join + anti-join +
+    ORDER BY over all sessions) just to python-filter a 90-day window of
+    compras afterwards. On a real full-history db that is the minute-scale
+    walk that hung the whole Painel past its 45s abort (the user's report:
+    "tried to add widget 🏢 Registros de compra (insiders) — it doesn't
+    add to the grid and the painel doesn't finish loading at all").
+
+    This is the DEDICATED shape: the compras (Tipo_Movimentacao LIKE
+    'Compra%' — the prefix superset _query_by_role documents) from
+    ``since_iso`` on, DEDUPED by the same NOT EXISTS anti-join (a
+    re-presented filing never double-counts), NO delivery join (the card
+    never read Data_Entrega), NO order-by window over the whole history —
+    three columns only (date, type, volume: what the card's weekly
+    clusters consume). With the expression indexes this is a
+    single-digit-millisecond seek per ticker (the round's benchmark:
+    2ms @300k rows vs >300s for the old shape).
+
+    Args:
+        company:   Ticker, name fragment, or CNPJ (the same resolution
+                   query() rides).
+        since_iso: ISO lower bound for Data_Movimentacao ("2026-09-16").
+
+    Returns:
+        {status: ok|not_synced|not_found, cnpj?, movements:
+        [{Data_Movimentacao, Tipo_Movimentacao, Volume}, …]}
+    """
+    if not company or not since_iso:
+        return {"status": "error",
+                "error": "company and since_iso are required"}
+
+    _ensure_query_indexes()
+    try:
+        conn = connect_vlmo(read_only=True)
+    except FileNotFoundError as e:
+        return {"status": "not_synced", "error": str(e)}
+    try:
+        cnpj = _resolve_company_cnpj(conn, company)
+        if not cnpj:
+            return {"status": "not_found",
+                    "error": f"Company '{company}' not found in VLMO database"}
+        rows = conn.execute(
+            f"""SELECT m.Data_Movimentacao, m.Tipo_Movimentacao, m.Volume
+           FROM vlmo_movements m
+           WHERE {_CNPJ_NORM.replace('CNPJ_Companhia', 'm.CNPJ_Companhia')} = ?
+             AND m.Data_Movimentacao >= ?
+             AND m.Tipo_Movimentacao LIKE 'Compra%'
+             AND NOT EXISTS (
+                    SELECT 1 FROM vlmo_movements m2
+                    WHERE {_CNPJ_NORM.replace('CNPJ_Companhia', 'm2.CNPJ_Companhia')}
+                          = {_CNPJ_NORM.replace('CNPJ_Companhia', 'm.CNPJ_Companhia')}
+                      AND m2.Data_Referencia = m.Data_Referencia
+                      AND CAST(m2.Versao AS INTEGER) > CAST(m.Versao AS INTEGER)
+                 )
+           ORDER BY m.Data_Movimentacao DESC""",
+            (cnpj, since_iso),
+        ).fetchall()
+        return {"status": "ok", "company": company, "cnpj": cnpj,
+                "count": len(rows),
+                "movements": [dict(r) for r in rows]}
     finally:
         conn.close()
 
@@ -102,10 +253,21 @@ def _query_history(conn, cnpj: str, company: str, limit: int) -> dict:
     joins each movement on (CNPJ_Companhia + Data_Referencia + Versao),
     MIN(Data_Entrega) among the matching docs — the market reacts to
     the DELIVERY, not the movement date, and a reapresentação is not
-    the reaction day (the earliest delivery wins). The join is a LEFT
-    JOIN built defensively: a vlmo.db synced before the documents table
-    (or a documents file the zip didn't carry) degrades to
+    the reaction day (the earliest delivery wins). The join is built
+    defensively: a vlmo.db synced before the documents table (or a
+    documents file the zip didn't carry) degrades to
     Data_Entrega = NULL and the callers disclose the honest "—".
+    [v2.2.2.1] THE CORRELATED-MIN REWRITE (the perf contract — see
+    the module docstring): the delivery read rides a CORRELATED scalar
+    subquery now, ONE index seek per movement row on the documents'
+    expression index. The old shape materialized the whole GROUP BY
+    subquery and SCANned it per outer row — O(outer × groups), the
+    minute-scale half of the Painel hang even after the movements
+    indexes landed (SQLite's own EXPLAIN said "SCAN d LEFT-JOIN").
+    The semantics are IDENTICAL: MIN(Data_Entrega) over the docs
+    matching (normalized CNPJ, Data_Referencia, Versao) with the
+    delivery not null — the earliest delivery is still the reaction
+    day, a re-presented filing still keeps its original one.
     """
     # Normalize CNPJ for comparison (VLMO may have formatted CNPJs)
     select_sql = """SELECT m.Data_Movimentacao, m.Tipo_Cargo, m.Empresa,
@@ -114,14 +276,12 @@ def _query_history(conn, cnpj: str, company: str, limit: int) -> dict:
                          m.Descricao_Movimentacao, m.Intermediario,
                          m.Tipo_Operacao, m.Caracteristica_Valor_Mobiliario,
                          m.Data_Referencia"""
-    where_sql = """
-            WHERE REPLACE(REPLACE(REPLACE(m.CNPJ_Companhia, '.', ''), '/', ''), '-', '') = ?
+    where_sql = f"""
+            WHERE {_CNPJ_NORM.replace('CNPJ_Companhia', 'm.CNPJ_Companhia')} = ?
             AND NOT EXISTS (
                     SELECT 1 FROM vlmo_movements m2
-                    WHERE REPLACE(REPLACE(REPLACE(m2.CNPJ_Companhia, '.',
-                                                  ''), '/', ''), '-', '')
-                          = REPLACE(REPLACE(REPLACE(m.CNPJ_Companhia, '.',
-                                                    ''), '/', ''), '-', '')
+                    WHERE {_CNPJ_NORM.replace('CNPJ_Companhia', 'm2.CNPJ_Companhia')}
+                          = {_CNPJ_NORM.replace('CNPJ_Companhia', 'm.CNPJ_Companhia')}
                       AND m2.Data_Referencia = m.Data_Referencia
                       AND CAST(m2.Versao AS INTEGER) > CAST(m.Versao AS INTEGER)
                  )
@@ -130,27 +290,23 @@ def _query_history(conn, cnpj: str, company: str, limit: int) -> dict:
             ORDER BY m.Data_Movimentacao DESC
             LIMIT ?"""
     try:
-        # the delivery join: the earliest Data_Entrega per filing key
+        # the delivery read: the earliest Data_Entrega per filing key
         # (CNPJ + Data_Referencia + Versao) — a movement re-presented
-        # later keeps the ORIGINAL delivery as its reaction day
-        delivery_join = """
-            LEFT JOIN (
-                    SELECT REPLACE(REPLACE(REPLACE(CNPJ_Companhia, '.', ''),
-                                           '/', ''), '-', '') AS cnpj_n,
-                           Data_Referencia, Versao,
-                           MIN(Data_Entrega) AS Data_Entrega
-                    FROM vlmo_documents
-                    WHERE Data_Entrega IS NOT NULL
-                    GROUP BY cnpj_n, Data_Referencia, Versao
-                 ) d ON d.cnpj_n = REPLACE(
-                            REPLACE(REPLACE(m.CNPJ_Companhia, '.', ''),
-                                    '/', ''), '-', '')
-                    AND d.Data_Referencia = m.Data_Referencia
-                    AND d.Versao = m.Versao"""
+        # later keeps the ORIGINAL delivery as its reaction day. The
+        # correlated MIN rides the documents' expression index (the
+        # covering seek names Data_Entrega — an exact per-row lookup).
+        delivery_sub = f"""
+            (SELECT MIN(dd.Data_Entrega) FROM vlmo_documents dd
+             WHERE { _CNPJ_NORM.replace('CNPJ_Companhia', 'dd.CNPJ_Companhia') }
+                   = { _CNPJ_NORM.replace('CNPJ_Companhia', 'm.CNPJ_Companhia') }
+               AND dd.Data_Referencia = m.Data_Referencia
+               AND dd.Versao = m.Versao
+               AND dd.Data_Entrega IS NOT NULL) AS Data_Entrega"""
         rows = conn.execute(
-            select_sql.replace("m.Data_Referencia",
-                               "m.Data_Referencia, d.Data_Entrega")
-            + " FROM vlmo_movements m" + delivery_join + where_sql
+            select_sql.replace(
+                "m.Data_Referencia",
+                "m.Data_Referencia, " + delivery_sub)
+            + " FROM vlmo_movements m" + where_sql
             + order_sql,
             (cnpj, limit),
         ).fetchall()
@@ -217,7 +373,7 @@ def _query_by_role(conn, cnpj: str, company: str, limit: int) -> dict:
     match, so older rows stored as plain "Compra"/"Venda" keep counting.
     """
     rows = conn.execute(
-        """SELECT Tipo_Cargo,
+        f"""SELECT Tipo_Cargo,
                   COUNT(*) as transaction_count,
                   SUM(CASE WHEN Tipo_Movimentacao LIKE 'Compra%' THEN Quantidade ELSE 0 END) as total_bought,
                   SUM(CASE WHEN Tipo_Movimentacao LIKE 'Venda%' THEN Quantidade ELSE 0 END) as total_sold,
@@ -226,7 +382,7 @@ def _query_by_role(conn, cnpj: str, company: str, limit: int) -> dict:
                   MIN(Data_Movimentacao) as earliest_date,
                   MAX(Data_Movimentacao) as latest_date
            FROM vlmo_movements
-           WHERE REPLACE(REPLACE(REPLACE(CNPJ_Companhia, '.', ''), '/', ''), '-', '') = ?
+           WHERE {_CNPJ_NORM} = ?
            GROUP BY Tipo_Cargo
            ORDER BY volume_bought + volume_sold DESC
            LIMIT ?""",
@@ -258,14 +414,14 @@ def _query_by_tipo(conn, cnpj: str, company: str, limit: int) -> dict:
     them (compras/vendas); posse/desligamento count but sum 0.
     """
     rows = conn.execute(
-        """SELECT Tipo_Movimentacao,
+        f"""SELECT Tipo_Movimentacao,
                   COUNT(*) as transaction_count,
                   SUM(Quantidade) as total_qty,
                   SUM(Volume) as total_volume,
                   MIN(Data_Movimentacao) as earliest_date,
                   MAX(Data_Movimentacao) as latest_date
            FROM vlmo_movements
-           WHERE REPLACE(REPLACE(REPLACE(CNPJ_Companhia, '.', ''), '/', ''), '-', '') = ?
+           WHERE {_CNPJ_NORM} = ?
            GROUP BY Tipo_Movimentacao
            ORDER BY transaction_count DESC
            LIMIT ?""",
@@ -294,14 +450,14 @@ def _query_by_ativo(conn, cnpj: str, company: str, limit: int) -> dict:
     with its count, total quantity, total volume and date range.
     """
     rows = conn.execute(
-        """SELECT Tipo_Ativo,
+        f"""SELECT Tipo_Ativo,
                   COUNT(*) as transaction_count,
                   SUM(Quantidade) as total_qty,
                   SUM(Volume) as total_volume,
                   MIN(Data_Movimentacao) as earliest_date,
                   MAX(Data_Movimentacao) as latest_date
            FROM vlmo_movements
-           WHERE REPLACE(REPLACE(REPLACE(CNPJ_Companhia, '.', ''), '/', ''), '-', '') = ?
+           WHERE {_CNPJ_NORM} = ?
            GROUP BY Tipo_Ativo
            ORDER BY transaction_count DESC
            LIMIT ?""",
@@ -330,14 +486,14 @@ def _query_summary(conn, cnpj: str, company: str) -> dict:
     priced transactions).
     """
     rows = conn.execute(
-        """SELECT substr(Data_Movimentacao, 1, 7) as month,
+        f"""SELECT substr(Data_Movimentacao, 1, 7) as month,
                   COUNT(*) as transaction_count,
                   SUM(CASE WHEN Tipo_Movimentacao LIKE 'Compra%' THEN Quantidade ELSE 0 END) as bought,
                   SUM(CASE WHEN Tipo_Movimentacao LIKE 'Venda%' THEN Quantidade ELSE 0 END) as sold,
                   SUM(CASE WHEN Tipo_Movimentacao LIKE 'Compra%' THEN Volume ELSE 0 END) as volume_bought,
                   SUM(CASE WHEN Tipo_Movimentacao LIKE 'Venda%' THEN Volume ELSE 0 END) as volume_sold
            FROM vlmo_movements
-           WHERE REPLACE(REPLACE(REPLACE(CNPJ_Companhia, '.', ''), '/', ''), '-', '') = ?
+           WHERE {_CNPJ_NORM} = ?
              AND Data_Movimentacao IS NOT NULL
              /* [v2.1.11] openai 1.4 — the 24 rows were the 24 months
                 WITH events, which for an infrequently-traded company

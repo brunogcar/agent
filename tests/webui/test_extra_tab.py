@@ -3406,3 +3406,183 @@ class TestTheV2218Round(unittest.TestCase):
         self.assertIn("onerror", CARD)
         self.assertIn(".identity-icon {", self.CSS)
         self.assertIn(".identity-icon-row {", self.CSS)
+
+
+class TestTheV2221Round(unittest.TestCase):
+    """[v2.2.2.1] THE HONEST-PAINEL + VLMO-PERF + SPINOFF-ORGANIZE
+    ROUND — the user's stock-future chart ask (the family Σ GONE from
+    that page, the volumes as COLUMNS — openai's review asked for the
+    behavioral pins this class now carries), the month-code vocabulary
+    table beyond the Q26 example (X26 · Z26 · F27), and the
+    after-hours Preço médio dashed line with its honest gap."""
+
+    def setUp(self):
+        self.EXTRA = _read("webui/services/extra.py")
+
+    @staticmethod
+    def _trades(b3: Path, rows: list[tuple]) -> None:
+        import sqlite3
+        c = sqlite3.connect(str(b3 / "trades.db"))
+        c.execute("CREATE TABLE trades (TckrSymb,RptDt,LastPric,"
+                  "OscnPctg,NtlFinVol,TradQty)")
+        c.executemany("INSERT INTO trades VALUES (" +
+                      ",".join("?" * 6) + ")", rows)
+        c.commit()
+        c.close()
+
+    @staticmethod
+    def _after_hours(b3: Path, rows: list[tuple]) -> None:
+        import sqlite3
+        c = sqlite3.connect(str(b3 / "after_hours.db"))
+        c.execute("CREATE TABLE after_hours (TckrSymb TEXT, RptDt TEXT,"
+                  " LastPric TEXT, OscnPctg TEXT, MinPric TEXT,"
+                  " MaxPric TEXT, TradAvrgPric TEXT, TradQty TEXT,"
+                  " NtlFinVol TEXT)")
+        c.executemany("INSERT INTO after_hours VALUES (" +
+                      ",".join("?" * 9) + ")", rows)
+        c.commit()
+        c.close()
+
+    # ── the month-code vocabulary (openai's table, behavioral) ──────
+    def test_the_month_label_vocabulary_beyond_the_q26_example(self):
+        """openai's review on v2.2.2.0 — the tests only pinned the Q26
+        example; the vocabulary reads its own table now: X26 → nov/26,
+        Z26 → dez/26 (the December letter the .12 round added), F27 →
+        jan/27 (the year rollover), and a ticker without the future
+        shape answers '' (the table's own Mês cell renders the honest
+        '—' for it)."""
+        from webui.services.extra import _fut_month_label
+        self.assertEqual(_fut_month_label("PETROQ26"), "ago/26")
+        self.assertEqual(_fut_month_label("PETRX26"), "nov/26")
+        self.assertEqual(_fut_month_label("PETRZ26"), "dez/26")
+        self.assertEqual(_fut_month_label("PETRF27"), "jan/27")
+        # a non-future ticker carries no month to name
+        self.assertEqual(_fut_month_label("PETR4"), "")
+        self.assertEqual(_fut_month_label(""), "")
+        # the honest '—' cell rides when the label is empty (the
+        # futures table's own non-shape rows)
+        self.assertIn("if m_lbl else \"—\")", self.EXTRA)
+
+    # ── the stock-future chart: COLUMNS, no family Σ ───────────────
+    def test_the_stock_future_chart_is_columns_without_the_family_sum(self):
+        """[v2.2.2.1] U-C — the user's ask on the stock-future page
+        ("remove from chart volume da familia" + "make the volumes just
+        columns instead of stepped areas"): the family Σ dataset is
+        GONE there, every top-3 contract's volume rides as a BAR
+        (type 'bar', no stepped/fill keys, the same left R$ axis), and
+        the month-labeled price lines keep the right axis. The GENERIC
+        family pages keep the v2.2.2.0 Σ stepped area (that ask stays
+        — pinned here too)."""
+        import tempfile
+        from pathlib import Path
+        os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
+        from webui.services.extra import ExtraService
+        with tempfile.TemporaryDirectory() as td:
+            b3 = Path(td) / "b3"
+            b3.mkdir(parents=True)
+            # two contracts × two sessions (the chart needs its window)
+            self._trades(b3, [
+                ("PETROQ26", "2026-12-09", "38,45", "1,23",
+                 "123456789,00", "45000"),
+                ("PETROQ26", "2026-12-10", "39,10", "1,69",
+                 "150000000,00", "51000"),
+                ("PETRU26", "2026-12-09", "37,90", "1,10",
+                 "98000000,00", "32000"),
+                ("PETRU26", "2026-12-10", "38,30", "1,05",
+                 "112000000,00", "36000"),
+                # the generic family page's own rows (the Σ test reads
+                # the rights bucket on the same window)
+                ("PETR11", "2026-12-09", "0,28", "1,20", "1000,00",
+                 "3000"),
+                ("PETR11", "2026-12-10", "0,29", "3,57", "2000,00",
+                 "4000"),
+                ("PETR12", "2026-12-09", "0,11", "0,50", "400,00",
+                 "900"),
+                ("PETR12", "2026-12-10", "0,12", "9,09", "700,00",
+                 "800"),
+            ])
+            os.environ["WEBUI_DATA_ROOT"] = td
+            try:
+                rows = [{"TckrSymb": "PETROQ26"}, {"TckrSymb": "PETRU26"}]
+                # THE STOCK-FUTURE PAGE — columns, no Σ
+                chart = ExtraService()._trades_history_chart(
+                    rows, {}, bucket_id="stock_futures")
+                self.assertIsNotNone(chart)
+                ds = chart["chart_data"]["data"]["datasets"]
+                labels = [d["label"] for d in ds]
+                self.assertNotIn("Σ Vol. (R$) da família", labels)
+                vols = [d for d in ds if d["label"].startswith("Vol. (R$) —")]
+                self.assertEqual(len(vols), 2)   # one per contract
+                for v in vols:
+                    self.assertEqual(v["type"], "bar")
+                    self.assertNotIn("stepped", v)
+                    self.assertNotIn("fill", v)
+                    self.assertEqual(v["yAxisID"], "y")
+                    self.assertTrue(v["backgroundColor"].endswith("0.45)"))
+                # the price lines read the MÊS label on the right axis
+                lines = [d for d in ds if "Último" not in d["label"]
+                         and not d["label"].startswith("Vol.")]
+                self.assertEqual(
+                    {d["label"] for d in lines},
+                    {"ago/26 — PETROQ26", "set/26 — PETRU26"})
+                self.assertEqual({d["yAxisID"] for d in lines}, {"y1"})
+                # the column order: the volume bars ride FIRST so the
+                # price lines paint ON TOP of them
+                self.assertTrue(labels[0].startswith("Vol. (R$) —"))
+
+                # THE GENERIC FAMILY PAGE — the Σ stepped area stays
+                fam = ExtraService()._trades_history_chart(
+                    [{"TckrSymb": "PETR11"}, {"TckrSymb": "PETR12"}], {},
+                    bucket_id="rights")
+                fds = fam["chart_data"]["data"]["datasets"]
+                self.assertEqual(fds[0]["label"], "Σ Vol. (R$) da família")
+                self.assertTrue(fds[0]["stepped"])
+                self.assertTrue(fds[0]["fill"])
+                # …and no per-ticker volume columns ride the generic page
+                self.assertEqual(
+                    [d for d in fds if d["label"].startswith("Vol. (R$) —")],
+                    [])
+            finally:
+                os.environ.pop("WEBUI_DATA_ROOT", None)
+
+    # ── the after-hours dashed line + its honest gap ────────────────
+    def test_the_after_hours_avg_line_is_dashed_and_keeps_gaps(self):
+        """openai's review on v2.2.2.0 — the Preço médio series needs
+        its behavioral pin: the dataset EXISTS with borderDash, and a
+        session whose source row carries no TradAvrgPric keeps a NULL
+        point (the gap — never an invented value)."""
+        import tempfile
+        from pathlib import Path
+        os.environ.setdefault("AGENT_TEST_NO_DEPGUARD", "1")
+        from webui.services.extra import ExtraService
+        with tempfile.TemporaryDirectory() as td:
+            b3 = Path(td) / "b3"
+            b3.mkdir(parents=True)
+            # the 24/08 session carries NO TradAvrgPric (the None gap);
+            # the 26/08 one carries it — the line paints one point and
+            # keeps one gap.
+            self._after_hours(b3, [
+                ("AXIA3", "2026-08-24", "52,64", "-1,00", "52,60",
+                 "52,80", None, "8", "121071,00"),
+                ("AXIA3", "2026-08-26", "53,49", "-0,44", "53,40",
+                 "53,60", "53,45", "56", "898685,00"),
+            ])
+            os.environ["WEBUI_DATA_ROOT"] = td
+            try:
+                out = ExtraService().after_hours("AXIA3")
+                chart = out["sections"][0]
+                self.assertEqual(chart.get("type"), "chart")
+                ds = {d["label"]: d for d in
+                      chart["chart_data"]["data"]["datasets"]}
+                self.assertIn("Preço médio — AXIA3", ds)
+                avg = ds["Preço médio — AXIA3"]
+                self.assertEqual(avg["borderDash"], [6, 4])
+                self.assertEqual(avg["yAxisID"], "y1")
+                # the honest gap: the 24/08 session keeps None (never
+                # an invented average), the 26/08 one paints 53.45
+                self.assertEqual(avg["data"], [None, 53.45])
+                # the Último line rides beside it (both points real)
+                self.assertEqual(ds["Último — AXIA3"]["data"],
+                                 [52.64, 53.49])
+            finally:
+                os.environ.pop("WEBUI_DATA_ROOT", None)

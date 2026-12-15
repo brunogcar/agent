@@ -91,6 +91,49 @@ def test_contract_heatmap_export_keys_are_valid():
     assert validate_section(sec) == []
 
 
+def test_contract_proventos_card_sections_are_named():
+    """[v2.2.2.1] the user's stderr report: ``[webui-adapters] contract
+    violations in proventos:overview (PETR4): sections[0]: unknown type
+    'sustentabilidade'`` — the proventos head pair (Sustentabilidade ∥
+    Consistência) has rendered client-side since v2.1.5/v2.1.7, but the
+    contract's SECTION_TYPES never named the two card shapes, so EVERY
+    overview dispatch logged a false violation. The shapes are named
+    now — and the real service payload validates CLEAN (the test pins
+    the exact shapes ProventosService.overview emits, pair_with_next
+    included)."""
+    from webui.adapters.contract import validate_section
+    # the exact sustentabilidade shape proventos.py builds (the Valuation
+    # sustainability walk) — badge + the pre-formatted PT-BR numbers line
+    sust = {"type": "sustentabilidade",
+            "title": "Sustentabilidade dos proventos",
+            "badge": "segura",
+            "payout_br": "68,4%", "lucro_liquido_br": "R$ 36,7 bi",
+            "fco_br": "R$ 52,4 bi", "cobertura_fco_br": "1,4×",
+            "distribuicao_est_br": "R$ 25,0 bi", "note": "",
+            "pair_with_next": True}
+    assert validate_section(sust) == []
+    # the exact consistencia shape (the classification + the nums line)
+    cons = {"type": "consistencia",
+            "title": "Consistência dos proventos",
+            "classification": "crescimento consistente",
+            "classification_note": "O total anual cresce…",
+            "cagr3_br": "+12,3%", "cagr5_br": "+8,1%", "streak": 6,
+            "cv_br": "12%", "mix_div_br": "82%", "mix_jcp_br": "18%",
+            "nums": ["CAGR 3A +12,3%", "CAGR 5A +8,1%",
+                     "6 ano(s) seguidos pagando", "vol 12%",
+                     "mix 82% div × 18% JCP"]}
+    assert validate_section(cons) == []
+    # the shapes still REPORT real defects — a missing verdict field
+    # and a key outside the documented vocabulary
+    bad = {"type": "sustentabilidade", "title": "S", "payout_br": "1%"}
+    assert validate_section(bad)
+    bad2 = {"type": "consistencia", "title": "C",
+            "classification": "estável", "typo_key": True}
+    assert validate_section(bad2)
+    # a still-unknown type keeps flagging (the vocabulary is not open-ended)
+    assert validate_section({"type": "nova_coisa", "title": "?"})
+
+
 def test_dispatch_path_validates_a_typo():
     """The v2.0.9 round's zero-coverage finding: the suite never ran
     dispatch() — the guard itself was untested. A typo'd cell key

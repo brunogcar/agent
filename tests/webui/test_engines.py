@@ -401,13 +401,26 @@ def test_successful_fallback_retires_its_negative_stamp(monkeypatch):
     assert r2["missing"] == []
     assert calls["tv"] >= 2    # the batch re-ran (the .18 code skipped it)
 
-    # the late-straggler half of the same race is fenced at the source
-    # (a closure inside quotes() — unreachable from here): the failure
-    # path's fresh-row guard + the pop are pinned by text
-    assert "_neg.pop(k, None)" in Path(
-        live.__file__).read_text(encoding="utf-8")
-    assert "a fresh row already won this key's chain" in Path(
-        live.__file__).read_text(encoding="utf-8")
+    # the late-straggler half of the same race is BEHAVIORAL now
+    # ([v2.2.2.1] openai's coverage note answered: the .2.0 round could
+    # only pin the race by source text — "do not prove the race is
+    # handled" — the publication decision lives at module level and this
+    # test drives the exact completion order: a successful TV fallback
+    # lands FIRST, the straggler Yahoo failure lands SECOND, and the
+    # fresh row must stay unpoisoned; at the EXACT TTL boundary the
+    # comparison is strict (`< ttl`), so elapsed == ttl already lets the
+    # failure stamp its miss)
+    live._publish("iron", ({"key": "iron", "price": 1.0}, []), ttl=60.0)
+    assert "iron" in live._cache and "iron" not in live._neg
+    # the LATE failure — the fresh row already won this key's chain
+    live._publish("iron", (None, ["yahoo failed: HTTP 429"]), ttl=60.0)
+    assert "iron" in live._cache and "iron" not in live._neg
+    # the EXACT boundary: age the stamp to elapsed == ttl → NOT fresh
+    t, row = live._cache["iron"]
+    live._cache["iron"] = (t - 60.0, row)
+    live._publish("iron", (None, ["yahoo failed: HTTP 429"]), ttl=60.0)
+    assert "iron" in live._neg               # the miss may stamp now
+    assert live._cache["iron"][0] == t - 60.0  # the row itself never erased
 
 
 def test_positive_cache_serves_the_second_call(monkeypatch):

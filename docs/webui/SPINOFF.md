@@ -40,6 +40,16 @@
 > for), the KPI category consolidated into the backend payload (one
 > source of truth), and the future-month vocabulary homed in pure
 > Python — pure groundwork, nothing moves, `main` stays green.
+>
+> v2.2.2.1 adds THE SECOND READINESS ROUND (§12 — the honest-painel +
+> perf-contract pass): the user's four reports fixed (the contract
+> noise, the 🔥 selector joining the 💼 ⭐-only contract, the
+> stock-future columns, the 45s insider hang + the abort banner), the
+> .2.0 reviews adjudicated (deepseek's HIGH verified — the past-cap
+> definitions exist; openai's identity-header + test gaps answered),
+> and the VLMO engines gained the EXPRESSION-INDEX PERF CONTRACT the
+> wholesale move now carries with it — still zero file moves, `main`
+> green.
 
 ---
 
@@ -853,3 +863,127 @@ commit) — what was adopted, what was already clean
   `_SPLIT_CHAIN_AT` stamp map, the live quotes' `_neg` side) stay
   in-module dicts — module-level state is part of what the wholesale
   move carries; no registry abstraction was invented mid-stream.
+
+## 12 · The v2.2.2.1 readiness round (the honest-painel + perf-contract pass)
+
+The user's directive stands ("getting ready to make the spin off, we
+wont do it yet, we wont break agent repo — but we can organize the
+files, functions to be more effective"): the round answers the user's
+four bug reports + the two reviews of the v2.2.2.0 commit (deepseek +
+openai, pasted in full), and every change is still inside the moving
+surface. Nothing moves; `main` stays green; §11.3's no-break contract
+held.
+
+### 12.1 The user's four reports, fixed
+
+1. **THE CONTRACT NOISE** (`[webui-adapters] contract violations in
+   proventos:overview … unknown type 'sustentabilidade'`) — the
+   proventos head pair has rendered client-side since v2.1.5/v2.1.7,
+   but the contract's `SECTION_TYPES` never named the two card
+   shapes, so EVERY overview dispatch logged a false violation. The
+   vocabulary names them now (`sustentabilidade` + `consistencia`,
+   with their own key-vocabularies + validation) — and the tests pin
+   the exact shapes the service emits, `pair_with_next` included.
+   Cut-easer: the contract vocabulary is ONE place for the cut's
+   §8a API docs.
+2. **THE 🔥 SELECTOR JOINS THE 💼 CONTRACT** (the user's "make this
+   widget carteira selection CONTA:, behave like 💼 Carteira
+   (resumo)"): the heatmap's select rides the ⭐-only mode now (the ⭐
+   accounts only — no "Todas as contas", no 👤 user scopes — and the
+   select hides at zero ⭐), through the ONE new builder
+   `_hsScopeSelect` (both carteira widgets, one home, node-tested).
+   Cut-easer: another JS twin pair collapsed into one function.
+3. **THE STOCK-FUTURE CHART** (the user's "remove from chart volume
+   da familia" + "make the volumes just columns"): the page drops the
+   family Σ dataset and rides per-contract volume COLUMNS (bar
+   datasets, the same left R$ axis, the month-labeled price lines on
+   the right); the generic family pages KEEP the v2.2.2.0 Σ stepped
+   area. openai's review asked for exactly these behavioral pins —
+   they ride now (the X26/Z26/F27 month table, the bar shape, the
+   family's stepped Σ, the after-hours dashed médio + its honest
+   gap).
+4. **THE 45s INSIDER HANG** (the user's "tried to add widget ⚠️ Avisos
+   / 🏢 Registros de compra (insiders) — it doesn't add to the grid
+   and the painel doesn't finish loading at all") — the root cause
+   is measured and fixed (see §12.3): the card read the FULL VLMO
+   history per held ticker through a REPLACE-normalized CNPJ that
+   defeated every index (the synthetic benchmark: >300s at 300k rows).
+   The card now rides `purchases_window` — the dedicated windowed
+   read (compras only, deduped, no delivery join) on TWO new
+   expression indexes; the one-time index build lands on the first
+   read after the upgrade (no re-sync needed). The 45s abort banner
+   itself also stopped "breaking the css of the grid" — the error div
+   spans the full row now (`#home-grid > .error`).
+
+### 12.2 The v2.2.2.0 reviews, adjudicated
+
+- **deepseek's HIGH (resolved, no action)**: `_brazil_today_iso` /
+  `_today_iso` "absent" from `dividends.py` — they live at :824/:819,
+  past the review's ~378-line fetch cap (the file is 1,083 lines).
+  The default-path `_split_adjusted_rate` and `build_canonical_events`
+  raise no NameError. Lesson recorded for the next review prompt: a
+  fetch-capped read of a 1k-line file is a finding to VERIFY, not a
+  finding to fix.
+- **deepseek's LOW — the stale "17-row" comment** (accepted, fixed):
+  the note now says the list owns the count (29).
+- **deepseek's LOW — `kpi_catalog` category** (verified clean, no
+  action): the payload emits `{key, title, category}` per row
+  (home.py :5465) — the review could only read 393 of 5,475 lines.
+- **openai's LOW — the identity header could grow with a trade name**
+  (accepted, fixed): the trade name rides the NAME line's own tail
+  ("Full name · nome de pregão", muted 13px) — the block stays two
+  lines beside the 44px icon, the header keeps its height.
+- **openai's test gaps** (accepted, closed): the late-straggler quote
+  guard is BEHAVIORAL now (`_publish` extracted to module level — the
+  exact completion order: positive first, straggler failure second,
+  the row stays unpoisoned; the EXACT `elapsed == ttl` boundary is
+  pinned as strict `<`); the chart/month table got its behavioral pins
+  (§12.1.3).
+- **openai's verdict** ("would not block v2.2.2.0") + the standing
+  lesson (test the observable behavior, not the predicate) — both
+  recorded; this round's tests follow it throughout.
+
+### 12.3 The VLMO perf contract (the cut carries it now)
+
+The insider engines' reads filtered the CNPJ through
+`REPLACE(REPLACE(REPLACE(CNPJ_Companhia…)))` — an expression the
+schema's plain `idx_vlmo_mov_cnpj` could never serve. On a real
+full-history db every `query()` degenerated into a full-table
+correlated anti-join plus a delivery join that re-scanned its
+materialized subquery per outer row: >300s at 300k synthetic rows
+(the benchmark that drove the fix), minutes at real scale. The fix,
+all inside the moving surface:
+
+- **Two expression indexes** (movements: `(cnpj_norm,
+  Data_Referencia, Versao)`; documents: `(cnpj_norm,
+  Data_Referencia, Versao, Data_Entrega)`) — created by the schema on
+  every sync AND opportunistically by the first read after this
+  round (one writable connection, once per process, never creating
+  a missing db, never raising).
+- **The delivery join rewrite** — a correlated `MIN(Data_Entrega)`
+  subquery (an index seek per row) replaces the materialized-scan
+  LEFT JOIN; the semantics are identical (earliest delivery wins,
+  the >30-days-early clamp stays).
+- **The ONE literal** — `_CNPJ_NORM` in the query engine, pinned
+  against the catalog's index expressions by test (drift between the
+  two silently costs the whole contract).
+- **The dedicated `purchases_window`** — the Painel card's own shape
+  (compras, window, dedupe, three columns), 2ms at the 300k-row
+  benchmark vs >300s for the old full-history read.
+
+Why it matters to the SPIN-OFF: `data_sources/cvm` moves WHOLESALE
+(§4.3), so the engines' internal contracts move with it — this one is
+now documented and test-pinned instead of tribal knowledge. The
+generic rule for the standalone repo's own engines: a normalized JOIN
+key needs its expression index, and the query engine's WHERE literal
+and the catalog's index expression must stay the SAME STRING — the
+test owns that invariant now.
+
+### 12.4 What this round deliberately did NOT do (the §11.3 discipline held)
+
+- No file moves, no renames, no new boundary inventory entries.
+- No `extra.py` split (3,045 lines) — the phases own the service
+  splits (§6); splitting a 3k-line service mid-round is exactly the
+  churn the no-break contract forbids. Recorded here as the FIRST
+  Phase-1 candidate with its measured size.
+- No `webui/ports.py` repoint, no packaging trial — unchanged.

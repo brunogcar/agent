@@ -1,5 +1,13 @@
 /* webui/static/js/app.js — client-side app logic.
  *
+ * [v2.2.2.1] THE HONEST-PAINEL + VLMO-PERF + SPINOFF-ORGANIZE ROUND:
+ *   - _hsScopeSelect — the ONE CONTA: select builder (the 🔥 heatmap
+ *     joins the 💼 resumo's ⭐-only contract — the user's "behave like
+ *     💼 Carteira (resumo)" ask; one home, both widgets, node-tested).
+ *   - THE 45s ABORT BANNER spans the grid's full row now (the timeout
+ *     warning squeezed into ONE 12-col cell and "broke the css of the
+ *     grid" — the user's report; #home-grid > .error owns the span).
+ *
  * [v2.2.1.14] THE REVIEW-FIX + ALERT-ROW-GRID + USER-LOGO ROUND
  * (openai's review on v2.2.1.13 + the user's two reports):
  *   - THE BOOT NORMALIZES BEFORE IT FETCHES (openai 1 — the boot path
@@ -15583,6 +15591,27 @@ function _hsNormScope(cur, accounts, users, starOnly) {
   return ok ? cur : 'all';
 }
 
+// [v2.2.2.1] U-B — THE ONE CONTA: SELECT BUILDER (the user's ask on the
+// 🔥 widget: "make this widget carteira selection CONTA:, behave like
+// 💼 Carteira (resumo)" — the heatmap's select was the last full-catalog
+// one left): the 💼 resumo and the 🔥 heatmap now render the select
+// through ONE markup builder in the SAME ⭐-only mode (the ⭐ accounts
+// only — no 'Todas as contas', no 👤 user scopes, no unstarred
+// accounts), and the select HIDES itself when the book has zero ⭐
+// (the consolidated read stays). A pure string builder (no DOM) — the
+// node-extracted test kit executes it directly, no browser needed.
+function _hsScopeSelect(selId, selCls, ariaLabel, scope,
+                         accounts, users, starOnly) {
+  if (starOnly && !(accounts || []).some(function(a) { return a.watch; }))
+    return '';
+  return '<div class="home-sim-scope"><label for="' + selId + '" ' +
+    'class="home-sim-scope-l">Conta:</label>' +
+    '<select class="cart-select ' + esc(selCls || '') + '" id="' + selId +
+    '" aria-label="' + esc(ariaLabel) + '">' +
+    _hsScopeOptions(scope, accounts, users, starOnly) +
+    '</select></div>';
+}
+
 // the 💼 RESUMO shell — the body renders after the grid lands.
 function homePortCard(card, width) {
   var h = '<div class="home-card home-port-card painel-w-' +
@@ -15621,19 +15650,11 @@ function homePortRenderBody(cardData) {
   // is gone), and with zero ⭐ accounts the select hides entirely (the
   // consolidated read stays the honest answer).
   _homePortScope = _hsNormScope(_homePortScope, accounts, users, true);
-  var starAccs = accounts.filter(function(a) { return a.watch; });
-  var h = '';
-  if (starAccs.length) {
-    h += '<div class="home-sim-scope"><label for="home-port-acc" ' +
-      'class="home-sim-scope-l">Conta:</label>' +
-      '<select class="cart-select home-port-acc" id="home-port-acc" ' +
-      'aria-label="Conta do resumo">' +
-      // [v2.2.2.0] U2 — starOnly: the resumo's select offers ONLY the
-      // ⭐ accounts (no 'Todas as contas', no 👤 user scopes, no
-      // unstarred accounts) — the user's explicit ask, completed.
-      _hsScopeOptions(_homePortScope, accounts, users, true) +
-      '</select></div>';
-  }
+  // [v2.2.2.1] U-B — the ONE builder (star-only markup + the zero-⭐
+  // hide, one home for both carteira widgets).
+  var h = _hsScopeSelect('home-port-acc', 'home-port-acc',
+                         'Conta do resumo', _homePortScope,
+                         accounts, users, true);
   if (empty && !items.length) {
     body.innerHTML = h + '<div class="home-alert-empty">' +
       valEsc(empty) + '</div>';
@@ -15783,16 +15804,16 @@ function homeHeatRenderBody(cardData) {
   var hm = (cardData && cardData.heatmap) || {};
   // [v2.2.1.13] the persisted scope normalizes against the offered set
   // (the 💼 body's own contract — a phantom scope never re-fetches).
-  _homeHeatScope = _hsNormScope(_homeHeatScope, accounts, users);
-  var h = '';
-  if (accounts.length) {
-    h += '<div class="home-sim-scope"><label for="home-heat-acc" ' +
-      'class="home-sim-scope-l">Conta:</label>' +
-      '<select class="cart-select home-heat-acc" id="home-heat-acc" ' +
-      'aria-label="Conta da heatmap">' +
-      _hsScopeOptions(_homeHeatScope, accounts, users) +
-      '</select></div>';
-  }
+  // [v2.2.2.1] U-B — the 🔥 heatmap JOINS the 💼 contract (the user's
+  // ask: "make this widget carteira selection CONTA:, behave like
+  // 💼 Carteira (resumo)"): the normalization runs star-only now (a
+  // persisted user-scope/unstarred pick fences to the FIRST ⭐
+  // account, never a phantom the select never offered), and the select
+  // rides the ONE builder in the same mode.
+  _homeHeatScope = _hsNormScope(_homeHeatScope, accounts, users, true);
+  var h = _hsScopeSelect('home-heat-acc', 'home-heat-acc',
+                         'Conta da heatmap', _homeHeatScope,
+                         accounts, users, true);
   if (!hm.years || !hm.years.length) {
     body.innerHTML = h + '<div class="home-alert-empty">' +
       valEsc((cardData && cardData.empty) ||
@@ -16087,9 +16108,12 @@ function renderHome(grid, data) {
   if (_heatCardData && document.getElementById('home-heat-body')) {
     // [v2.2.1.14] openai 1 — the heatmap's own boot normalization (the
     // 💼 body's contract above — a phantom scope never re-fetches).
+    // [v2.2.2.1] U-B — star-only too (the 🔥 joins the 💼 contract:
+    // a persisted user-scope/unstarred pick lands on the FIRST ⭐
+    // account — the select never offered the old full catalog).
     _homeHeatScope = _hsNormScope(_homeHeatScope,
                                    _heatCardData.accounts || [],
-                                   _heatCardData.users || []);
+                                   _heatCardData.users || [], true);
     if (_homeHeatScope && _homeHeatScope !== 'all')
       _hsScopeRead(_heatCardData, 'heat');
     else homeHeatRenderBody(_heatCardData);

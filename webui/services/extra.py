@@ -1910,14 +1910,19 @@ class ExtraService:
         volume, do stepped area"): the Σ Vol. dataset rides stepped +
         fill (a session's total holds across the day — the step is the
         honest shape for a per-pregão total, a smooth curve invented
-        readings between sessions). On the STOCK-FUTURE page the
-        per-ticker volumes ride as stepped areas TOO (one per
-        top-3 instrument, each a TRANSLUCENT lighter shade of that
-        instrument's own line color — the user's "add volumn as
-        stepped area, per ticker, use lighter shade of line for each
-        ticker"), and the price lines' labels read the MONTH the
-        ticker is for ("ago/26 — PETR4Q26", the month-code letters
-        the user already provided) instead of the bare "Último —".
+        readings between sessions), and the price lines' labels read
+        the MONTH the ticker is for ("ago/26 — PETR4Q26", the
+        month-code letters the user already provided) instead of the
+        bare "Último —".
+        [v2.2.2.1] U-C — THE STOCK-FUTURE PAGE'S OWN SHAPE (the user's
+        ask there: "remove from chart volume da familia" + "make the
+        volumes just columns instead of stepped areas"): the family Σ
+        dataset is GONE from that page, the top-3 contracts' volumes
+        ride as BAR COLUMNS (a translucent fill of each contract's own
+        line color — a column per session, the honest per-pregão
+        read), and the month-labeled price lines keep the right axis.
+        The OTHER family pages (block trading, rights, warrants) keep
+        the v2.2.2.0 Σ stepped area — that ask is untouched.
         """
         # the odd-lot shape — a digit immediately before the final F
         # (the same rule tkFamilyColor's F variant rides)
@@ -1982,33 +1987,49 @@ class ExtraService:
                 "backgroundColor": rgba, "stepped": True, "fill": True,
                 "pointRadius": 0, "yAxisID": "y",
             }
-        datasets: list[dict[str, Any]] = [
-            _vol_dataset("Σ Vol. (R$) da família",
-                         [round(sum((v.get("vol") or 0.0)
-                                    for v in hist[d].values()), 2)
-                          for d in dates],
-                         "#0d9488", "rgba(13,148,136,0.16)"),
-        ]
+        # [v2.2.2.1] U-C — the stock-future page's own COLUMN shape (the
+        # user's ask: "make the volumes just columns instead of stepped
+        # areas"): a bar dataset on the same left R$ axis — the column
+        # IS the honest per-pregão read there (one bar per contract per
+        # session, no invented readings between sessions). The generic
+        # family pages (block trading, rights, warrants) KEEP the Σ
+        # stepped area — that ask stays.
+        def _vol_column(label: str, data: list, hue: str,
+                        rgba: str) -> dict:
+            return {
+                "type": "bar", "label": label, "data": data,
+                "backgroundColor": rgba, "borderColor": hue,
+                "borderWidth": 1, "yAxisID": "y",
+            }
         # [v2.2.2.0] U6 — the stock-future price lines' labels read the
         # MONTH the ticker is for ("ago/26 — PETR4Q26"); the other
         # families keep their own "Último —" label.
         _fut = bucket_id == "stock_futures"
+        datasets: list[dict[str, Any]] = []
+        if not _fut:
+            # the generic family read — the Σ stepped area (v2.2.2.0 U4)
+            datasets.append(_vol_dataset(
+                "Σ Vol. (R$) da família",
+                [round(sum((v.get("vol") or 0.0)
+                           for v in hist[d].values()), 2)
+                 for d in dates],
+                "#0d9488", "rgba(13,148,136,0.16)"))
         palette = ["#f59e0b", "#6366f1", "#e11d48"]
-        # [v2.2.2.0] U6 — the PER-TICKER VOLUME stepped areas (the
-        # stock-future page's own read: one per top-3 instrument, each
-        # a translucent lighter shade of that instrument's line color,
-        # on the SAME left R$ axis as the Σ — the user's "add volumn
-        # as stepped area, per ticker, use lighter shade of line for
-        # each ticker").
+        # [v2.2.2.1] U-C — the PER-TICKER VOLUME COLUMNS (the
+        # stock-future page's own read: one COLUMN SET per top-3
+        # contract, each a translucent fill of that contract's own
+        # line color, on the SAME left R$ axis — the user's "make the
+        # volumes just columns instead of stepped areas" + "remove
+        # from chart volume da familia" on the stock-future page).
         if _fut:
             for i, s in enumerate(top):
                 hue = palette[i % len(palette)]
                 r, g, b = (int(hue[j:j + 2], 16) for j in (1, 3, 5))
-                datasets.append(_vol_dataset(
+                datasets.append(_vol_column(
                     f"Vol. (R$) — {s}",
                     [round((hist[d].get(s) or {}).get("vol") or 0.0, 2)
                      for d in dates],
-                    hue, f"rgba({r},{g},{b},0.10)", width=1.0))
+                    hue, f"rgba({r},{g},{b},0.45)"))
         for i, s in enumerate(top):
             lbl = (f"{_fut_month_label(s)} — {s}"
                    if _fut and _fut_month_label(s) else f"Último — {s}")
@@ -2028,15 +2049,17 @@ class ExtraService:
             "última sessão (eixo dir.). Linhas quebradas = sem "
             "negócio no pregão.")
         if _fut:
+            # [v2.2.2.1] U-C — the stock-future page's own read: the
+            # per-contract volume COLUMNS (no Σ da família on this page)
             desc = (
                 "A atividade da família nos últimos pregões sincronizados "
-                "da fonte b3-api-trades (trades.db) — Σ Vol. R$ e o Vol. "
-                "R$ de cada contrato do top-3 (eixo esq., ÁREAS "
-                "ESCALONADAS em tons claros da própria cor de cada linha) "
-                "e o Último dos contratos mais negociados da última "
-                "sessão (eixo dir. — cada linha rotulada com o MÊS de "
-                "vencimento do contrato, ex. ago/26 = letra Q + 26). "
-                "Linhas quebradas = sem negócio no pregão.")
+                "da fonte b3-api-trades (trades.db) — o Vol. R$ de cada "
+                "contrato do top-3 (eixo esq., COLUNAS com o preenchimento "
+                "translúcido da própria cor de cada linha) e o Último dos "
+                "contratos mais negociados da última sessão (eixo dir. — "
+                "cada linha rotulada com o MÊS de vencimento do contrato, "
+                "ex. ago/26 = letra Q + 26). Linhas quebradas = sem "
+                "negócio no pregão.")
         return {
             "type": "chart",
             "title": "Evolução por pregão",

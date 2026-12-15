@@ -60,6 +60,16 @@ SECTION TYPES
                categories: [{items: [KPI, …]}, …]}
   heatmap     {type, title?, description?, columns: [str, …],
                rows: [[label, {text, bg, color, tooltip?}, …], …]}
+  [v2.2.2.1] the two proventos-only card sections the renderer knows:
+  sustentabilidade {type, title, badge, payout_br?, lucro_liquido_br?,
+                    fco_br?, cobertura_fco_br?, distribuicao_est_br?,
+                    note?}          — the badge + ONE inline numbers line
+  consistencia     {type, title, classification,
+                    classification_note?, nums: [str, …], …} — the
+                    "é pagador confiável?" verdict card
+  (both ride ONLY in proventos:overview payloads; app.js valSectionHtml
+  renders them — the contract now names them instead of flagging every
+  overview dispatch with a false "unknown type" violation.)
 
 KPI = {"label": str, "value": str, "tooltip": str?}
       value is a PRE-FORMATTED PT-BR string (apply_fmt) — the client only
@@ -70,7 +80,24 @@ from __future__ import annotations
 from typing import Any
 
 # Section types the generic renderer (app.js valSectionHtml) understands.
-SECTION_TYPES = ("chart", "table", "two_column", "ratio_grid", "heatmap")
+# [v2.2.2.1] 'sustentabilidade' + 'consistencia' join the vocabulary —
+# the proventos:overview head pair has rendered client-side since v2.1.5/
+# v2.1.7, but the contract never named them, so EVERY overview dispatch
+# logged "unknown type 'sustentabilidade'" (the stderr noise the user's
+# report carried). The vocabulary and the renderer agree now.
+SECTION_TYPES = ("chart", "table", "two_column", "ratio_grid", "heatmap",
+                 "sustentabilidade", "consistencia")
+
+# [v2.2.2.1] The proventos-only card sections' own key vocabulary (the
+# pre-formatted PT-BR strings + the verdict fields the renderer reads —
+# validate_section checks the shared ones, the optional *_br fields stay
+# lenient: the renderer prints what exists).
+_SUST_KEYS = {"type", "title", "badge", "payout_br", "lucro_liquido_br",
+              "fco_br", "cobertura_fco_br", "distribuicao_est_br", "note",
+              "pair_with_next"}
+_CONS_KEYS = {"type", "title", "classification", "classification_note",
+              "cagr3_br", "cagr5_br", "streak", "cv_br", "mix_div_br",
+              "mix_jcp_br", "nums", "pair_with_next"}
 
 
 # ── builders ────────────────────────────────────────────────────────────────
@@ -563,6 +590,31 @@ def validate_section(sec: Any, path: str = "section") -> list[str]:
                 for ii, item in enumerate(c["items"]):
                     issues.extend(_kpi_row_issues(
                         item, f"{path}.categories[{gi}].items[{ii}]"))
+    elif t == "sustentabilidade":
+        # [v2.2.2.1] the proventos head-pair badge card — validate_section
+        # checks the shared fields (title + the badge chip) and reports
+        # keys outside the documented vocabulary; the optional *_br
+        # numbers stay lenient (the renderer prints what exists).
+        if not isinstance(sec.get("title"), str):
+            issues.append(f"{path}.title: needs a str")
+        if not isinstance(sec.get("badge"), str):
+            issues.append(f"{path}.badge: needs a str (a validade)")
+        unknown = set(sec) - _SUST_KEYS
+        if unknown:
+            issues.append(f"{path}: unknown keys {sorted(unknown)}")
+    elif t == "consistencia":
+        # [v2.2.2.1] the "é pagador confiável?" card — the
+        # classification badge + the inline nums line.
+        if not isinstance(sec.get("title"), str):
+            issues.append(f"{path}.title: needs a str")
+        if not isinstance(sec.get("classification"), str):
+            issues.append(f"{path}.classification: needs a str")
+        nums = sec.get("nums")
+        if nums is not None and not isinstance(nums, list):
+            issues.append(f"{path}.nums: needs a list[str]")
+        unknown = set(sec) - _CONS_KEYS
+        if unknown:
+            issues.append(f"{path}: unknown keys {sorted(unknown)}")
     elif t == "heatmap":
         rows = sec.get("rows")
         if not isinstance(rows, list):

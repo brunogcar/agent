@@ -531,6 +531,14 @@ a:hover { text-decoration: underline; }
 /* [v2.1.1] Every card fills EXACTLY its span (the renderer writes
    grid-row: r / span h inline) — never auto-stretch, never shrink. */
 #home-grid > [data-painel-id] { height: 100%; }
+/* [v2.2.2.1] U-D — THE 45s ABORT / ERROR BANNER SPANS THE WHOLE ROW
+   (the user's report: the timeout warning "breaks the css of the grid
+   as well"): the abort banner and every error div painted INSIDE
+   #home-grid used to land as a SINGLE-CELL grid item — one 1/8th-wide
+   column with the message wrapped into a sliver while the other seven
+   columns sat empty. The full-row span reads as what it is: one
+   message, the whole width, the grid's own rhythm intact. */
+#home-grid > .error { grid-column: 1 / -1; padding: var(--space-5); }
 /* [v2.2.0.6] the #home-grid .kpi-* overrides are GONE — the base
    .kpi-card/.kpi-label/.kpi-value above ARE the Painel's style now
    (the centralization: one system, one edit, every page). Only the
@@ -1596,7 +1604,13 @@ tr.ir-subnote-row > td { padding: 0 !important; border-bottom: 1px solid var(--c
   font-size: 20px; font-weight: 700; margin: 0;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.identity-card .trade-name { color: var(--color-text-sec); font-size: 13px; }
+/* [v2.2.2.1] openai's review — the trade name rides the NAME line's own
+   tail (· nome de pregão), muted + smaller: the block stays two lines
+   beside the 44px icon (the v2.2.2.0 third line could outgrow it and
+   lift the header's height — the exact regression the review named). */
+.identity-card .name .tn {
+  color: var(--color-text-sec); font-weight: 500; font-size: 13px;
+}
 .identity-right { display: flex; gap: var(--space-5); align-items: flex-start; text-align: right; }
 .identity-right .metric .label { font-size: 10px; text-transform: uppercase; color: var(--color-text-sec); }
 .identity-right .metric .value { font-size: 16px; font-weight: 600; }

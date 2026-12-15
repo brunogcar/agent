@@ -34,10 +34,13 @@ market cap, shares). The registration tables live in the Visão Geral tab.
         {% else %}
         <div class="ticker">{{ header.ticker }}</div>
         {% endif %}
-        <div class="name">{{ header.name }}</div>
-        {% if header.trade_name and header.trade_name != header.name %}
-        <div class="trade-name">{{ header.trade_name }}</div>
-        {% endif %}
+        {# [v2.2.2.1] openai's review on v2.2.2.0 — THE TRADE NAME RIDE THE
+           NAME LINE (the three-line stack could outgrow the 44px icon and
+           grow the header the round promised to keep flat): "Full name ·
+           nome de pregão" — ONE ellipsis line, the trade name in its
+           muted 13px tone as the line's own tail. The block stays TWO
+           lines, the header stays the same height, the info stays. #}
+        <div class="name">{{ header.name }}{% if header.trade_name and header.trade_name != header.name %} <span class="tn">· {{ header.trade_name }}</span>{% endif %}</div>
       </div>
     </div>
   </div>

@@ -2204,9 +2204,13 @@ class TestV2113InsiderClusterCard:
         # AttributeError (the same order-dependence the .9 stash
         # diagnosis surfaced). The string form makes monkeypatch
         # import the module itself — order-independent.
+        # [v2.2.2.1] the card rides the DEDICATED windowed read
+        # (purchases_window — the full-history query() was the 45s+
+        # hang; the fixture keeps the out-of-window compra + the
+        # venda rows the card's own defensive guards still filter).
         monkeypatch.setattr(
-            "data_sources.cvm.vlmo.query_engine.query",
-            lambda company, limit=50, **kw: {
+            "data_sources.cvm.vlmo.query_engine.purchases_window",
+            lambda company, since_iso, **kw: {
                 "status": "ok", "company": company,
                 "movements": movements})
         card = _h.HomeService._insider_cluster_card()
@@ -2239,9 +2243,10 @@ class TestV2113InsiderClusterCard:
         # AttributeError (the same order-dependence the .9 stash
         # diagnosis surfaced). The string form makes monkeypatch
         # import the module itself — order-independent.
+        # [v2.2.2.1] the card's own read is purchases_window now.
         monkeypatch.setattr(
-            "data_sources.cvm.vlmo.query_engine.query",
-            lambda company, limit=50, **kw: {
+            "data_sources.cvm.vlmo.query_engine.purchases_window",
+            lambda company, since_iso, **kw: {
                 "status": "ok", "company": company,
                 "movements": movements})
         card = _h.HomeService._insider_cluster_card()

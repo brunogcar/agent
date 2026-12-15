@@ -75,6 +75,27 @@ CREATE INDEX IF NOT EXISTS idx_vlmo_mov_date ON vlmo_movements(Data_Movimentacao
 CREATE INDEX IF NOT EXISTS idx_vlmo_mov_tipo ON vlmo_movements(Tipo_Movimentacao);
 CREATE INDEX IF NOT EXISTS idx_vlmo_mov_cargo ON vlmo_movements(Tipo_Cargo);
 
+-- [v2.2.2.1] THE EXPRESSION INDEXES (the Painel insider-card hang —
+-- every query filters the CNPJ through the REPLACE normalization, so
+-- the plain idx_vlmo_mov_cnpj could never serve them: on a real
+-- full-history db each query() call degenerated into a full-table
+-- correlated anti-join scan measured in MINUTES, the 45s Painel abort
+-- and the "card that never loads" the user reported). The expressions
+-- below are TEXTUALLY IDENTICAL to the WHERE terms the query engine
+-- builds (SQLite matches an expression index only on the same shape),
+-- so the CNPJ equality, the anti-join's (CNPJ, Data_Referencia,
+-- Versao) seek and the delivery join's doc lookup all become index
+-- seeks. The query engine ALSO ensures these opportunistically on an
+-- existing db (one writable connection, once per process — see
+-- query_engine._ensure_query_indexes), so a db synced before this
+-- round gains them on the first insider read, no re-sync needed.
+CREATE INDEX IF NOT EXISTS idx_vlmo_mov_cnpjn ON vlmo_movements(
+    REPLACE(REPLACE(REPLACE(CNPJ_Companhia, '.', ''), '/', ''), '-', ''),
+    Data_Referencia, Versao);
+CREATE INDEX IF NOT EXISTS idx_vlmo_doc_cnpjn ON vlmo_documents(
+    REPLACE(REPLACE(REPLACE(CNPJ_Companhia, '.', ''), '/', ''), '-', ''),
+    Data_Referencia, Versao, Data_Entrega);
+
 -- Sync state
 CREATE TABLE IF NOT EXISTS sync_state (
     synced_at   TEXT,

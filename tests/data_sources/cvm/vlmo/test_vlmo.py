@@ -105,3 +105,249 @@ class TestStatusReporter:
         from data_sources.cvm.vlmo.status_reporter import status
         r = status()
         assert r["status"] == "not_synced"
+
+
+class TestTheV2221PerfContract:
+    """[v2.2.2.1] THE EXPRESSION-INDEX PERF CONTRACT (the user's
+    report: the 🏢 Registros de compra widget hung the whole Painel
+    past its 45s abort — "it doesn't add to the grid and the painel
+    doesn't finish loading at all"). The synthetic benchmark that
+    drove the fix: at 300k movement rows the OLD query() shape did not
+    finish in 300s (the REPLACE-normalized CNPJ defeated every index;
+    the delivery join re-scanned its materialized subquery per outer
+    row); with the expression indexes the rewritten reads answer in
+    milliseconds. The pins here: the indexes actually land on an
+    existing db through the query path, the dedicated windowed read
+    is CORRECT (window + compras-only + the anti-join dedupe), the
+    delivery join keeps its MIN semantics through the correlated
+    rewrite (a reapresentação keeps the ORIGINAL delivery day; a
+    >30-days-early doc drops to None), and a real-scale read answers
+    inside a generous CI bound."""
+
+    PETR = "33000167000101"          # the fixture's own CNPJ
+
+    def _indexes(self, db):
+        conn = sqlite3.connect(str(db))
+        try:
+            names = {r[1] for r in conn.execute(
+                "PRAGMA index_list('vlmo_movements')")}
+            docs = {r[1] for r in conn.execute(
+                "PRAGMA index_list('vlmo_documents')")}
+            return names, docs
+        finally:
+            conn.close()
+
+    def test_the_schema_carries_the_expression_indexes(self):
+        """A db created through the schema (a fresh sync) carries the
+        two expression indexes — the CREATE statements textually match
+        the query engine's WHERE expressions (SQLite matches an
+        expression index only on the same shape)."""
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            db = Path(td) / "vlmo.db"
+            conn = sqlite3.connect(str(db))
+            conn.executescript(SCHEMA_SQL)
+            conn.commit()
+            conn.close()
+            names, docs = self._indexes(db)
+            assert "idx_vlmo_mov_cnpjn" in names
+            assert "idx_vlmo_doc_cnpjn" in docs
+        from data_sources.cvm.vlmo import query_engine as qe
+        # the ONE literal: the catalog's expression and the engine's
+        # WHERE term are the same string (drift = silent perf loss)
+        assert qe._CNPJ_NORM in SCHEMA_SQL
+
+    def test_an_existing_db_gains_the_indexes_on_the_query_path(
+            self, tmp_path, monkeypatch):
+        """A db synced BEFORE this round has the old schema only — the
+        first query() after the upgrade creates the indexes
+        opportunistically (one writable connection; never creating a
+        missing db — not_synced stays the honest answer)."""
+        from data_sources.cvm.vlmo import query_engine as qe
+        # a PRE-ROUND db: the plain tables + the old indexes, NO
+        # expression indexes
+        db = tmp_path / "vlmo.db"
+        conn = sqlite3.connect(str(db))
+        conn.executescript(SCHEMA_SQL)
+        conn.execute("DROP INDEX idx_vlmo_mov_cnpjn")
+        conn.execute("DROP INDEX idx_vlmo_doc_cnpjn")
+        conn.execute(
+            "INSERT INTO vlmo_movements (CNPJ_Companhia, "
+            "Data_Movimentacao, Tipo_Movimentacao, Volume, "
+            "Data_Referencia, Versao) VALUES (?,?,?,?,?,?)",
+            (self.PETR, "2026-07-15", "Compra", 100.0, "2026-07-16", 1))
+        conn.commit()
+        conn.close()
+        monkeypatch.setattr("data_sources.cvm._db.vlmo_db_path", lambda: db)
+        # reset the once-per-process flag — the first reader of THIS
+        # db pays the (idempotent) ensure
+        qe._IDX_TRIED = False
+        try:
+            r = qe.query(company=self.PETR, limit=10)
+            assert r["status"] == "ok"
+            names, docs = self._indexes(db)
+            assert "idx_vlmo_mov_cnpjn" in names
+            assert "idx_vlmo_doc_cnpjn" in docs
+            # the flag latched — the second call is a plain read
+            assert qe._IDX_TRIED is True
+        finally:
+            qe._IDX_TRIED = False
+
+    def test_the_ensure_never_creates_a_missing_db(self, tmp_path, monkeypatch):
+        """not_synced stays the honest answer: a missing vlmo.db is
+        never CREATED by the index ensure (the read_only connect
+        raises FileNotFoundError — the writable path is only opened
+        when the file exists)."""
+        from data_sources.cvm.vlmo import query_engine as qe
+        gone = tmp_path / "nonexistent.db"
+        monkeypatch.setattr("data_sources.cvm._db.vlmo_db_path", lambda: gone)
+        qe._IDX_TRIED = False
+        try:
+            qe._ensure_query_indexes()
+            assert not gone.exists()
+            r = qe.query(company=self.PETR, limit=10)
+            assert r["status"] == "not_synced"
+        finally:
+            qe._IDX_TRIED = False
+
+    def test_purchases_window_filters_compras_and_dedupes(
+            self, tmp_path, monkeypatch):
+        """The 🏢 card's own read: compras only (the prefix superset —
+        'Compra a vista'), from the window's start, DEDUPED by the
+        anti-join (a re-presented v2 filing never double-counts the
+        v1 row), and the vendas/outside-window rows stay out."""
+        from data_sources.cvm.vlmo import query_engine as qe
+        db = tmp_path / "vlmo.db"
+        conn = sqlite3.connect(str(db))
+        conn.executescript(SCHEMA_SQL)
+        rows = [
+            # inside the window: a compra + a compra a vista (prefix
+            # superset) — both count
+            (self.PETR, "2026-10-01", "Compra", 100.0, "2026-10-02", 1),
+            (self.PETR, "2026-10-05", "Compra a vista", 200.0,
+             "2026-10-06", 1),
+            # the REAPRESENTAÇÃO: the same filing key at Versao 2 — the
+            # v1 row must drop (the anti-join), the v2 one stays
+            (self.PETR, "2026-10-08", "Compra", 300.0, "2026-10-09", 1),
+            (self.PETR, "2026-10-08", "Compra", 300.0, "2026-10-09", 2),
+            # a venda inside the window — never rides the card read
+            (self.PETR, "2026-10-10", "Venda", 999.0, "2026-10-11", 1),
+            # a compra OUTSIDE the window — filtered by the since bound
+            (self.PETR, "2026-01-02", "Compra", 50.0, "2026-01-03", 1),
+        ]
+        conn.executemany(
+            "INSERT INTO vlmo_movements (CNPJ_Companhia, "
+            "Data_Movimentacao, Tipo_Movimentacao, Volume, "
+            "Data_Referencia, Versao) VALUES (?,?,?,?,?,?)", rows)
+        conn.commit()
+        conn.close()
+        monkeypatch.setattr("data_sources.cvm._db.vlmo_db_path", lambda: db)
+        qe._IDX_TRIED = False
+        try:
+            r = qe.purchases_window(self.PETR, "2026-09-16")
+            assert r["status"] == "ok"
+            movs = r["movements"]
+            # the three counted reads: compra, compra a vista, the v2
+            # reapresentação — the venda, the out-of-window compra and
+            # the superseded v1 row never ride
+            assert len(movs) == 3
+            assert {m["Data_Movimentacao"] for m in movs} == {
+                "2026-10-01", "2026-10-05", "2026-10-08"}
+            assert all(m["Tipo_Movimentacao"].startswith("Compra")
+                       for m in movs)
+            assert sum(m["Volume"] for m in movs) == 600.0
+        finally:
+            qe._IDX_TRIED = False
+
+    def test_the_delivery_join_keeps_min_through_the_correlated_rewrite(
+            self, tmp_path, monkeypatch):
+        """_query_history's delivery read — the correlated-MIN rewrite
+        keeps the v2.1.12 semantics IDENTICAL: the earliest
+        Data_Entrega among the matching docs is the reaction day (a
+        later re-presentation never moves it), and the v2.1.13 clamp
+        drops a >30-days-early doc to the honest None."""
+        from data_sources.cvm.vlmo import query_engine as qe
+        db = tmp_path / "vlmo.db"
+        conn = sqlite3.connect(str(db))
+        conn.executescript(SCHEMA_SQL)
+        # one movement; its filing key has THREE docs: the earliest
+        # (2026-07-01) wins as the reaction day even though a later
+        # re-presentation (2026-07-20) exists
+        conn.execute(
+            "INSERT INTO vlmo_movements (CNPJ_Companhia, "
+            "Data_Movimentacao, Tipo_Movimentacao, Volume, "
+            "Data_Referencia, Versao) VALUES (?,?,?,?,?,?)",
+            (self.PETR, "2026-07-15", "Compra", 100.0, "2026-07-16", 1))
+        for entrega in ("2026-07-20", "2026-07-01", "2026-07-05"):
+            conn.execute(
+                "INSERT INTO vlmo_documents (CNPJ_Companhia, "
+                "Data_Entrega, Data_Referencia, Versao) "
+                "VALUES (?,?,?,?)",
+                (self.PETR, entrega, "2026-07-16", 1))
+        # a second movement whose own doc is >30 days EARLY — the clamp
+        # drops it to the honest None
+        conn.execute(
+            "INSERT INTO vlmo_movements (CNPJ_Companhia, "
+            "Data_Movimentacao, Tipo_Movimentacao, Volume, "
+            "Data_Referencia, Versao) VALUES (?,?,?,?,?,?)",
+            (self.PETR, "2026-08-30", "Compra", 200.0, "2026-08-31", 1))
+        conn.execute(
+            "INSERT INTO vlmo_documents (CNPJ_Companhia, "
+            "Data_Entrega, Data_Referencia, Versao) VALUES (?,?,?,?)",
+            (self.PETR, "2026-07-01", "2026-08-31", 1))
+        conn.commit()
+        conn.close()
+        monkeypatch.setattr("data_sources.cvm._db.vlmo_db_path", lambda: db)
+        qe._IDX_TRIED = False
+        try:
+            r = qe.query(company=self.PETR, limit=10)
+            assert r["status"] == "ok"
+            movs = {m["Data_Movimentacao"]: m for m in r["movements"]}
+            # the earliest delivery is the reaction day (MIN through
+            # the correlated rewrite)
+            assert movs["2026-07-15"]["Data_Entrega"] == "2026-07-01"
+            # the >30-days-early doc drops to the honest None (clamp)
+            assert movs["2026-08-30"]["Data_Entrega"] is None
+        finally:
+            qe._IDX_TRIED = False
+
+    def test_the_real_scale_read_answers_inside_the_ci_bound(
+            self, tmp_path, monkeypatch):
+        """The perf pin: a 60k-row db (the painel book read = one call
+        per held ticker) answers through BOTH reads inside a generous
+        bound — with the expression indexes the seek path answers in
+        milliseconds (the OLD shape measured >300s at 5× this scale:
+        the benchmark that drove the fix; the CI bound here is loose
+        enough for any runner while still catching a lost index, where
+        the anti-join's full scan alone crosses it)."""
+        import time
+        from data_sources.cvm.vlmo import query_engine as qe
+        db = tmp_path / "vlmo.db"
+        conn = sqlite3.connect(str(db))
+        conn.executescript(SCHEMA_SQL)
+        filler = [(f"{i % 30000:014d}", "2026-06-01", "Venda", 1.0,
+                   "2026-06-02", 1) for i in range(60_000)]
+        own = [(self.PETR, f"2026-{m:02d}-15", "Compra", 10.0,
+                f"2026-{m:02d}-16", 1) for m in range(1, 13)]
+        conn.executemany(
+            "INSERT INTO vlmo_movements (CNPJ_Companhia, "
+            "Data_Movimentacao, Tipo_Movimentacao, Volume, "
+            "Data_Referencia, Versao) VALUES (?,?,?,?,?,?)",
+            filler + own)
+        conn.commit()
+        conn.close()
+        monkeypatch.setattr("data_sources.cvm._db.vlmo_db_path", lambda: db)
+        qe._IDX_TRIED = False
+        try:
+            t0 = time.monotonic()
+            r1 = qe.purchases_window(self.PETR, "2026-01-01")
+            t1 = time.monotonic()
+            r2 = qe.query(company=self.PETR, limit=200)
+            t2 = time.monotonic()
+            assert r1["status"] == "ok" and len(r1["movements"]) == 12
+            assert r2["status"] == "ok" and r2["count"] == 12
+            # generous CI bounds (typical: milliseconds)
+            assert (t1 - t0) < 2.0, f"purchases_window: {t1 - t0:.2f}s"
+            assert (t2 - t1) < 4.0, f"query_history: {t2 - t1:.2f}s"
+        finally:
+            qe._IDX_TRIED = False

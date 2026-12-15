@@ -220,8 +220,10 @@ def test_css_and_asset_versions():
     # SIM-FIX + TERMO/AFTER-HOURS + INDICATOR-GROUPS round.
     # [v2.2.1.8] v=169 (JS) · v=172 (CSS) — the TAB-BAR-RETIRE +
     # CART-PILL-UNIFY + SCOPED-RISCO round.
-    assert "app.js?v=185" in _BASE
-    assert "app.css?v=184" in _BASE
+    # [v2.2.2.1] v=186 (JS) · v=185 (CSS) — the HONEST-PAINEL +
+    # VLMO-PERF + SPINOFF-ORGANIZE round.
+    assert "app.js?v=186" in _BASE
+    assert "app.css?v=185" in _BASE
     assert "v1.28.4" in _BASE
 
 
@@ -392,7 +394,7 @@ def test_css_vpill_shape_exists():
     assert ".v-pill-lg" in css
     base = (REPO / "webui" / "templates" / "base.html").read_text(encoding="utf-8")
     # [v2.2.1.2] the pins ride the CURRENT bumps (js v=163; css v=166)
-    assert "app.js?v=185" in base and "app.css?v=184" in base
+    assert "app.js?v=186" in base and "app.css?v=185" in base
     assert "v1.28.6" in base
 
 
@@ -787,7 +789,7 @@ def test_v2016_client_fixes_present():
     assert "/financeiro/red-flags" in tpl   # the href stays a deep link
     # (2) the current asset-version pins ([v2.2.1.5] — js v=166;
     # css v=169)
-    assert "app.js?v=185" in base and "app.css?v=184" in base
+    assert "app.js?v=186" in base and "app.css?v=185" in base
 
 def test_v2020_client_contracts_present():
     """[v2.0.20] The round's client contracts: (1) the ⭐ table's
@@ -1337,8 +1339,8 @@ def test_static_version_bumped():
     base = (TPL / "base.html").read_text(encoding="utf-8")
     # [v2.2.1.13] js v=177 / css v=176 (the SIGNED-BASIS + HONEST
     # WIDGETS + COPY-BUTTON round)
-    assert "app.css?v=184" in base
-    assert "app.js?v=185" in base
+    assert "app.css?v=185" in base
+    assert "app.js?v=186" in base
     assert "?v=102" not in base
 
 
@@ -1968,8 +1970,8 @@ def test_v220_the_cache_bust_bump():
     🧮 Termo + 🌙 After Hours subtabs, the indicator groups)."""
     base = _BASE
     # [v2.2.1.3] css rides v=167
-    assert 'app.css?v=184' in base
-    assert 'app.js?v=185' in base
+    assert 'app.css?v=185' in base
+    assert 'app.js?v=186' in base
 
 
 
@@ -4177,7 +4179,7 @@ class TestTheV22111Round:
         """The user's ask — the ⚠️ Alertas de preço tab rides every
         page's ⚙️ sidebar: the base template carries NO carteira gate
         on it and the JS version bumped (the module's own cache-bust)."""
-        assert 'app.js?v=185' in self.BASE
+        assert 'app.js?v=186' in self.BASE
         # the trio's top-level home + the panel bridge
         assert "function _alertsById(id) {" in self.JS
         assert "window.__cartAlertsRender = renderAlertsSection;" \
@@ -4335,8 +4337,8 @@ class TestTheV22112Round:
         assert "window.__cartRefreshState = null;" in self.JS
 
     def test_the_versions_bumped(self):
-        assert "app.js?v=185" in self.BASE
-        assert "app.css?v=184" in self.BASE
+        assert "app.js?v=186" in self.BASE
+        assert "app.css?v=185" in self.BASE
 
     def test_the_boot_normalizes_the_persisted_scope_first(self):
         """[v2.2.1.14] openai 1 (on v2.2.1.13) — the boot path re-read a
@@ -4631,8 +4633,8 @@ class TestTheV22116Round:
         assert 'f"COALESCE({c}, char(1))" for c in grp_cols' not in self.TK
 
     def test_the_versions_bumped_216(self):
-        assert "app.js?v=185" in self.BASE
-        assert "app.css?v=184" in self.BASE
+        assert "app.js?v=186" in self.BASE
+        assert "app.css?v=185" in self.BASE
 
 
 class TestTheV2216UserUiRound:
@@ -4786,8 +4788,10 @@ class TestTheV2220Round:
 
     def test_resumo_select_has_no_todas_as_contas(self):
         """U2 — the starOnly options list carries NO 'Todas as contas'
-        option (only the ⭐ accounts), while the heatmap's full-catalog
-        list keeps its own 'all' first slot untouched."""
+        option (only the ⭐ accounts); the full-catalog branch (the
+        builder's own documented vocabulary — the sim widget's ops-
+        aware select rides its own builder) keeps its 'all' first slot.
+        """
         import json
         fn = self._fn("_hsScopeOptions")
         accounts = [{"id": 7, "watch": True, "name": "Zé", "user_name": "U"},
@@ -4804,3 +4808,55 @@ class TestTheV2220Round:
         assert "account:7" in out["star"] and "account:5" not in out["star"]
         assert "Todas as contas" in out["full"]
         assert "account:7" in out["full"] and "account:5" in out["full"]
+
+    def test_the_scope_select_builder_is_star_only_and_hides_with_zero_stars(self):
+        """[v2.2.2.1] U-B — BEHAVIORAL: the ONE CONTA: select builder
+        (both carteira widgets ride it now — the 🔥 heatmap joins the 💼
+        resumo's ⭐-only contract, the user's "behave like 💼 Carteira
+        (resumo)" ask). Executed under node: with mixed accounts the
+        markup offers ONLY the ⭐ accounts (no 'Todas as contas', no
+        👤 user scopes, no unstarred accounts), and with ZERO ⭐ the
+        builder answers '' (the select hides — the consolidated read
+        stays the honest answer)."""
+        import json
+        fns = (self._fn("_hsScopeOptions") + "\n"
+               + self._fn("_hsScopeSelect"))
+        accounts = [{"id": 7, "watch": True, "name": "Zé", "user_name": "U"},
+                    {"id": 5, "watch": False, "name": "Mid", "user_name": "U"}]
+        out = self._node(
+            "function esc(s){return String(s);}\n" + fns + """
+            var A = %s;
+            var U = [{id: 'u1', name: 'U'}];
+            console.log(JSON.stringify({
+                star: _hsScopeSelect('home-heat-acc', 'home-heat-acc',
+                                      'Conta da heatmap', 'account:7',
+                                      A, U, true),
+                zero: _hsScopeSelect('home-heat-acc', 'home-heat-acc',
+                                    'Conta da heatmap', 'all',
+                                    [{id: 5, watch: false, name: 'Mid'}],
+                                    U, true)
+            }));
+        """ % json.dumps(accounts))
+        # the ⭐-only markup — the heatmap's own ids + aria label
+        assert 'id="home-heat-acc"' in out["star"]
+        assert 'aria-label="Conta da heatmap"' in out["star"]
+        assert "Todas as contas" not in out["star"]
+        assert "account:7" in out["star"] and "account:5" not in out["star"]
+        assert "u1" not in out["star"]          # no 👤 user scopes
+        # zero ⭐ — the select hides entirely
+        assert out["zero"] == ""
+
+    def test_the_heat_widget_wires_the_star_only_select(self):
+        """[v2.2.2.1] U-B — the WIRING pin: homeHeatRenderBody (and its
+        boot twin) call the shared builders with the ⭐-only flag — the
+        heatmap's own select is star-only exactly like the resumo's
+        (the user's ask; the render body is DOM-bound so the behavioral
+        test covers the builder, this pin covers the call)."""
+        i = self.JS.index("function homeHeatRenderBody")
+        seg = self.JS[i:i + 2500]
+        assert "_hsNormScope(_homeHeatScope, accounts, users, true)" in seg
+        assert "_hsScopeSelect('home-heat-acc'" in seg
+        assert "'home-heat-acc',\n                         'Conta da heatmap', _homeHeatScope," in seg
+        # the boot twin (renderHome's persisted-scope re-read) — star-only
+        j = self.JS.index("_heatCardData.users || [], true)")
+        assert "_hsNormScope(_homeHeatScope," in self.JS[j - 400:j + 60]
