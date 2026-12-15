@@ -2270,6 +2270,47 @@ function initCarteiraPage() {
       });
   }
 
+  // [v2.2.2.4] U2/U3 — THE PROVENTOS-MIX COLOR VOCABULARY + THE ONE
+  // DOUGHNUT BUILDER (the chart refactor): the palette was born
+  // TWICE in this closure (the legend's copy and the chart's private
+  // twin — the same six hexes maintained in two places, one round
+  // apart) and the two 🍩 donuts (renda por tipo · renda por ativo)
+  // each hand-rolled its own Chart.js construction. ONE vocabulary +
+  // ONE builder serve both charts now — the legend dots, the type
+  // slices and the tooltip reads all read the same map.
+  var MIX_COLORS = { div: '#F9CEA2', jcp: '#ECA6A6', rest: '#FFD96B',
+                     rend: '#DCB1C4', atm: '#BFB3DA', outros: '#CCD5E1' };
+  var MIX_NAMES = { div: 'Dividendos', jcp: 'JCP', rest: 'Restituição',
+                    rend: 'Rendimento', atm: 'At. monetária',
+                    outros: 'Outros' };
+  function buildMixDoughnut(canvas, keys, values, colors, read) {
+    // ONE doughnut: cutout 62%, no legend, the slice's own tooltip read
+    // (the "11,8% (R$ 590,56)" contract — `read(item)` returns the
+    // string, `item.dataIndex` is Chart.js 4's slice key), animation
+    // off, fixed size (the mounted twins' own shape; Chart.js never
+    // reflows it).
+    return new Chart(canvas.getContext('2d'), {
+      type: 'doughnut',
+      data: {
+        labels: keys,
+        datasets: [{
+          data: values,
+          backgroundColor: colors,
+          borderWidth: 1,
+        }],
+      },
+      options: {
+        cutout: '62%',
+        plugins: {
+          legend: { display: false },
+          tooltip: { enabled: true, callbacks: { label: read } },
+        },
+        animation: false,
+        responsive: false,
+      },
+    });
+  }
+
   function renderProventos(j) {
     var box = $('cart-proventos');
     if (!box) return;
@@ -2478,11 +2519,9 @@ function initCarteiraPage() {
     // (the user's ask: the chart AND the table get names), the type
     // donut moved from the old eventos pane, the por ativo donut is
     // NEW (income_mix.by_ticker).
-    var MIX_COLORS = { div: '#F9CEA2', jcp: '#ECA6A6', rest: '#FFD96B',
-                       rend: '#DCB1C4', atm: '#BFB3DA', outros: '#CCD5E1' };
-    var MIX_NAMES = { div: 'Dividendos', jcp: 'JCP', rest: 'Restituição',
-                      rend: 'Rendimento', atm: 'At. monetária',
-                      outros: 'Outros' };
+    // [v2.2.2.4] U2/U3 — the palette + names ride the closure-level
+    // ONE vocabulary (MIX_COLORS/MIX_NAMES above — the chart-refactor
+    // round retired this function's private twin copy)
     if (j.income_mix && j.income_mix.by_type &&
         Object.keys(j.income_mix.by_type).length) {
       var im = j.income_mix;
@@ -2673,57 +2712,29 @@ function initCarteiraPage() {
     });
     // [v2.2.0.2] mount the income-mix doughnut + [v2.2.0.8] the por
     // ativo doughnut (the canvases only exist when they rendered)
+    // [v2.2.2.4] U3 — THE CHART REFACTOR: both 🍩 ride the ONE
+    // buildMixDoughnut builder + the ONE palette vocabulary above
+    // (the two hand-rolled constructions — same cutout, same plugins,
+    // same destroy guard — were a copy apart)
     var mixCv = pane.querySelector('#prov-mix-chart');
     if (mixCv && typeof Chart !== 'undefined' && j.income_mix) {
       var im2 = j.income_mix;
-      var MIX_COLORS2 = { div: '#F9CEA2', jcp: '#ECA6A6', rest: '#FFD96B',
-                         rend: '#DCB1C4', atm: '#BFB3DA', outros: '#CCD5E1' };
       var keys2 = Object.keys(im2.by_type || {});
       if (keys2.length) {
         if (st.mixChart) { try { st.mixChart.destroy(); } catch (e) {} }
-        st.mixChart = new Chart(mixCv, {
-          type: 'doughnut',
-          data: {
-            labels: keys2,
-            datasets: [{
-              data: keys2.map(function(k) { return im2.by_type[k]; }),
-              backgroundColor: keys2.map(function(k) {
-                return MIX_COLORS2[k] || '#CCD5E1';
-              }),
-              borderWidth: 1,
-            }],
-          },
-          options: {
-            cutout: '62%',
-            plugins: { legend: { display: false },
-                       tooltip: { enabled: true,
-                         // [v2.2.0.9] THE SLICE READ (the user's ask:
-                         // "data on the ring chart display like 75,8%
-                         // (R$ 3.784,84) for each") — the % and the
-                         // BRL the old side list carried ride the
-                         // slice's own tooltip now. by_type_br ships
-                         // "R$ 3.784,84" (brl2 — the R$ comes
-                         // included), so the join reads exact.
-                         callbacks: { label: function(item) {
-                           // [v2.2.0.10] THE 0% () FIX (the user's report:
-                           // "labels show 0% () but should display like
-                           // 11,8% (R$ 590,56)") — Chart.js 4's tooltip
-                           // item carries the slice under `dataIndex`,
-                           // never `index` (a v2 leftover); the old read
-                           // indexed with undefined → pct miss → 0 and a
-                           // br miss → '' — the literal "0% ()".
-                           var k = keys2[item.dataIndex];
-                           var p = (im2.pct && im2.pct[k] != null)
-                             ? im2.pct[k] : 0;
-                           var br = (im2.by_type_br &&
-                                     im2.by_type_br[k]) || '';
-                           return String(p).replace('.', ',') +
-                             '% (' + br + ')';
-                         } } } },
-            animation: false,
-            responsive: false,
-          },
-        });
+        st.mixChart = buildMixDoughnut(
+          mixCv, keys2,
+          keys2.map(function(k) { return im2.by_type[k]; }),
+          keys2.map(function(k) { return MIX_COLORS[k] || '#CCD5E1'; }),
+          function(item) {
+            // [v2.2.0.9] THE SLICE READ ("75,8% (R$ 3.784,84)") +
+            // [v2.2.0.10] the dataIndex key (Chart.js 4 — never
+            // `index`, the v2 leftover behind the old literal "0% ()")
+            var k = keys2[item.dataIndex];
+            var p = (im2.pct && im2.pct[k] != null) ? im2.pct[k] : 0;
+            var br = (im2.by_type_br && im2.by_type_br[k]) || '';
+            return String(p).replace('.', ',') + '% (' + br + ')';
+          });
       }
     }
     var tkCv = pane.querySelector('#prov-tk-chart');
@@ -2732,43 +2743,22 @@ function initCarteiraPage() {
       var tkKeys = Object.keys(j.income_mix.by_ticker);
       if (tkKeys.length) {
         if (st.tkChart) { try { st.tkChart.destroy(); } catch (e) {} }
-        st.tkChart = new Chart(tkCv, {
-          type: 'doughnut',
-          data: {
-            labels: tkKeys,
-            datasets: [{
-              data: tkKeys.map(function(k) {
-                return j.income_mix.by_ticker[k].v;
-              }),
-              // [v2.2.0.9] THE PER-TICKER PALETTE — each ticker
-              // wears its OWN _pieColors slot (the same ring palette
-              // the 🏭/🎯 alocação donuts ride), matching the legend
-              // dots' inline colors; the old single-hue brand ramp
-              // retired (the user: "each have its color").
-              backgroundColor: _pieColors(tkKeys.length),
-              borderWidth: 1,
-            }],
-          },
-          options: {
-            cutout: '62%',
-            plugins: { legend: { display: false },
-                       tooltip: { enabled: true,
-                         // [v2.2.0.9] the slice read: "11,8% (R$
-                         // 590,56)" — the ticker's own pct + br
-                         // (brl2 ships the R$ included).
-                         callbacks: { label: function(item) {
-                           // [v2.2.0.10] the 0% () fix's own twin —
-                           // `dataIndex`, never `index` (Chart.js 4).
-                           var t = j.income_mix.by_ticker[
-                             tkKeys[item.dataIndex]] || {};
-                           var p = t.pct != null ? t.pct : 0;
-                           return String(p).replace('.', ',') +
-                             '% (' + (t.br || '') + ')';
-                         } } } },
-            animation: false,
-            responsive: false,
-          },
-        });
+        // [v2.2.0.9] THE PER-TICKER PALETTE — each ticker wears its OWN
+        // _pieColors slot (the same ring palette the 🏭/🎯 alocação
+        // donuts ride), matching the legend dots' inline colors
+        st.tkChart = buildMixDoughnut(
+          tkCv, tkKeys,
+          tkKeys.map(function(k) {
+            return j.income_mix.by_ticker[k].v;
+          }),
+          _pieColors(tkKeys.length),
+          function(item) {
+            // the slice read's own twin — "11,8% (R$ 590,56)",
+            // `dataIndex` per Chart.js 4
+            var t = j.income_mix.by_ticker[tkKeys[item.dataIndex]] || {};
+            var p = t.pct != null ? t.pct : 0;
+            return String(p).replace('.', ',') + '% (' + (t.br || '') + ')';
+          });
       }
     }
   }
@@ -4608,10 +4598,17 @@ function initCarteiraPage() {
         '· mais recentes primeiro <span class="muted">(últimos ' + days +
         ' dias)</span></h3></div>' +
         '<div class="cart-table-wrap"><table class="val-table cart-table"><thead><tr>' +
-        '<th>Ticker</th><th>Lado</th><th>Semana</th><th>Registros</th><th>Volume</th>' +
+        // [v2.2.2.4] U1 — ONE column vocabulary with the Painel's 🏢
+        // card: Ticker · Lado · Registros · Semana · Volume (the old
+        // Semana↔Registros order was the card's alone)
+        '<th>Ticker</th><th>Lado</th><th>Registros</th><th>Semana</th><th>Volume</th>' +
         '</tr></thead><tbody>' +
         rows.map(function(r) {
           var buy = r.side === 'compra';
+          // [v2.2.2.4-fix1] the VOLUME wears the side's own color + the
+          // compact dd/mm week — the SAME vocabulary the Painel's 🏢
+          // card now owns (the user's fit/color asks, adapted to this
+          // table as well); the row tooltip keeps the full week date
           return '<tr>' +
             '<td><a class="cart-tk" href="' + esc(r.href ||
               ('/webui/company/' + encodeURIComponent(r.ticker) + '/insiders')) +
@@ -4619,9 +4616,12 @@ function initCarteiraPage() {
               tkPillHtml(r.ticker) + '</a></td>' +
             '<td><span class="prov-badge prov-badge-' + (buy ? 'compras' : 'vendas') +
               '">' + (buy ? 'compra' : 'venda') + '</span></td>' +
-            '<td>semana de ' + esc(r.week_br || '—') + '</td>' +
             '<td>' + esc(String(r.count != null ? r.count : '—')) + '</td>' +
-            '<td>' + esc(r.vol_br || '—') + '</td>' +
+            '<td title="' + esc('semana de ' + (r.week_br || '—')) + '">' +
+              esc(String((r.week_br || '—').slice(0, 5))) + '</td>' +
+            '<td class="val-val"><span class="' + (buy ? 'val-pos' : 'val-neg') +
+              '" title="' + esc(r.vol_br || '') + '">' +
+              esc(r.vol_br || '—') + '</span></td>' +
             '</tr>';
         }).join('') + '</tbody></table></div>';
     }

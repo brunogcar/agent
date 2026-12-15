@@ -92,8 +92,18 @@ def _idx_cooldown(exc: Exception) -> None:
     if "locked" in msg or "busy" in msg:
         _IDX_ATTEMPTS += 1
         _IDX_LAST_CLASS = "busy"
+        # [v2.2.2.4] F6 — the exponent is CLAMPED before the pow: the
+        # attempts counter is unbounded, and ``60.0 * (2 ** n)``
+        # overflows the float conversion once 2**n passes the float
+        # range (n ≈ 1025 busy attempts — a db held busy across one
+        # retry per cooldown for ~42 days) — the OverflowError escaped
+        # this "never raises" contract straight into the read path.
+        # Any rung ≥ 2**7 already sits ON the 1h ceiling (60·128 =
+        # 7680s > 3600s), so the clamp changes no reachable delay —
+        # the pow simply never leaves the safe range again.
         _IDX_NEXT_AT = now + min(
-            _IDX_BUSY_BASE * (2 ** (_IDX_ATTEMPTS - 1)), _IDX_BUSY_CAP)
+            _IDX_BUSY_BASE * (2 ** min(_IDX_ATTEMPTS - 1, 7)),
+            _IDX_BUSY_CAP)
     elif ("readonly" in msg or "read-only" in msg
           or (isinstance(exc, OSError) and exc.errno in (13, 30))):
         _IDX_LAST_CLASS = "readonly"

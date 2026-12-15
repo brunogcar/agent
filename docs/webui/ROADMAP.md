@@ -428,6 +428,32 @@ Every entry answers the same three questions, always in this order:
 > full engineering detail lives in each round's commit; this is the
 > reader's index, not the history book.
 
+### REVIEW-20 (v2.2.2.4) — THE DATE-SEMANTICS + ALIGNMENT + USER-UI WAVE ROUND (the review of v2.2.2.3 + the user's fix1 asks)
+
+**Result**: shipped, each finding pinned by a regression test (painel date-semantics · vlmo overflow · governanca company-cluster honesty · the static alignment pins); the closure audit RETIRED with the round's own user ask (the script · the manifest · the per-suite gate deleted — test-only artifacts; the surviving boundary tests read the source tree directly).
+
+**Shipped (the review of v2.2.2.3, F1–F8):**
+- F1 (P1) — the 📅/💰 "Data ex" column reads the TRUE data-ex (the model's data_ex — B3 session-resolved through the engine's ONE _resolve_data_ex · the DDM's own ex_date · "—" when unresolved), never the com anchor the ex_date alias carried; the 📅 ordering rides the data-ex (com as the unresolved fallback). The painel agenda twins were the last surfaces reading the alias.
+- F2 (P2) — the DDM record_date substitute is gone on every path (the cards' inline agenda twins + the engine's _merge_ddm): record_date IS the data-com (the com anchor — the "com dd/mm" read + the future window), never a data-ex; a row without ex_date reads the honest "—"; the dedupe window rides the com anchors on both sides.
+- F3 (P2) — the closure gate had pinned the EDGE quartet (internal_edges · agent_only_edges joined the module counts); the round's own user ask then RETIRED the whole apparatus ("i dont want those files if they are worthless, just part of tests"): the audit script · the unversioned manifest · the per-suite gate are DELETED — the numbers stay recorded in SPINOFF §13.1/§14 and Phase 2 re-walks the closure then.
+- F4 (P2) — the company page's cluster pair is the last honest-contract surface: the windowed 400-row read is the ONLY feed the sections count from — the old preview fallback (the capped 20-row read rebuilding clusters on the windowed read's error path) is gone; a failed read hides the sections (never understated, never a false cluster).
+- F5 (P2) — the reverse=True sorts flipped the whole tuple (the same-week cluster rows read Z→A); the two-pass stable sort owns the ordering (tie-breakers asc, the week desc on top) on the carteira tab + the Painel 🏢 card.
+- F6 (P2) — the VLMO ladder's exponent is CLAMPED (2**min(n-1, 7)): the unbounded pow overflowed the float conversion at ~1025 busy attempts — the OverflowError escaped the "never raises" contract into the read path; any rung ≥ 2⁷ already sits on the 1h ceiling, so no reachable delay changed.
+- F7 (P3) — the column headers wear the rows' OWN tracks: per-shape modifier classes (cols-cluster · cols-ex) whose templates mirror the rows' track-for-track + the same column-gap/padding (the old generic template matched neither shape — the labels drifted off the cells).
+- F8 (P3) — the renderer PICKS the header's shape from the rows it labels (cluster rows → the cluster tracks · ex-carrying rows → the has-ex ones).
+
+**The user's round (U1–U4):**
+- U1 — ONE column vocabulary on the two cluster surfaces (the carteira 🕵️ table rides the 🏢 card's Ticker · Lado · Registros · Semana · Volume).
+- U2/U3 — the proventos-mix 🍩 pair rides ONE doughnut builder + ONE color vocabulary (the palette was born twice in the same file, one round apart).
+- U4 — the fired ⚠️ alert rows click into the ticker's OWN company page (PETR4 crossed → see PETR4 — the carteira fallback the rows inherited is gone).
+
+**The user's fix1 wave (the same v2.2.2.4 commit):**
+- The 🕰️ O que mudou digest + THREE groups: 🏢 Registro de cluster (new clusters on the carteiras' companies) · 💰 Últimos proventos (dia pagamento — the payments group renamed) · 📅 Próximos proventos (dia data ex).
+- 🏢 cluster widget: FITS a 2-column placement (Volume Total → Volume · compact dd/mm week · 11px volume · tighter tracks) and the volume reads GREEN on compra / RED on venda.
+- 💰/📅: DATA → DATA PAG. with the DATE ALONE (no pago/com/paga words); 💰 orders by DATA EX, newest first (the old sort rode the credit date).
+- ⚠️/🌐: the widget's HEADER opens ⚙️ Configurações on the matching section, and every entry carries a 🚫 delete (the price alert's DELETE by id · the market rule filtered out of painel.market_alerts by identity).
+- Insiders: the Volume Mensal chart's sold bars ride NEGATIVE + the line is the CUMULATIVE running net (title/legend/description renamed — "acumulado"); the Movimentações/Mensal/Por-Cargo tables' volume columns wear the same green/red fonts; the carteira 🕵️ table matches.
+
 ### REVIEW-19 (v2.2.2.3) — THE CLOSURE-COMPLETENESS + HONEST-CLUSTER ROUND (openai on v2.2.2.2)
 
 **Result**: shipped, each finding pinned by a regression test (vlmo 20 · painel-carteira-governanca insiders · the re-frozen closure gate); the audit's own numbers moved — the manifest re-froze at 864 closure modules (580 moving · 284 agent-root transitive) with the §4.7 direct table at 90 edges / 20 distinct modules.

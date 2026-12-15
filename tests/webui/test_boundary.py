@@ -425,8 +425,12 @@ INVENTORY: dict[str, set[str]] = {
     # (build_canonical_events — the model + TTM basis the engine's
     # docstring owns; the Proventos tab, the Valuation DPA/DY and the
     # Carteira's credit read the SAME events the SAME way).
+    # [v2.2.2.4] F1 — home.py joined the engine's consumers: the
+    # painel cards' agenda twins resolve their TRUE data-ex through
+    # the engine's ONE _resolve_data_ex (the canonical model's own
+    # resolver — the ONE-home rule; the round's +1 internal edge).
     "skills.cvm.calculations.engines.dividends":
-        {"webui.services.proventos"},
+        {"webui.services.home", "webui.services.proventos"},
     "skills.cvm.calculations.engines.price":
         {"webui.services.backtest", "webui.services.company",
          "webui.services.comparison", "webui.services.financials",
@@ -869,120 +873,15 @@ def test_no_agent_tree_imports_webui():
         "SPINOFF.md principle 1):\n  " + "\n  ".join(offenders))
 
 
-# ═══ [v2.2.2.3] THE PHASE-0.5 CLOSURE AUDIT — the RECURSIVE closure ════
-# SPINOFF.md §14's freeze instrument: scripts/spinoff_closure_audit.py
-# walks the moving trees + the launcher + the §4.7 compat chain AND,
-# since openai F1+F2, every repo module they import (relative imports
-# resolved, computed dynamic-import callsites classified — never
-# trusted) and emits docs/webui/spinoff-closure-v2.2.2.3.json. The
-# frozen numbers below are the Phase 0.5 snapshot — a change here
-# means the moving surface moved: DECIDE it (update the manifest +
-# SPINOFF.md §14 with the reasoning, or revert the edge).
+# ═══ [v2.2.2.4-fix1] THE CLOSURE AUDIT RETIRED ══════════════════════════
+# The user's ask ("i dont want those files if they are worthless, just
+# part of tests"): the Phase-0.5 instrument (scripts/
+# spinoff_closure_audit.py), the frozen manifest (docs/webui/
+# spinoff-closure.json — the versioned twins were already gone) and the
+# gate that re-ran the walk on every suite pass are DELETED. The
+# boundary tests that survive (the inventory + the one-way seam + the
+# dynamic-path rule above) read the source tree directly — they never
+# needed the manifest. The numbers the audit froze stay recorded in
+# SPINOFF.md §13.1/§14 (the historical walk), and the spin-off's own
+# Phase-2 re-verification re-walks the closure then.
 
-import json as _json
-import subprocess as _subprocess
-import sys as _sys
-
-_FROZEN_CLOSURE = {
-    "modules": 864,          # the closed walk: 580 moving + 284 agent-root
-    "moving_modules": 580,
-    "agent_root_modules": 284,
-    # the DIRECT moving→agent edges the compat-package decisions must
-    # answer (§4.7's table — the v2.2.2.3 audit's better ImportFrom
-    # handling surfaced the gateway routes' seven SUBMODULES and
-    # tools.report_ops.html, which the v2.2.2.2 walk had collapsed
-    # into their parents; the compat chain's own config_backend.* +
-    # tracer_engine deps ride summary.compat_chain_agent now)
-    "agent_only": {
-        "core.atomic_write", "core.br_validator", "core.config",
-        "core.db_wal", "core.gateway_backend.routes",
-        "core.gateway_backend.routes.chat",
-        "core.gateway_backend.routes.health",
-        "core.gateway_backend.routes.metrics",
-        "core.gateway_backend.routes.reports",
-        "core.gateway_backend.routes.tasks",
-        "core.gateway_backend.routes.traces",
-        "core.gateway_backend.routes.websocket",
-        "core.tracer", "registry",
-        "tools.browser_ops.factory", "tools.browser_ops.loop",
-        "tools.browser_ops.state", "tools.report_ops",
-        "tools.report_ops.formats", "tools.report_ops.html",
-    },
-    # requirements-webui.txt's source of truth (top-level only): the
-    # SPINOFF RUNTIME set — the moving trees' own imports ∪ the compat
-    # chain's (dotenv + pydantic are core.config's, the v2.2.2.2 audit
-    # counted them as moving-tree imports by walking the chain as a
-    # target)
-    "third_party": {
-        "dotenv", "fastapi", "httpx", "markupsafe", "openpyxl",
-        "pdfplumber", "pydantic", "pypdf", "requests", "starlette",
-        "uvicorn",
-    },
-    # openai F2 — the computed dynamic-import call sites (the plugin
-    # loaders): flagged, NEVER trusted as safe; a new one must be
-    # eyeballed before the manifest re-freezes
-    "computed_dynamic_imports": 21,
-}
-
-
-class TestTheV2223ClosureAudit:
-    """The audit script runs clean and the frozen manifest matches the
-    moving surface as it stands (the numbers change → the surface
-    moved → DECIDE, then re-freeze)."""
-
-    def _run(self) -> dict:
-        script = REPO / "scripts" / "spinoff_closure_audit.py"
-        assert script.exists(), "the Phase 0.5 instrument must ship"
-        r = _subprocess.run(
-            [_sys.executable, str(script), "--json", _NULL],
-            capture_output=True, text=True, timeout=300,
-            cwd=str(REPO))
-        assert r.returncode == 0, r.stderr[-600:]
-        return _json.loads(Path(_NULL).read_text(encoding="utf-8"))
-
-    def test_the_frozen_manifest_matches_the_surface(self, tmp_path):
-        globals()["_NULL"] = str(tmp_path / "closure.json")
-        try:
-            blob = self._run()
-        finally:
-            globals().pop("_NULL", None)
-        summ = blob["summary"]
-        assert summ["modules"] == _FROZEN_CLOSURE["modules"]
-        assert summ["moving_modules"] == _FROZEN_CLOSURE["moving_modules"]
-        assert (len(summ["agent_root_modules"])
-                == _FROZEN_CLOSURE["agent_root_modules"])
-        # the distinct-edge set is pinned EXACTLY (the compat-package
-        # decisions stand on it)
-        assert set(summ["agent_only_modules"]) == \
-            _FROZEN_CLOSURE["agent_only"]
-        third = {m.split(".")[0] for m in summ["third_party"]}
-        assert third == _FROZEN_CLOSURE["third_party"], (
-            "the spin-off runtime third-party set moved — requirements-"
-            "webui.txt AND SPINOFF.md §14 must move with it")
-        # openai F2 — every computed dynamic-import call site is
-        # classified and pinned (a new loader joins the list loudly,
-        # never silently safe)
-        assert len(summ["computed_dynamic_imports"]) == \
-            _FROZEN_CLOSURE["computed_dynamic_imports"]
-        assert summ["unresolved_imports"] == []
-        # no parse errors, and the launcher IS walked (the first audit
-        # run silently skipped it — webui.py vs the webui package)
-        assert "webui.py" in blob["modules"]
-        assert "uvicorn" in blob["modules"]["webui.py"]["third_party"]
-        # the closed walk reaches the compat chain's own tree (the
-        # v2.2.2.2 one-level walk stopped at the direct edges — it
-        # never saw core.config's config_backend.* imports at all)
-        assert "core.config_backend.models" in blob["modules"]
-        assert "core.config" in blob["modules"]
-
-    def test_the_committed_manifest_snapshot_is_current(self):
-        """docs/webui/spinoff-closure-v2.2.2.3.json is the FROZEN
-        snapshot the doc cites — it must exist and carry the same
-        summary the live walk produces (regenerate + re-freeze after
-        any deliberate surface change)."""
-        snap = (REPO / "docs" / "webui"
-                / "spinoff-closure-v2.2.2.3.json")
-        assert snap.exists()
-        blob = _json.loads(snap.read_text(encoding="utf-8"))
-        assert blob["summary"]["modules"] == _FROZEN_CLOSURE["modules"]
-        assert blob["version"] == "v2.2.2.3"

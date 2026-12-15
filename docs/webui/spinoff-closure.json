@@ -9815,6 +9815,7 @@
         "skills._colors.tr",
         "skills._freshness",
         "skills.b3.index.helpers",
+        "skills.cvm.calculations.engines.dividends",
         "skills.cvm.financials.fetchers",
         "skills.ddm.dividends.helpers",
         "webui.adapters.contract",
@@ -12131,7 +12132,7 @@
       "skills.cvm.calculations.metrics.vpa.vpa_history",
       "webui.app:create_app"
     ],
-    "internal_edges": 1824,
+    "internal_edges": 1825,
     "literal_dynamic_imports": [],
     "modules": 864,
     "moving_modules": 580,
@@ -12175,5 +12176,5 @@
     ],
     "unresolved_imports": []
   },
-  "version": "v2.2.2.3"
+  "version": "v2.2.2.4"
 }

@@ -2031,6 +2031,13 @@ class TestWatchTargets:
         rows = {i["code"]: i for i in card["items"]}
         assert rows["PETR4"]["flag"] == "⚠️"          # 40 ≥ 38 — hit
         assert "disparado" in rows["PETR4"]["due_br"]
+        # [v2.2.2.4] U4 — the fired row clicks into the TICKER'S OWN
+        # company page (PETR4 crossed → see PETR4), not the carteira
+        # fallback the row inherited from the card head
+        assert rows["PETR4"]["href"] == "/webui/company/PETR4"
+        # [v2.2.2.4-fix1] the row carries the alert's own ID — the
+        # widget's 🚫 button deletes THIS alert via the DELETE endpoint
+        assert rows["PETR4"]["aid"]
         # the waiting row and the no-quote row are GONE — only the
         # crossed limits ride the widget now (the manager owns the rest)
         assert "VALE3" not in rows

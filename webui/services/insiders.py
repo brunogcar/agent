@@ -102,6 +102,25 @@ _COLOR_BUY = "#0d9488"    # teal   — compras / meses de compra líquida
 _COLOR_SELL = "#ef4444"   # red    — vendas / meses de venda líquida
 _COLOR_CUM = "#3b82f6"    # blue   — linha de volume acumulado
 
+
+def _signed_vol_cell(v: Any) -> Any:
+    """[v2.2.2.4-fix1] A signed volume cell for the insider tables —
+    the {text, cls} contract the generic table renderer already owns
+    (the class wraps the value in its own span): green when positive,
+    red when negative, the plain string when zero/None (the plain
+    cells already color negatives by their own leading sign — a
+    zero-width value stays unadorned)."""
+    try:
+        n = float(v)
+    except (TypeError, ValueError):
+        return fmt_brl(v)
+    if n > 0:
+        return {"text": fmt_brl(n), "cls": "val-pos"}
+    if n < 0:
+        return {"text": fmt_brl(n), "cls": "val-neg"}
+    return fmt_brl(n)
+
+
 # How many recent movements the transactions subtab renders + feeds the
 # cumulative chart with (the static dashboard's cumulative line covered
 # only its 10-row table — a window this narrow says nothing about trend).
@@ -265,6 +284,18 @@ class InsiderService:
                         f"saber em {_fmt_date(entrega)}."))
                 else:
                     lag_tip = "Data de entrega sem formato legível."
+            vol = m.get("Volume")
+            # [v2.2.2.4-fix1] the user's ask ("volume colum, if its
+            # compra make font green if venda make font red"): the
+            # Movimentações tables' Volume cell wears the side's own
+            # color — the same val-pos/val-neg vocabulary the
+            # Mensal/Por-Cargo tables and the charts carry
+            vol_cell: Any = fmt_brl(vol)
+            if vol is not None:
+                if _is_buy(tipo):
+                    vol_cell = {"text": fmt_brl(vol), "cls": "val-pos"}
+                elif _is_sell(tipo):
+                    vol_cell = {"text": fmt_brl(vol), "cls": "val-neg"}
             rows.append([
                 {"text": _fmt_date(data),
                  "tooltip": f"{cargo} — {tipo}"
@@ -275,7 +306,7 @@ class InsiderService:
                 {"text": ativo, "pill": ativo_color(ativo)},
                 fmt_int(m.get("Quantidade")),
                 fmt_brl(m.get("Preco_Unitario"), suffix=False),
-                fmt_brl(m.get("Volume")),
+                vol_cell,
                 {"text": _fmt_date(entrega) if entrega else "—",
                  "tooltip": (f"Data de ENTREGA do formulário VLMO "
                               f"({_fmt_date(entrega)}) — a primeira "
@@ -327,27 +358,39 @@ class InsiderService:
         deepseek 2, all three right): the chart used to plot ONLY
         net_volume — a month with R$ 50 mi bought and R$ 49 mi sold
         read as a quiet R$ 1 mi (the exact netting class the old
-        short-debit finding had). The honest chart: Vol Comprado
-        (teal bars) + Vol Vendido (red bars) side by side + the NET as
-        a dark line — the same three-series pattern the by_role
-        subtab already draws. None when there's nothing to draw."""
+        short-debit finding had).
+        [v2.2.2.4-fix1] THE USER'S READ ("make vol vendido as negative
+        so the bar will go down instead — instead of liquido i want
+        cumulative values … change that line, legend and chart name"):
+        the SOLD bars ride NEGATIVE (down, under the zero line) and the
+        line is the CUMULATIVE running net (the values add up month
+        over month), renamed throughout (title · line label · legend
+        · description). None when there's nothing to draw."""
         chron = list(reversed(monthly))  # engine returns DESC
         labels: list[str] = []
         bought: list[float] = []
         sold: list[float] = []
-        net: list[float] = []
+        cumulative: list[float] = []
+        running = 0.0
         for m in chron:
             nb = m.get("net_volume")
             if nb is None:
                 continue
             labels.append(_br_month(m.get("month")))
-            bought.append(round(float(m.get("volume_bought") or 0), 2))
-            sold.append(round(float(m.get("volume_sold") or 0), 2))
-            net.append(round(float(nb), 2))
+            vb = round(float(m.get("volume_bought") or 0), 2)
+            vs = round(float(m.get("volume_sold") or 0), 2)
+            bought.append(vb)
+            # the sold bars ride NEGATIVE — the bar goes DOWN, under the
+            # zero line (the user's ask)
+            sold.append(-vs)
+            # the line = the CUMULATIVE running net (bought − sold,
+            # adding up month over month)
+            running += round(float(nb), 2)
+            cumulative.append(round(running, 2))
         if len(labels) < 2:
             return None
         return chart_section(
-            "Volume Mensal — comprado × vendido × líquido (R$)",
+            "Volume Mensal — comprado × vendido × acumulado (R$)",
             {
                 "type": "bar",
                 "data": {
@@ -361,9 +404,12 @@ class InsiderService:
                          "data": sold,
                          "backgroundColor": _COLOR_SELL, "borderWidth": 0,
                          "order": 1},
-                        {"label": "Líquido (R$)", "type": "line",
-                         "data": net,
-                         "borderColor": "#334155", "borderWidth": 2,
+                        # [v2.2.2.4-fix1] the CUMULATIVE line (the
+                        # user's ask: the values add up) — the label,
+                        # the legend and the chart's own name say so
+                        {"label": "Acumulado (R$)", "type": "line",
+                         "data": cumulative,
+                         "borderColor": _COLOR_CUM, "borderWidth": 2,
                          "pointRadius": 1.5, "tension": 0.15,
                          "spanGaps": True, "order": 0},
                     ],
@@ -375,13 +421,14 @@ class InsiderService:
                 }},
             },
             description=(
-                "Volume COMPRADO (barras verdes) e VENDIDO (barras "
-                "vermelhas) por mês nos últimos 24 meses, com a LINHA "
-                "escura = o líquido (compras − vendas). Um mês com "
-                "compras E vendas grandes não mais lê como silêncio — "
-                "as barras brutas contam a atividade que o líquido "
-                "esconde. Posse/desligamento (sem volume) ficam em "
-                "R$ 0,00."
+                "Volume COMPRADO (barras verdes, para cima) e VENDIDO "
+                "(barras vermelhas, NEGATIVAS — para baixo) por mês nos "
+                "últimos 24 meses, com a LINHA = o ACUMULADO (a soma "
+                "líquida mês a mês — as barras do mês somadas às "
+                "anteriores). Um mês com compras E vendas grandes não "
+                "mais lê como silêncio — as barras brutas contam a "
+                "atividade que o líquido esconde. Posse/desligamento "
+                "(sem volume) ficam em R$ 0,00."
             ),
         )
 
@@ -641,10 +688,22 @@ class InsiderService:
         # renders (the hide rule the compra section already owned).
         try:
             hist_all = _safe(_vlmo_query, company=tk, limit=400)
+            # [v2.2.2.4] F4 — the honest status contract rides the LAST
+            # cluster surface: the windowed read is the ONLY feed the
+            # clusters may count from (the .1.13.1 cap rule — "a
+            # dedicated 400-row read walks the whole window the section
+            # claims to cover"). The old `or movements` fallback
+            # rebuilt them from the capped 20-row PREVIEW whenever the
+            # windowed read answered anything but ok — the exact
+            # understated-counts bug that round killed, reborn on the
+            # error path. A failed/errored windowed read now answers
+            # [] and the sections simply hide (the .2.2.2.2 hide rule:
+            # no info → no section — never a false cluster, never an
+            # understated one).
             _mv_all = (hist_all.get("movements")
-                       if hist_all.get("status") == "ok" else None)
-            buys = self._side_clusters(_mv_all or movements, "compra")
-            sells = self._side_clusters(_mv_all or movements, "venda")
+                       if hist_all.get("status") == "ok" else []) or []
+            buys = self._side_clusters(_mv_all, "compra")
+            sells = self._side_clusters(_mv_all, "venda")
             if buys and sells:
                 buys["pair_with_next"] = True
                 sections.append(buys)
@@ -882,11 +941,15 @@ class InsiderService:
              "Vol Comprado", "Vol Vendido", "Net Volume"],
             # [v1.26.1] cargo pill — same color mapping the Movimentações
             # table uses (the user's "apply the colors from previous page").
+            # [v2.2.2.4-fix1] the SAME volume-column coloring the Mensal
+            # table owns (the user's "same color for fonts … adapt the
+            # other tabs and tables as well")
             [[{"text": r["cargo"], "pill": cargo_color(r["cargo"])},
               fmt_int(r["count"]),
               fmt_int(r["qtd_bought"]), fmt_int(r["qtd_sold"]),
-              fmt_brl(r["vol_bought"]), fmt_brl(r["vol_sold"]),
-              fmt_brl(r["net"])] for r in enriched],
+              {"text": fmt_brl(r["vol_bought"]), "cls": "val-pos"},
+              {"text": fmt_brl(r["vol_sold"]), "cls": "val-neg"},
+              _signed_vol_cell(r["net"])] for r in enriched],
             description=(
                 "Movimentações agrupadas por cargo (Tipo_Cargo) em TODO o "
                 "histórico sincronizado — por isso as contagens superam as "
@@ -901,10 +964,13 @@ class InsiderService:
 
         # Grouped bar chart — buy vs sell volume per cargo (chart labels
         # truncate; the table carries the full names).
+        # [v2.2.2.4-fix1] the SOLD bars ride NEGATIVE (the Mensal
+        # chart's own read — "make vol vendido as negative so the bar
+        # will go down instead", adapted to the other tabs as well)
         labels = [_trunc(r["cargo"]) for r in enriched]
         bought = [round(r["vol_bought"], 2) for r in enriched]
-        sold = [round(r["vol_sold"], 2) for r in enriched]
-        if any(v > 0 for v in bought) or any(v > 0 for v in sold):
+        sold = [round(-r["vol_sold"], 2) for r in enriched]
+        if any(v != 0 for v in bought) or any(v != 0 for v in sold):
             sections.append(chart_section(
                 "Volume Comprado vs Vendido por Cargo (R$)",
                 {
@@ -927,10 +993,11 @@ class InsiderService:
                     }},
                 },
                 description=(
-                    "Volume comprado (verde) vs vendido (vermelho) por "
-                    "cargo, em TODO o histórico sincronizado. Cargos com "
-                    "barras verdes maiores são compradores líquidos; "
-                    "vermelhas maiores, vendedores líquidos."
+                    "Volume comprado (verde, para cima) vs vendido "
+                    "(vermelho, NEGATIVO — para baixo) por cargo, em TODO "
+                    "o histórico sincronizado. Cargos com barras verdes "
+                    "maiores são compradores líquidos; vermelhas maiores, "
+                    "vendedores líquidos."
                 ),
             ))
 
@@ -1305,12 +1372,19 @@ class InsiderService:
             f"Compra/Venda Líquida por Mês ({len(monthly)} meses)",
             ["Mês", "Transações", "Qtd Comprada", "Qtd Vendida",
              "Vol Comprado", "Vol Vendido", "Net Volume"],
+            # [v2.2.2.4-fix1] the user's ask ("same color for fonts to
+            # vol comprado, vol vendido and net volume"): the three
+            # volume columns wear the same green/red vocabulary the
+            # chart's own series carry — comprado green · vendido red ·
+            # net by its sign
             [[_br_month(m.get("month")),
               fmt_int(m.get("transaction_count")),
               fmt_int(m.get("bought")), fmt_int(m.get("sold")),
-              fmt_brl(m.get("volume_bought")),
-              fmt_brl(m.get("volume_sold")),
-              fmt_brl(m.get("net_volume"))] for m in monthly],
+              {"text": fmt_brl(m.get("volume_bought")),
+               "cls": "val-pos"},
+              {"text": fmt_brl(m.get("volume_sold")),
+               "cls": "val-neg"},
+              _signed_vol_cell(m.get("net_volume"))] for m in monthly],
             description=(
                 "Resumo mensal das movimentações (janela de 24 meses). "
                 "\"Transações\" conta todas as movimentações — inclusive "
@@ -1439,9 +1513,13 @@ class InsiderService:
                         "href": f"/webui/company/{tk}/insiders",
                     })
         # [v2.2.2.3] NEWEST-FIRST (the user's ask): week desc → ticker
-        # → side — the timeline reads today→past
-        rows.sort(key=lambda r: (r["week"], r["ticker"], r["side"]),
-                  reverse=True)
+        # → side — the timeline reads today→past.
+        # [v2.2.2.4] F5 — reverse=True flipped the WHOLE tuple (the
+        # same-week tickers read Z→A). The two-pass STABLE sort owns the
+        # contract: the tie-breakers first (ticker A→Z · side
+        # compra→venda), the week desc riding ON TOP.
+        rows.sort(key=lambda r: (r["ticker"], r["side"]))
+        rows.sort(key=lambda r: r["week"], reverse=True)
         out: dict[str, Any] = {
             "status": "ok", "scope": scope,
             "window_days": self._CLUSTER_WINDOW_DAYS,

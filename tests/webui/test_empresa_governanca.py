@@ -906,8 +906,10 @@ def test_monthly_chart_gross_bars_plus_net_line(tmp_path, monkeypatch):
     """[v2.1.11] openai 1.2 + mistral 8 + deepseek 2 (all three right):
     the chart used to plot ONLY net_volume — a R$ 10.000-bought /
     R$ 9.500-sold month read as a quiet R$ 500. The honest chart is
-    Vol Comprado (teal bars) + Vol Vendido (red bars) + the NET line;
-    the data was already in the monthly rows."""
+    Vol Comprado (teal bars) + Vol Vendido (red bars) + the NET line.
+    [v2.2.2.4-fix1] the user's read: the SOLD bars ride NEGATIVE (the
+    bar goes DOWN) and the line is the CUMULATIVE running net — the
+    title/legend renamed to "acumulado"."""
     _recent_vlmo_root(tmp_path, monkeypatch, 2)
     from webui.services.insiders import InsiderService
     out = InsiderService().monthly("TEST4")
@@ -915,28 +917,35 @@ def test_monthly_chart_gross_bars_plus_net_line(tmp_path, monkeypatch):
     charts = [s for s in out["sections"] if s.get("type") == "chart"]
     mc = [c for c in charts
           if "comprado" in c.get("title", "").lower()
-          and "líquido" in c.get("title", "").lower()][0]
+          and "acumulado" in c.get("title", "").lower()][0]
     ds = {d["label"]: d for d in mc["chart_data"]["data"]["datasets"]}
-    # the three series: gross bought + gross sold (bars, LEFT axis)
-    # + the net LINE (the same axis, a dark line)
+    # the three series: gross bought + gross sold (bars) + the
+    # CUMULATIVE running-net LINE (renamed from Líquido)
     assert set(ds) == {"Vol Comprado (R$)", "Vol Vendido (R$)",
-                       "Líquido (R$)"}
+                       "Acumulado (R$)"}
     assert ds["Vol Comprado (R$)"]["type"] == "bar"
     assert ds["Vol Vendido (R$)"]["type"] == "bar"
-    assert ds["Líquido (R$)"]["type"] == "line"
+    assert ds["Acumulado (R$)"]["type"] == "line"
     # the netting month: bought 10.000 / sold 9.500 / net 500 — ALL
     # three numbers visible (the old chart showed only the 500)
     bought = ds["Vol Comprado (R$)"]["data"]
     sold = ds["Vol Vendido (R$)"]["data"]
-    net = ds["Líquido (R$)"]["data"]
-    assert 10000.0 in bought and 9500.0 in sold
-    assert 500.0 in net and 2100.0 in net
-    # the two-sided month never reads as silence
+    cum = ds["Acumulado (R$)"]["data"]
+    assert 10000.0 in bought
+    # [v2.2.2.4-fix1] the sold bars ride NEGATIVE (the user's ask:
+    # "make vol vendido as negative so the bar will go down instead")
+    assert -9500.0 in sold
+    # the line = the values ADDING UP: the older month (2100) reads
+    # its own net, the recent two-sided month reads 2100 + 500 = 2600
+    # — never a lone per-month net
     i = bought.index(10000.0)
-    assert sold[i] == 9500.0 and net[i] == 500.0
-    # the description tells the gross story
+    assert sold[i] == -9500.0
+    assert cum == [2100.0, 2600.0]
+    assert cum[i] == 2600.0
+    # the description tells the gross + cumulative story
     assert "COMPRADO" in mc["description"]
-    assert "esconde" in mc["description"]
+    assert "ACUMULADO" in mc["description"]
+    assert "NEGATIVAS" in mc["description"]
 
 
 def test_monthly_window_is_24_calendar_months(tmp_path, monkeypatch):
@@ -1850,14 +1859,17 @@ class TestV2222PortfolioInsidersTab:
         rows = out["rows"]
         assert len(rows) == 3
         # [v2.2.2.3] U2 — NEWEST-FIRST: week desc first (the recent
-        # PETR4/VALE3 week before the older VALE3 compra week), the
-        # reverse tie-breaks inside the same week
+        # PETR4/VALE3 week before the older VALE3 compra week).
+        # [v2.2.2.4] F5 — the tie-breakers read ASCENDING now (ticker
+        # A→Z · side compra→venda): the old reverse=True flipped the
+        # whole tuple (the same-week rows read Z→A, venda-before-
+        # compra); the two-pass stable sort owns the contract.
         weeks = [r["week"] for r in rows]
         assert weeks == sorted(weeks, reverse=True)
-        assert rows[0]["ticker"] == "VALE3" and rows[0]["side"] == "venda"
-        # the same recent week: VALE3 venda after PETR4 compra? no —
-        # the reverse key (ticker, side) desc: VALE3·venda > PETR4·compra
-        assert rows[1]["ticker"] == "PETR4" and rows[1]["side"] == "compra"
+        assert rows[0]["ticker"] == "PETR4" and rows[0]["side"] == "compra"
+        # the same recent week: ticker asc → PETR4 before VALE3; the
+        # older VALE3 compra week LAST
+        assert rows[1]["ticker"] == "VALE3" and rows[1]["side"] == "venda"
         assert rows[2]["ticker"] == "VALE3" and rows[2]["side"] == "compra"
         # every row links to its company's insiders page
         assert all(r["href"] == f"/webui/company/{r['ticker']}/insiders"
@@ -1896,3 +1908,145 @@ class TestV2222PortfolioInsidersTab:
         out = InsiderService().portfolio_clusters("account:1")
         assert out["failed"] == ["PETR4"]
         assert out["rows"] == []
+
+
+# ═══ [v2.2.2.4] THE HONEST-CONTRACT GAP (F4) — the company twins ═══
+# The windowed 400-row read is the ONLY feed the cluster sections may
+# count from (the v2.1.13.1 cap rule): a failed/errored windowed read
+# hides the sections (the hide rule) — never the capped 20-row preview
+# rebuilding them (the understated-counts bug reborn on the error path).
+
+class TestTheV2224CompanyClusterHonesty:
+
+    def test_the_cluster_pair_hides_when_the_windowed_read_errors(
+            self, tmp_path, monkeypatch):
+        """The main reads answer ok (movements present — the page's own
+        preview), but the WINDOWED read answers a status error: the
+        cluster sections simply do not render — no preview fallback, no
+        understated clusters."""
+        from tests.webui.conftest import _isolated_settings
+        from datetime import date, timedelta
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+        d0 = date.today() - timedelta(days=5)
+        movs = [
+            {"Data_Movimentacao": (d0 + timedelta(days=i)).isoformat(),
+             "Tipo_Movimentacao": "Compra", "Volume": 1000.0}
+            for i in range(6)
+        ]
+
+        def _vlmo_query(company="", limit=50, **kw):
+            if limit == 400:      # the cluster pair's windowed read
+                return {"status": "error", "error": "boom"}
+            return {"status": "ok", "movements": movs}
+
+        import webui.services.insiders as insmod
+        monkeypatch.setattr(insmod, "_vlmo_query", _vlmo_query)
+        from webui.services.insiders import InsiderService
+        out = InsiderService().overview("PETR4")
+        titles = " | ".join(str(s.get("title", "")) for s in
+                            out.get("sections", []))
+        assert "Clusters de compra" not in titles
+        assert "Clusters de venda" not in titles
+
+    def test_the_cluster_pair_reads_the_windowed_rows_when_ok(
+            self, tmp_path, monkeypatch):
+        """The ok path is unchanged: the windowed read's rows feed the
+        sections (the same 6 movs → one compra cluster week)."""
+        from tests.webui.conftest import _isolated_settings
+        from datetime import date, timedelta
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+        d0 = date.today() - timedelta(days=5)
+        movs = [
+            {"Data_Movimentacao": (d0 + timedelta(days=i)).isoformat(),
+             "Tipo_Movimentacao": "Compra", "Volume": 1000.0}
+            for i in range(6)
+        ]
+
+        def _vlmo_query(company="", limit=50, **kw):
+            return {"status": "ok", "movements": movs}
+
+        import webui.services.insiders as insmod
+        monkeypatch.setattr(insmod, "_vlmo_query", _vlmo_query)
+        from webui.services.insiders import InsiderService
+        out = InsiderService().overview("PETR4")
+        titles = " | ".join(str(s.get("title", "")) for s in
+                            out.get("sections", []))
+        assert "Clusters de compra (semanas)" in titles
+
+
+# ── [v2.2.2.4-fix1] THE VOLUME COLORS — the user's asks ────────────────────
+
+def test_the_volume_cells_wear_the_side_color(tmp_path, monkeypatch):
+    """The user's asks: "volume colum, if its compra make font green if
+    venda make font red" (Movimentações) + "same color for fonts to vol
+    comprado, vol vendido and net volume" (the Mensal table) — the
+    {text, cls} cells carry val-pos/val-neg, the generic renderer's own
+    class contract."""
+    from webui.services.insiders import InsiderService
+    svc = InsiderService()
+    movs = [
+        {"Data_Movimentacao": "2026-12-01", "Tipo_Cargo": "Diretor",
+         "Tipo_Movimentacao": "Compra à vista", "Tipo_Ativo": "AÇÕES",
+         "Quantidade": 100, "Preco_Unitario": 10.0, "Volume": 1000.0},
+        {"Data_Movimentacao": "2026-12-02", "Tipo_Cargo": "Diretor",
+         "Tipo_Movimentacao": "Venda à vista", "Tipo_Ativo": "AÇÕES",
+         "Quantidade": 50, "Preco_Unitario": 20.0, "Volume": 1000.0},
+        {"Data_Movimentacao": "2026-12-03", "Tipo_Cargo": "Diretor",
+         "Tipo_Movimentacao": "Posse", "Tipo_Ativo": "AÇÕES",
+         "Quantidade": None, "Preco_Unitario": None, "Volume": None},
+    ]
+    rows = svc._tx_rows(movs)
+    # the compra row's Volume cell: green; the venda row: red; the
+    # posse row (no volume): the plain string, no cls
+    assert rows[0][6] == {"text": "R$ 1.000,00", "cls": "val-pos"}
+    assert rows[1][6] == {"text": "R$ 1.000,00", "cls": "val-neg"}
+    assert rows[2][6] == "—"
+
+    # the Mensal table's three volume columns: comprado green ·
+    # vendido red · net by its sign (the _signed_vol_cell contract)
+    from webui.services.insiders import _signed_vol_cell
+    assert _signed_vol_cell(10.0) == {"text": "R$ 10,00",
+                                       "cls": "val-pos"}
+    assert _signed_vol_cell(-4.5) == {"text": "R$ -4,50",
+                                      "cls": "val-neg"}
+    assert _signed_vol_cell(0.0) == "R$ 0,00"
+    assert _signed_vol_cell(None) == "—"
+
+
+def test_the_monthly_table_volume_columns_carry_the_cls_cells(
+        tmp_path, monkeypatch):
+    """The Mensal table's rows ship the {text, cls} cells for Vol
+    Comprado / Vol Vendido / Net Volume (the renderer wraps them in
+    their own spans — the fonts the user asked to color)."""
+    _recent_vlmo_root(tmp_path, monkeypatch, 2)
+    from webui.services.insiders import InsiderService
+    out = InsiderService().monthly("TEST4")
+    tbl = [s for s in out["sections"] if s.get("type") == "table"][0]
+    assert tbl["columns"] == ["Mês", "Transações", "Qtd Comprada",
+                              "Qtd Vendida", "Vol Comprado",
+                              "Vol Vendido", "Net Volume"]
+    # the netting month (bought 10.000 / sold 9.500 / net 500)
+    row = next(r for r in tbl["rows"]
+               if r[4]["text"] == "R$ 10.000,00")
+    assert row[4] == {"text": "R$ 10.000,00", "cls": "val-pos"}
+    assert row[5] == {"text": "R$ 9.500,00", "cls": "val-neg"}
+    assert row[6] == {"text": "R$ 500,00", "cls": "val-pos"}
+
+
+def test_the_by_role_volume_columns_carry_the_cls_cells(
+        tmp_path, monkeypatch):
+    """The Por Cargo table matches (the "adapt the other tabs and
+    tables as well" ask) and its chart's sold bars ride NEGATIVE."""
+    _recent_vlmo_root(tmp_path, monkeypatch, 2)
+    from webui.services.insiders import InsiderService
+    out = InsiderService().by_role("TEST4")
+    tbl = [s for s in out["sections"] if s.get("type") == "table"][0]
+    assert tbl["columns"][-3:] == ["Vol Comprado", "Vol Vendido",
+                                   "Net Volume"]
+    row = tbl["rows"][0]
+    assert row[-3] == {"text": "R$ 12.100,00", "cls": "val-pos"}
+    assert row[-2] == {"text": "R$ 9.500,00", "cls": "val-neg"}
+    assert row[-1] == {"text": "R$ 2.600,00", "cls": "val-pos"}
+    chart = [s for s in out["sections"] if s.get("type") == "chart"][0]
+    ds = {d["label"]: d for d in chart["chart_data"]["data"]["datasets"]}
+    assert -9500.0 in ds["Vol Vendido"]["data"]

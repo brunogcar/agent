@@ -1000,13 +1000,25 @@ The round also carries the user's SHUL4 asks and the v2.2.2.1 review
 fixes (§13.4). The rule from §11.3 holds: nothing moves, nothing
 renames, nothing breaks.
 
-### 13.1 Phase 0.5 — the closure audit (the measured freeze)
+### 13.1 Phase 0.5 — the closure audit (the measured freeze — the
+instrument RETIRED)
 
-`scripts/spinoff_closure_audit.py` walks the COMPLETE import closure of
-the moving trees — `webui/` + `skills/` + `data_sources/` + the
-launcher (`webui.py`, becomes `run.py` at the cut) + the §4.7 compat
-chain — read-only, zero behavior change, and freezes it into the
-manifest `docs/webui/spinoff-closure-v2.2.2.2.json`. THE numbers:
+[The instrument is retired as of the v2.2.2.4 round's user ask ("i
+dont want those files if they are worthless, just part of tests"):
+`scripts/spinoff_closure_audit.py`, the frozen manifest
+(`docs/webui/spinoff-closure.json`, the versioned twins before it) and
+the test gate that re-ran the walk on every suite pass were DELETED —
+they were test-only artifacts the repo carried for the spin-off's own
+re-verification. The historical walks' numbers stay recorded below for
+the Phase-2 re-verification to re-measure against; the boundary tests
+that survive (the inventory · the one-way seam · the dynamic-path rule)
+read the source tree directly and never needed the manifest.]
+
+The (retired) instrument walked the COMPLETE import closure of the
+moving trees — `webui/` + `skills/` + `data_sources/` + the launcher
+(`webui.py`, becomes `run.py` at the cut) + the §4.7 compat chain —
+read-only, zero behavior change, and froze it into the manifest. THE
+numbers (the .2.2.2.2 walk's own, kept for the record):
 
 - **585 modules** walked, **1,798 internal edges** (inside the moving
   set — the standalone's own import graph).
@@ -1226,13 +1238,83 @@ not_found is the engine's own honest no-data, every other status
 joins the failed list. The company twins' window reads the Brasília
 clock (F5). All three surfaces read NEWEST-FIRST (the user's ask),
 and the Painel card's rows ride FIVE columns (Ticker · Lado ·
-Registros · Semana · Volume Total) with a header row.
+Registros · Semana · Volume — renamed from "Volume Total" at the
+v2.2.2.4 round's user ask) with a header row.
 
-**The audit as the spin-off's standing gate.** Phase 2's re-verification
-unchanged from §13's contract, now stronger: the standalone's own
-closure walk must reproduce the NEW frozen manifest
-(docs/webui/spinoff-closure-v2.2.2.3.json — 864 modules, the 20-module
-direct table, the 11-package runtime third-party set, the 21 computed
-sites named). The §10 consult's accepted future checklist stands
-(version pinning at the wheel build; the environment/config surface;
-the functional-equivalence run).
+**The audit as the spin-off's standing gate — RETIRED with the
+instrument.** The v2.2.2.4 round's user ask retired the whole
+instrument (script + manifest + the suite's re-run gate): the numbers
+above stay the record. Phase 2's re-verification re-walks the closure
+THEN, from the repo itself — the standing per-suite gate is gone with
+it. The §10 consult's accepted future checklist stands (version
+pinning at the wheel build; the environment/config surface; the
+functional-equivalence run).
+
+## 15 · The v2.2.2.4 round (the date-semantics model + the alignment/user-UI wave + the audit RETIRED)
+
+The review of the .2.2.2.3 found the proventos DATE model wearing its
+com as its ex on the painel cards — and the round then carried the
+user's own UI wave (the alignment · the colors · the chart · the
+alerts' interaction · the digest's additions) plus the audit
+retirement:
+
+**The closure audit RETIRED (the user's ask).** The .2.2.2.3 gate had
+pinned the module counts AND (the .2.2.2.4 review's F3) the edge
+quartet (1824 → 1825 internal edges — the ONE new edge the round's own
+resolver import, home.py → the dividends engine; agent-only 90,
+modules 864) on the ONE unversioned manifest. The user's verdict on
+the whole apparatus ("i dont want those files if they are worthless,
+just part of tests"): the script, the manifest and the per-suite gate
+are DELETED — test-only artifacts. The surviving boundary tests (the
+inventory · the one-way seam · the dynamic-path rule) read the source
+tree directly; Phase 2's re-verification re-walks the closure then (§14).
+
+**The proventos date semantics (F1/F2 — the review's P1).** The
+canonical model (§ the dividends engine's docstring) separates DATA COM
+(the entitlement anchor — B3 `last_date_prior` · the DDM agenda's
+`record_date`), DATA EX (the next B3 session after the com —
+calendar-resolved) and PAGAMENTO. The painel cards read the model's
+`ex_date` ALIAS — which is the com — into the .2.2.2.3 "Data ex"
+column: the column labeled data-ex showed the data-com, and the 📅
+"por data ex" ordering sorted by the com. The cards read `data_ex`
+(the true ex-date) now — B3 rows resolve through the engine's ONE
+`_resolve_data_ex` (the same root-keyed, 60s-cached resolver the
+canonical model rides; the new home.py import is the round's +1 edge),
+DDM rows read the agenda's own `ex_date`, unresolved reads "—". The
+DDM `record_date`-as-ex SUBSTITUTE died on every path (the cards'
+inline agenda twins + the engine's `_merge_ddm`): record_date is the
+com anchor (the "com dd/mm" read + the future window), never a
+data-ex — an agenda row without `ex_date` reads an honest None
+(`"—"`), and the dedupe's 5-day window rides the com anchors on both
+sides.
+
+**The remaining honest-contract gap (F4).** The company page's cluster
+twins are the LAST cluster surface: the windowed 400-row read is the
+only feed they may count from (the v2.1.13.1 cap rule). The old
+`or movements` fallback rebuilt them from the capped 20-row preview
+whenever the windowed read answered anything but ok — the exact
+understated-counts bug that round killed, reborn on the error path.
+A failed/errored windowed read answers [] and the sections hide (the
+hide rule: no info → no section — never a false cluster, never an
+understated one).
+
+**The tie-breaker sort (F5).** `sort(key=..., reverse=True)` flips the
+WHOLE tuple — the same-week cluster rows read Z→A. The two-pass stable
+sort owns the ordering contract now (tie-breakers asc, the week desc
+riding on top) on both surfaces (the carteira tab · the Painel 🏢 card).
+
+**The VLMO ladder's exponent (F6).** `60s·2ⁿ` with the attempts
+counter unbounded overflows the float conversion at n ≈ 1025 (a busy
+db held across a retry per cooldown for ~42 days) — the OverflowError
+escaped the "never raises" contract into the read path. The exponent is
+clamped at 7 (any rung ≥ 2⁷ already sits on the 1h ceiling — the clamp
+changes no reachable delay).
+
+**The UI round.** The 🏢/📅/💰 cards' column HEADERS wear the rows' own
+tracks (one modifier class per shape, picked by the renderer from the
+rows it labels — the old generic template matched neither shape and
+the labels drifted off the cells); the carteira 🕵️ table rides ONE
+column vocabulary with the 🏢 card (Ticker · Lado · Registros · Semana
+· Volume); the proventos-mix 🍩 pair rides ONE doughnut builder + ONE
+color vocabulary (the palette was born twice in the same file); the
+fired ⚠️ alert rows click into the ticker's OWN company page.

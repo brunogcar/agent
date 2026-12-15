@@ -251,6 +251,14 @@ from webui.ports import fmt_brl, fmt_num, fmt_pct
 
 # ── the skill's display helpers (no forked numerics) ────────────────────────
 from skills.b3.index.helpers import format_pct as _fmt_weight  # "10,886%"
+# [v2.2.2.4] F1 — the dividends engine's ONE data-ex resolver (the
+# same _resolve_data_ex the canonical model rides: root-keyed, 60s
+# cached per (root, data-com), offline-safe calendar SQL — the painel
+# cards' agenda twins resolve their TRUE data-ex through it, never a
+# forked date arithmetic)
+from skills.cvm.calculations.engines.dividends import (
+    _resolve_data_ex,
+)
 # [v1.28.2] the shared *34/35/36 predicate — BDRs are the FOREIGN
 # companies' shares traded on B3 (BDI 34/35/36, ticker suffix mirrors it)
 from skills.ddm.dividends.helpers import is_bdr as _is_bdr
@@ -2982,7 +2990,11 @@ class HomeService:
             # due column keeps the ACTIONABLE date (com/paga)
             "subtitle": "DPA anunciados · por data ex",
             "href": "/webui/carteira",
-            "cols": ["Ticker", "Tipo", "DPA", "Data ex", "Data"],
+            # [v2.2.2.4-fix1] the user's asks: "DATA" renames to
+            # "DATA PAG." and the cell reads the DATE ALONE (never
+            # the "com dd/mm"/"paga dd/mm" prefix — the payment date
+            # plainly, the com/ex fallback when only those exist)
+            "cols": ["Ticker", "Tipo", "DPA", "Data ex", "Data pag."],
             "tabs": [],
             "empty": "Nenhum provento anunciado a caminho — os eventos "
                      "com data com (ou pagamento) futura aparecem aqui.",
@@ -3009,6 +3021,14 @@ class HomeService:
             if rate is None:
                 return None
             ex = str(ev.get("ex_date") or "")
+            # [v2.2.2.4] F1 — the ex_date alias IS the data-com (the
+            # engine's own model: the entitlement anchor — B3
+            # last_date_prior / the "com dd/mm" read / the future
+            # window). The TRUE data-ex rides data_ex (B3: the
+            # session-resolved next day · DDM: the agenda's own
+            # ex_date · None when unresolved) — the Data ex column
+            # and the ordering read THAT.
+            dex = str(ev.get("data_ex") or "")[:10]
             pay = str(ev.get("pay_date") or "")
             # upcoming = entitlement (data com) or payment still to come
             if not ((ex and ex >= today) or (pay and pay >= today)):
@@ -3016,19 +3036,15 @@ class HomeService:
             tkey = str(ev.get("type_key") or "")
             tlabel = HomeService._PROV_SHORT_TYPE.get(tkey, "OUTROS")
             dpa = (fmt_num(rate, decimals=4 if rate < 1 else 2))
-            # [v2.1.7] the row reads the ACTIONABLE date (a past ex-date
-            # with a future payment reads "paga dd/mm").
-            # [v2.2.2.3] U4 — the ORDER is data ex now (the user's ask):
-            # sort_date = ex when the row has one (past ex + future pay
-            # sorts by its ex), pay only as the no-ex fallback; the
-            # DATA EX column shows it alongside the actionable date.
-            if ex and ex >= today:
-                due = f"com {_fmt_date(ex)}"
-            elif pay:
-                due = f"paga {_fmt_date(pay)}"
-            else:
-                due = "anunciado"
-            sort_date = ex or pay
+            # [v2.2.2.4-fix1] the DUE CELL reads the DATE ALONE (the
+            # user's ask: "the data doesnt need to have text paga,
+            # just the date"): the payment date when the source ships
+            # one, the com/ex date as the no-pay fallback — the
+            # "com dd/mm" / "paga dd/mm" words are gone
+            due = (_fmt_date(pay) if pay
+                   else _fmt_date(ex) if ex
+                   else "anunciado")
+            sort_date = dex or ex or pay
             return {
                 # [v2.1.10] the row reads TICKER + TIPO as SEPARATE
                 # slots (the user's widgets.png: "split DIV and JCP from
@@ -3047,8 +3063,11 @@ class HomeService:
                 "dpa": HomeService._prov_dpa(rate),
                 # [v2.2.2.3] U4 — the DATA EX column (the user's ask):
                 # the ex-date always visible — the date the paper goes
-                # ex — beside the actionable com/paga read
-                "ex_br": (_fmt_date(ex) if ex else "—"),
+                # ex — beside the actionable com/paga read.
+                # [v2.2.2.4] F1 — the column reads the TRUE data-ex
+                # (data_ex), never the com anchor the ex_date alias
+                # carried: "—" when the calendar can't resolve it yet
+                "ex_br": (_fmt_date(dex) if dex else "—"),
                 "due_br": due,
                 "sort": (sort_date, tk, tkey),
             }
@@ -3130,6 +3149,12 @@ class HomeService:
                 except (TypeError, ValueError):
                     rate = None
                 ex = str(keep.get("last_date_prior") or "")
+                # [v2.2.2.4] F1 — the agenda's B3 rows resolve their
+                # TRUE data-ex through the engine's ONE resolver (the
+                # canonical model's own _resolve_data_ex — root-keyed
+                # and cached; the honest "" when the calendar can't
+                # see past the com yet → the column reads "—")
+                dex = (_resolve_data_ex(ex) or "")
                 pay = str(keep.get("payment_date") or "")
                 if rate is None or not tk:
                     continue
@@ -3138,7 +3163,10 @@ class HomeService:
                 b3_seen.add((tk, tkey, ex, rate))
                 all_rows.append({
                     "ticker": tk, "type_key": tkey, "rate": rate,
-                    "ex": ex, "pay": pay})
+                    # [v2.2.2.4] F1 — "dex" carries the TRUE data-ex;
+                    # "ex" stays the com anchor (the due read + the
+                    # dedupe's own convention)
+                    "ex": ex, "dex": dex, "pay": pay})
             # the DDM agenda twins (the second source the per-ticker walk
             # merges — no per-ticker walk here, so the merge is inline)
             try:
@@ -3166,11 +3194,20 @@ class HomeService:
                         rate = float(r.get("value"))
                     except (TypeError, ValueError):
                         continue
-                    ex = str(r.get("ex_date") or r.get("record_date") or "")[:10]
+                    # [v2.2.2.4] F2 — NO record_date substitute for the
+                    # ex-date: the agenda's record_date IS the data-com
+                    # (the com anchor — the "com dd/mm" read + the
+                    # future window), ex_date is the TRUE data-ex on
+                    # its own ("" when the agenda ships none — never
+                    # its com wearing the ex costume)
+                    com = str(r.get("record_date") or "")[:10]
+                    ex = str(r.get("ex_date") or "")[:10]
                     pay = str(r.get("payment_date") or "")[:10]
                     if not tk or rate is None:
                         continue
-                    if not ((ex and ex >= today) or (pay and pay >= today)):
+                    if not ((com and com >= today)
+                            or (ex and ex >= today)
+                            or (pay and pay >= today)):
                         continue
                     # dedupe against the B3 rows — [v2.1.11] openai 5.5:
                     # the SAME rule the shared Proventos event service
@@ -3178,10 +3215,14 @@ class HomeService:
                     # 2%, the 0.0005 floor): the old inline test matched
                     # only ticker+type+date, so two DISTINCT same-type
                     # declarations close together collapsed into one.
+                    # [v2.2.2.4] F2 — the window rides the COM anchors
+                    # on BOTH sides (the B3's last_date_prior vs the
+                    # agenda's record_date — the same semantic), not
+                    # the DDM's data-ex
                     dup = any(
-                        tk == s[0] and tkey == s[1] and s[2] and ex
+                        tk == s[0] and tkey == s[1] and s[2] and com
                         and abs((date.fromisoformat(s[2])
-                                 - date.fromisoformat(ex)).days) <= 5
+                                 - date.fromisoformat(com)).days) <= 5
                         and (s[3] is None
                              or abs(float(s[3]) - rate)
                              <= max(0.0005, abs(float(s[3])) * 0.02))
@@ -3190,7 +3231,10 @@ class HomeService:
                         continue
                     all_rows.append({
                         "ticker": tk, "type_key": tkey, "rate": rate,
-                        "ex": ex, "pay": pay})
+                        # [v2.2.2.4] F2 — "ex" carries the COM anchor
+                        # (record_date — the due read + the dedupe's own
+                        # convention), "dex" the TRUE data-ex
+                        "ex": com, "dex": ex, "pay": pay})
             except FileNotFoundError:
                 pass            # the optional DDM twin was never synced —
                                 # a normal absent source, not a failure
@@ -3201,10 +3245,13 @@ class HomeService:
                 ddm_failed = True
             all_rows = sorted(all_rows,
                               key=lambda r: (
-                                  # [v2.2.2.3] U4 — the DATA EX owns the
-                                  # order (pay only as the no-ex fallback
-                                  # — the mine tab's own rule)
-                                  (r["ex"] or r["pay"] or ""),
+                                  # [v2.2.2.3] U4 + [v2.2.2.4] F1 — the
+                                  # TRUE data-ex owns the order (the com
+                                  # anchor as the unresolved fallback,
+                                  # pay only as the no-ex one — the
+                                  # mine tab's own rule)
+                                  (r.get("dex") or r["ex"]
+                                   or r["pay"] or ""),
                                   r["ticker"]))
         except FileNotFoundError:
             all_rows = []   # the B3 source was never synced — the honest
@@ -3226,15 +3273,18 @@ class HomeService:
                     "value_br": "R$ " + fmt_num(
                         r["rate"], decimals=4 if r["rate"] < 1 else 2),
                     "dpa": HomeService._prov_dpa(r["rate"]),
-                    # [v2.2.2.3] U4 — the DATA EX column (the mine tab's
-                    # own contract: ex always, pay as the fallback)
-                    "ex_br": (_fmt_date(r["ex"]) if r["ex"] else "—"),
-                    # [v2.1.7] the actionable-date read (com when the ex
-                    # is still ahead, paga when only the credit remains).
-                    "due_br": ((f"com {_fmt_date(r['ex'])}"
-                                if (r["ex"] and r["ex"] >= today)
-                                else (f"paga {_fmt_date(r['pay'])}"
-                                      if r["pay"] else "anunciado"))),
+                    # [v2.2.2.3] U4 + [v2.2.2.4] F1 — the DATA EX column
+                    # reads the TRUE data-ex (dex — B3 session-resolved ·
+                    # the DDM's own ex_date · "—" when the source ships
+                    # none), never the com anchor the old ex field carried
+                    "ex_br": (_fmt_date(r["dex"]) if r.get("dex") else "—"),
+                    # [v2.2.2.4-fix1] the DATE-ALONE due (the user's
+                    # ask: the payment date plainly — the com/ex fallback
+                    # when only those exist; the "com/paga" words gone)
+                    "due_br": (_fmt_date(r["pay"])
+                                if r["pay"]
+                                else (_fmt_date(r["ex"])
+                                      if r["ex"] else "anunciado")),
                 } for r in all_rows]
             # [v2.1.6] THE FULL LIST (the card's own scroll area owns
             # the height; the count rides the tab for the badge).
@@ -3273,17 +3323,25 @@ class HomeService:
     def _prov_last_card() -> dict[str, Any]:
         """💰 Últimos proventos — RESTORED [v2.1.9] (offline + shared;
         see _prov_alert_card). The recent-credits twin: the 30-day
-        payment window, the most recent credit first, the same two
-        tabs (MINHA CARTEIRA / TODOS — B3 + DDM straight from SQLite).
+        payment window, the DATA-EX read — the newest data-ex first
+        (the [v2.2.2.4-fix1] user's ask: "sorting by data ex isnt
+        working properly, i want newest first" — the old sort rode
+        the CREDIT date, so the Data ex column and the order disagreed),
+        the same two tabs (MINHA CARTEIRA / TODOS — B3 + DDM straight
+        from SQLite).
         """
         card: dict[str, Any] = {
             "key": "prov_last", "title": "💰 Últimos proventos",
-            "subtitle": "Pagos nos últimos 30 dias · mais recentes primeiro",
+            "subtitle": "Pagos nos últimos 30 dias · por data ex · "
+                        "mais recentes primeiro",
             "href": "/webui/carteira",
             # [v2.2.2.3] U5 — the DATA EX column (the user's ask: the
             # recent credits read WHEN the paper went ex alongside the
             # payment date)
-            "cols": ["Ticker", "Tipo", "DPA", "Data ex", "Data"],
+            # [v2.2.2.4-fix1] the user's asks: "DATA" → "DATA PAG."
+            # with the DATE ALONE (no "pago dd/mm" prefix), and the
+            # ORDER rides the data ex, newest first
+            "cols": ["Ticker", "Tipo", "DPA", "Data ex", "Data pag."],
             "tabs": [],
             "empty": "Nenhum provento pago nos últimos 30 dias — os "
                      "créditos recentes aparecem aqui.",
@@ -3312,6 +3370,10 @@ class HomeService:
             if rate is None:
                 return None
             ex = str(ev.get("ex_date") or "")[:10]
+            # [v2.2.2.4] F1 — the com anchor (the ex_date alias) keeps
+            # the credit fallback + the "com dd/mm" due read; the TRUE
+            # data-ex (data_ex) owns the Data ex column
+            dex = str(ev.get("data_ex") or "")[:10]
             pay = str(ev.get("pay_date") or "")[:10]
             # the CREDIT date decides (pay when known, ex otherwise) —
             # inside the window and already landed.
@@ -3331,13 +3393,22 @@ class HomeService:
                 # [v2.1.11] the DPA chip payload (the same scheme every
                 # Proventos table wears) — see _prov_dpa.
                 "dpa": HomeService._prov_dpa(rate),
-                # [v2.2.2.3] U5 — the DATA EX column: when the paper
-                # went ex (the credit's own antecedent — "—" when the
-                # source carries no ex_date)
-                "ex_br": (_fmt_date(ex) if ex else "—"),
-                "due_br": (f"pago {_fmt_date(pay)}" if pay
-                           else f"com {_fmt_date(ex)}"),
-                "sort": (_date_desc_key(credit), tk, tkey),
+                # [v2.2.2.3] U5 + [v2.2.2.4] F1 — the DATA EX column
+                # reads the TRUE data-ex (data_ex), never the com
+                # anchor the ex_date alias carried: "—" when the
+                # source carries none / it can't resolve
+                "ex_br": (_fmt_date(dex) if dex else "—"),
+                # [v2.2.2.4-fix1] the DATE-ALONE due (the user's ask:
+                # the payment date plainly, the com/ex fallback — the
+                # "pago dd/mm"/"com dd/mm" words are gone)
+                "due_br": (_fmt_date(pay) if pay
+                           else _fmt_date(ex) if ex else "—"),
+                # [v2.2.2.4-fix1] THE SORT RIDES THE DATA EX (the
+                # user's ask: "sorting by data ex … newest first"):
+                # _date_desc_key(dex) descends the ex; the credit
+                # (pay or com) is the fallback when the row carries
+                # no resolvable ex
+                "sort": (_date_desc_key(dex or credit), tk, tkey),
             }
 
         # ── tab 1: MINHA CARTEIRA — the held tickers' recent credits ──
@@ -3407,12 +3478,15 @@ class HomeService:
                     continue
                 pay = str(keep.get("payment_date") or "")[:10]
                 ex = str(keep.get("last_date_prior") or "")[:10]
+                # [v2.2.2.4] F1 — the true data-ex through the engine's
+                # ONE resolver (the canonical model's own)
+                dex = (_resolve_data_ex(ex) or "")
                 if not tk or not pay:
                     continue
                 b3_seen.add((tk, tkey, pay))
                 all_rows.append({
                     "ticker": tk, "type_key": tkey, "rate": rate,
-                    "ex": ex, "pay": pay})
+                    "ex": ex, "dex": dex, "pay": pay})
             # the DDM agenda twins (same window, same dedupe rule)
             try:
                 from data_sources.ddm.dividends.catalog import \
@@ -3439,8 +3513,13 @@ class HomeService:
                     except (TypeError, ValueError):
                         continue
                     pay = str(r.get("payment_date") or "")[:10]
-                    ex = str(r.get("ex_date") or r.get("record_date")
-                             or "")[:10]
+                    # [v2.2.2.4] F2 — NO record_date substitute: the com
+                    # anchor (record_date) and the TRUE data-ex
+                    # (ex_date) are SEPARATE; "ex" carries the com for
+                    # the honest fallbacks, "dex" the data-ex ("—" on
+                    # the column when the agenda ships none)
+                    com = str(r.get("record_date") or "")[:10]
+                    ex = str(r.get("ex_date") or "")[:10]
                     if not tk or not pay:
                         continue
                     dup = any(tk == s[0] and tkey == s[1]
@@ -3451,7 +3530,7 @@ class HomeService:
                         continue
                     all_rows.append({
                         "ticker": tk, "type_key": tkey, "rate": rate,
-                        "ex": ex, "pay": pay})
+                        "ex": com, "dex": ex, "pay": pay})
             except FileNotFoundError:
                 pass            # the optional DDM twin was never synced
             except Exception:
@@ -3466,8 +3545,12 @@ class HomeService:
             # broken read again.
             raise
         tab_all: list[dict[str, Any]] = []
+        # [v2.2.2.4-fix1] the TODOS tab rides the SAME data-ex-desc
+        # order the MINHA CARTEIRA tab does (the user's ask: newest
+        # data-ex first — the credit date is the no-ex fallback)
         for r in sorted(all_rows,
-                        key=lambda r: (_date_desc_key(r["pay"]),
+                        key=lambda r: (_date_desc_key(r.get("dex")
+                                                      or r["pay"]),
                                        r["ticker"])):
             tab_all.append({
                 "ticker": r["ticker"],
@@ -3477,10 +3560,13 @@ class HomeService:
                 "value_br": "R$ " + fmt_num(
                     r["rate"], decimals=4 if r["rate"] < 1 else 2),
                 "dpa": HomeService._prov_dpa(r["rate"]),
-                # [v2.2.2.3] U5 — the DATA EX column (the mine tab's
-                # own contract: "—" when the source carries no ex)
-                "ex_br": (_fmt_date(r["ex"]) if r["ex"] else "—"),
-                "due_br": f"pago {_fmt_date(r['pay'])}",
+                # [v2.2.2.3] U5 + [v2.2.2.4] F1 — the DATA EX column
+                # reads the TRUE data-ex (dex), "—" when the source
+                # ships none (never the com anchor)
+                "ex_br": (_fmt_date(r["dex"]) if r.get("dex") else "—"),
+                # [v2.2.2.4-fix1] the DATE-ALONE pay cell (no "pago "
+                # prefix — the user's ask)
+                "due_br": _fmt_date(r["pay"]),
             })
         for tab_key, label, rows in (("mine", "Minha carteira", mine),
                                      ("all", "Todos", tab_all)):
@@ -3606,6 +3692,18 @@ class HomeService:
                     "flag": "⚠️", "code": tk,
                     "value_br": "R$ " + fmt_num(price),
                     "due_br": f"{cond} · disparado",
+                    # [v2.2.2.4] U4 — the fired row clicks into the
+                    # TICKER'S OWN company page (the interaction the
+                    # alert asks for: PETR4 crossed → see PETR4), not
+                    # the carteira fallback the row inherited from the
+                    # card head
+                    "href": f"/webui/company/{tk}",
+                    # [v2.2.2.4-fix1] the alert's own ID rides the row
+                    # — the widget's 🚫 button deletes THIS alert via
+                    # DELETE /api/webui/portfolio/alerts/{id} (the
+                    # user's ask: "add icon to delete entries from the
+                    # widget")
+                    "aid": str(a.get("id") or ""),
                     "sort": (0, tk),
                 })
             # the fired rows, ticker A-Z (one band now — everything on
@@ -3905,6 +4003,14 @@ class HomeService:
                         "flag": "🛰️", "code": label,
                         "value_br": "—",
                         "due_br": "sem dados hoje",
+                        # [v2.2.2.4-fix1] the RAW RULE rides every row
+                        # (the 🚫 delete button filters the rule out of
+                        # painel.market_alerts by identity — the user's
+                        # ask: "add icon to delete entries from the
+                        # widget")
+                        "rule": {"metric": metric, "op": op,
+                                  "value": thr,
+                                  "label": str(r.get("label") or "")},
                         "sort": (2, label),
                     })
                     continue
@@ -3969,6 +4075,9 @@ class HomeService:
                         "due_br": why + " — fonte SEM data de referência "
                             "(idade desconhecida); sincronize antes de "
                             "confiar no disparo.",
+                        "rule": {"metric": metric, "op": op,
+                                  "value": thr,
+                                  "label": str(r.get("label") or "")},
                         "sort": (1, label),
                     })
                     continue
@@ -3980,6 +4089,9 @@ class HomeService:
                             + str(stale_days) + " dias (ref "
                             + _fmt_date(as_of) + "); sincronize antes de "
                             "confiar no disparo.",
+                        "rule": {"metric": metric, "op": op,
+                                  "value": thr,
+                                  "label": str(r.get("label") or "")},
                         "sort": (1, label),
                     })
                     continue
@@ -3987,6 +4099,9 @@ class HomeService:
                     "flag": "🌐", "code": label,
                     "value_br": _alert_val(last, unit),
                     "due_br": why,
+                    "rule": {"metric": metric, "op": op,
+                              "value": thr,
+                              "label": str(r.get("label") or "")},
                     "sort": (0, label),
                 })
             items.sort(key=lambda x: x["sort"])
@@ -4035,10 +4150,18 @@ class HomeService:
             "href": "/webui/carteira",
             # [v2.2.2.3] U3b — the SPLIT COLUMNS (the user's ask: the
             # old "ticker · lado · texto corrido" row becomes Ticker ·
-            # Lado · Registros · Semana · Volume Total — each value
-            # its own column, the header row above them)
+            # Lado · Registros · Semana · Volume — each value its own
+            # column, the header row above them)
+            # [v2.2.2.4-fix1] the user's asks: "Volume Total" → just
+            # "Volume", and the widget must FIT a 2-column placement —
+            # the week cell reads the compact dd/mm now (the 90-day
+            # window carries no year ambiguity; the row's own tooltip
+            # keeps the full dd/mm/aaaa), the volume font a touch
+            # smaller (the CSS owns that) and the volume VALUE wears
+            # the side's own color (compra green · venda red — the
+            # renderer reads type_label)
             "cols": ["Ticker", "Lado", "Registros", "Semana",
-                     "Volume Total"],
+                     "Volume"],
             "empty": "Nenhum cluster de insider (compra ou venda) nos "
                      f"últimos {HomeService._INSIDER_WINDOW_DAYS} dias "
                      "nos papéis mantidos.",
@@ -4160,12 +4283,16 @@ class HomeService:
                         "type_label": side,
                         # [v2.2.2.3] U3b — the SPLIT-COLUMNS payload:
                         # n_br (Registros) · week_br (Semana) ·
-                        # vol_br (Volume Total), each its own column
+                        # vol_br (Volume), each its own column
                         # (the old value_br text stays as the title
                         # tooltip's own string)
+                        # [v2.2.2.4-fix1] the COMPACT week (dd/mm — the
+                        # fit ask; the due_br tooltip keeps the full
+                        # date) + the volume payload unchanged: the
+                        # renderer colors it by the side
                         "cluster": True,
                         "n_br": fmt_num(w["count"], decimals=0),
-                        "week_br": _fmt_date(wk),
+                        "week_br": _fmt_date(wk)[:5],
                         "vol_br": fmt_brl(w["vol"]),
                         "value_br": (f"{w['count']} registros · "
                                      + fmt_brl(w["vol"])),
@@ -4175,8 +4302,15 @@ class HomeService:
                     })
         # [v2.2.2.3] NEWEST-FIRST (the user's ask): week desc → ticker
         # → side — the timeline reads today→past (the old sort was
-        # asc, the user's report)
-        items.sort(key=lambda x: x["sort"], reverse=True)
+        # asc, the user's report).
+        # [v2.2.2.4] F5 — reverse=True flipped the WHOLE tuple, so the
+        # SAME week read its tickers Z→A (the tie-breaker reversed
+        # with the week). The two-pass STABLE sort owns the contract
+        # now: the tie-breakers first (ticker A→Z · side compra→venda),
+        # then the week desc rides ON TOP — same week, tickers in
+        # alphabetical order, newest week leading.
+        items.sort(key=lambda x: (x["ticker"], x["type_label"]))
+        items.sort(key=lambda x: x["sort"][0], reverse=True)
         del items[16:]
         card["items"] = items
         # [v2.2.1.14] openai — the VLMO partial disclosure rides the
@@ -5056,6 +5190,12 @@ class HomeService:
             # 1) proventos ANNOUNCED for held tickers since the stamp
             ann: list[dict[str, Any]] = []
             pay_in: list[dict[str, Any]] = []
+            # [v2.2.2.4-fix1] the user's digest asks: the 📅 Próximos
+            # proventos group (the upcoming events with the DATA EX
+            # as the item's own date) rides the same held walk — the
+            # digest answers "what changed" AND "what's coming" for
+            # the carteiras' own papers now
+            upcoming: list[dict[str, Any]] = []
             try:
                 svc = _proventos_service()
                 for tk in sorted(held):
@@ -5068,6 +5208,10 @@ class HomeService:
                         ap = str(ev.get("approved_on") or "")[:10]
                         pd_ = str(ev.get("pay_date") or "")[:10]
                         ex = str(ev.get("ex_date") or "")[:10]
+                        # the TRUE data-ex (the canonical model's own —
+                        # never the com anchor the ex_date alias
+                        # carries; the same F1 rule the cards own)
+                        dex = str(ev.get("data_ex") or "")[:10]
                         if (rate is not None and ap and since <= ap
                                 and ap <= today):
                             ann.append((ap, tk, rate,
@@ -5076,10 +5220,23 @@ class HomeService:
                                 and pd_ <= today and (not ex or ex <= today)):
                             pay_in.append((pd_, tk, rate,
                                            str(ev.get("type_key") or "")))
+                        # upcoming = the com/ex/pay still ahead — the
+                        # 📅 group's item date is the DATA EX
+                        if (rate is not None
+                                and ((ex and ex >= today)
+                                     or (pd_ and pd_ >= today))):
+                            upcoming.append((dex, ex, pd_, tk, rate,
+                                             str(ev.get("type_key")
+                                                or "")))
             except Exception:
                 pass
             ann.sort(key=lambda x: (x[0], x[1]))
             pay_in.sort(key=lambda x: (x[0], x[1]))
+            # the upcoming read sorts by the data-ex ASC (the nearest
+            # ex first — the digest's "próximos" read), "—" (no
+            # resolved ex) riding the END of the list by its com/pay
+            # fallback
+            upcoming.sort(key=lambda x: (x[0] or x[1] or x[2], x[3]))
             if ann[:5]:
                 groups.append({
                     "flag": "💰", "title": "Proventos anunciados",
@@ -5093,10 +5250,75 @@ class HomeService:
                               + ([{"more": len(ann) - 5}] if len(ann) > 5
                                  else []),
                 })
+            # [v2.2.2.4-fix1] the user's ask — the three digest
+            # additions, in their own listing order: the 🏢 cluster
+            # registrations on the carteiras' companies first, then
+            # 💰 Últimos proventos (payment day), then 📅 Próximos
+            # (data ex). The payments group itself RENAMES to the 💰
+            # widget's own vocabulary ("Ultimos proventos" — the
+            # "Pagamentos na janela" label the user never sees in
+            # the widgets is gone).
+            try:
+                from datetime import timedelta as _td
+                from data_sources.cvm.vlmo.query_engine import (
+                    purchases_window as _pw, sales_window as _sw)
+                clu: list[tuple[str, str, str, int, float]] = []
+                for tk in sorted(held):
+                    for side, reader in (("compra", _pw),
+                                         ("venda", _sw)):
+                        try:
+                            res = reader(tk, since)
+                        except Exception:
+                            continue
+                        if (not isinstance(res, dict)
+                                or res.get("status") != "ok"):
+                            continue
+                        weeks: dict[str, dict[str, Any]] = {}
+                        for m in res.get("movements") or []:
+                            mov = str(m.get("Data_Movimentacao")
+                                       or "")[:10]
+                            if not mov or mov < since:
+                                continue
+                            try:
+                                d = date.fromisoformat(mov)
+                            except ValueError:
+                                continue
+                            wk = (d - _td(
+                                days=d.weekday())).isoformat()
+                            w = weeks.setdefault(wk, {"n": 0, "v": 0.0})
+                            w["n"] += 1
+                            try:
+                                w["v"] += float(m.get("Volume") or 0.0)
+                            except (TypeError, ValueError):
+                                pass
+                        for wk, w in weeks.items():
+                            if w["n"] >= HomeService._INSIDER_CLUSTER_MIN:
+                                clu.append((wk, tk, side,
+                                            w["n"], w["v"]))
+                # the F5 two-pass stable order (week desc ON TOP of
+                # the ticker/side tie-breakers — newest cluster week
+                # leads, the same week reads A→Z)
+                clu.sort(key=lambda x: (x[1], x[2]))
+                clu.sort(key=lambda x: x[0], reverse=True)
+                if clu[:5]:
+                    groups.append({
+                        "flag": "🏢",
+                        "title": "Registro de cluster",
+                        "note": "novos registros nas empresas das "
+                                "carteiras",
+                        "items": [{"code": tk,
+                                   "value_br": f"{n} registros",
+                                   "due_br": f"semana de {_fmt_date(wk)}"}
+                                  for wk, tk, side, n, v in clu[:5]]
+                                  + ([{"more": len(clu) - 5}]
+                                     if len(clu) > 5 else []),
+                    })
+            except Exception:
+                pass
             if pay_in[:5]:
                 groups.append({
-                    "flag": "✅", "title": "Pagamentos na janela",
-                    "note": "conferir se caíram na conta",
+                    "flag": "💰", "title": "Últimos proventos",
+                    "note": "dia de pagamento",
                     # [v2.2.0.2] the user's report ("GRND3 R$ 0,060001"):
                     # the per-share DPA carried SIX decimals of float
                     # artifact — the read is now 2 decimals (4 when the
@@ -5110,6 +5332,22 @@ class HomeService:
                               for pd_, tk, r, _t in pay_in[:5]]
                               + ([{"more": len(pay_in) - 5}]
                                  if len(pay_in) > 5 else []),
+                })
+            if upcoming[:5]:
+                groups.append({
+                    "flag": "📅", "title": "Próximos proventos",
+                    "note": "dia data ex",
+                    "items": [{"code": tk,
+                               "value_br": _dpa_digest_br(float(r)),
+                               "chip": _dpa_chip_for(float(r)),
+                               # the item's own date IS the data ex (the
+                               # TRUE ex — "—" when the calendar can't
+                               # resolve it yet, the same honest read
+                               # the 📅 widget's column owns)
+                               "due_br": (_fmt_date(dx) if dx else "—")}
+                              for dx, ex, pd_, tk, r, _t in upcoming[:5]]
+                              + ([{"more": len(upcoming) - 5}]
+                                 if len(upcoming) > 5 else []),
                 })
 
         # 2) corporate events PROCESSED in the ledger since the stamp

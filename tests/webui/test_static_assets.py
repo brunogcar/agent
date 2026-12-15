@@ -220,10 +220,10 @@ def test_css_and_asset_versions():
     # SIM-FIX + TERMO/AFTER-HOURS + INDICATOR-GROUPS round.
     # [v2.2.1.8] v=169 (JS) · v=172 (CSS) — the TAB-BAR-RETIRE +
     # CART-PILL-UNIFY + SCOPED-RISCO round.
-    # [v2.2.2.3] v=188 (JS) · v=186 (CSS) — the REVIEW-FIX +
+    # [v2.2.2.4] v=189 (JS) · v=187 (CSS) — the DATE-SEMANTICS +
     # COLUMN-SPLIT + NEWEST-FIRST + SPINOFF-CLOSURE round.
-    assert "00-bootstrap.js?v=188" in _BASE
-    assert "app.css?v=186" in _BASE
+    assert "00-bootstrap.js?v=190" in _BASE
+    assert "app.css?v=188" in _BASE
     assert "v1.28.4" in _BASE
 
 
@@ -256,7 +256,7 @@ class TestTheV2222AppJsSplit:
         # round — the old 186 was the monolith's)
         versions = {t.split("?v=")[1] for t in tags}
         assert versions == {JS_BUNDLE_VERSION}
-        assert JS_BUNDLE_VERSION == "188"
+        assert JS_BUNDLE_VERSION == "190"
         # the monolith is retired: no tag, no file
         assert 'src="/static/js/app.js' not in base
         assert not (REPO / "webui" / "static" / "js" / "app.js").exists()
@@ -480,7 +480,7 @@ def test_css_vpill_shape_exists():
     assert ".v-pill-lg" in css
     base = (REPO / "webui" / "templates" / "base.html").read_text(encoding="utf-8")
     # [v2.2.1.2] the pins ride the CURRENT bumps (js v=163; css v=166)
-    assert "00-bootstrap.js?v=188" in base and "app.css?v=186" in base
+    assert "00-bootstrap.js?v=190" in base and "app.css?v=188" in base
     assert "v1.28.6" in base
 
 
@@ -878,7 +878,7 @@ def test_v2016_client_fixes_present():
     assert "/financeiro/red-flags" in tpl   # the href stays a deep link
     # (2) the current asset-version pins ([v2.2.1.5] — js v=166;
     # css v=169)
-    assert "00-bootstrap.js?v=188" in base and "app.css?v=186" in base
+    assert "00-bootstrap.js?v=190" in base and "app.css?v=188" in base
 
 def test_v2020_client_contracts_present():
     """[v2.0.20] The round's client contracts: (1) the ⭐ table's
@@ -1423,8 +1423,8 @@ def test_static_version_bumped():
     base = (TPL / "base.html").read_text(encoding="utf-8")
     # [v2.2.1.13] js v=177 / css v=176 (the SIGNED-BASIS + HONEST
     # WIDGETS + COPY-BUTTON round)
-    assert "app.css?v=186" in base
-    assert "00-bootstrap.js?v=188" in base
+    assert "app.css?v=188" in base
+    assert "00-bootstrap.js?v=190" in base
     assert "?v=102" not in base
 
 
@@ -2054,8 +2054,8 @@ def test_v220_the_cache_bust_bump():
     🧮 Termo + 🌙 After Hours subtabs, the indicator groups)."""
     base = _BASE
     # [v2.2.1.3] css rides v=167
-    assert 'app.css?v=186' in base
-    assert '00-bootstrap.js?v=188' in base
+    assert 'app.css?v=188' in base
+    assert '00-bootstrap.js?v=190' in base
 
 
 
@@ -4231,7 +4231,7 @@ class TestTheV22111Round:
         """The user's ask — the ⚠️ Alertas de preço tab rides every
         page's ⚙️ sidebar: the base template carries NO carteira gate
         on it and the JS version bumped (the module's own cache-bust)."""
-        assert '00-bootstrap.js?v=188' in self.BASE
+        assert '00-bootstrap.js?v=190' in self.BASE
         # the trio's top-level home + the panel bridge
         assert "function _alertsById(id) {" in self.JS
         assert "window.__cartAlertsRender = renderAlertsSection;" \
@@ -4388,8 +4388,8 @@ class TestTheV22112Round:
         assert "window.__cartRefreshState = null;" in self.JS
 
     def test_the_versions_bumped(self):
-        assert "00-bootstrap.js?v=188" in self.BASE
-        assert "app.css?v=186" in self.BASE
+        assert "00-bootstrap.js?v=190" in self.BASE
+        assert "app.css?v=188" in self.BASE
 
     def test_the_boot_normalizes_the_persisted_scope_first(self):
         """[v2.2.1.14] openai 1 (on v2.2.1.13) — the boot path re-read a
@@ -4682,8 +4682,8 @@ class TestTheV22116Round:
         assert 'f"COALESCE({c}, char(1))" for c in grp_cols' not in self.TK
 
     def test_the_versions_bumped_216(self):
-        assert "00-bootstrap.js?v=188" in self.BASE
-        assert "app.css?v=186" in self.BASE
+        assert "00-bootstrap.js?v=190" in self.BASE
+        assert "app.css?v=188" in self.BASE
 
 
 class TestTheV2216UserUiRound:
@@ -4933,3 +4933,132 @@ class TestTheV2220Round:
         # the boot twin (renderHome's persisted-scope re-read) — star-only
         j = self.JS.index("_heatCardData.users || [], true)")
         assert "_hsNormScope(_homeHeatScope," in self.JS[j - 400:j + 60]
+
+
+class TestTheV2224AlignmentRound:
+    """[v2.2.2.4] F7/F8/U1 — the column headers wear the ROWS' own
+    tracks (one modifier class per shape, picked by the renderer from
+    the rows it labels); the carteira 🕵️ table rides the 🏢 card's
+    column vocabulary; the proventos-mix 🍩 pair rides ONE builder +
+    ONE palette."""
+
+    def _js(self, name):
+        return (REPO / "webui" / "static" / "js" / "modules" /
+                name).read_text(encoding="utf-8")
+
+    def test_the_cols_header_wears_the_rows_own_tracks(self):
+        """F7 — the CSS: the header carries per-shape modifier classes
+        whose templates MIRROR the rows' (the old generic
+        44/auto/auto/auto/1fr matched neither the cluster shape nor
+        the has-ex one — the labels drifted off the cells).
+        [v2.2.2.4-fix1] the SPLAYOUT KILLED: the header reads START
+        like every row under it (no justify-content: space-between on
+        .home-alert-cols — that was the misalignment the user kept
+        seeing: the header splayed its labels across the leftover
+        width while the rows sat at start), the tails are 1fr on BOTH
+        shapes, and the cluster tracks tightened for the 2-column fit
+        (Volume Total → Volume · dd/mm week · 11px volume)."""
+        css = _CSS
+        # the cluster shape: header mirrors the row template track for
+        # track (Ticker · Lado · Registros · Semana · Volume)
+        assert (".home-alert-cols.home-alert-cols-cluster {" in css
+                and "grid-template-columns: minmax(40px, auto) "
+                "minmax(44px, auto)" in css)
+        # the has-ex shape (Ticker · Tipo · DPA · Data ex · Data pag.)
+        assert ".home-alert-cols.home-alert-cols-ex {" in css
+        # the tabbed cards' rows wear the 6px gap + space-3 padding —
+        # the header riding the same card mirrors BOTH
+        assert ".home-alert-tabbed .home-alert-cols {" in css
+        assert "padding: 5px var(--space-3) 3px;" in css
+        # the base header no longer carries a one-size template that
+        # matches no row
+        assert ("grid-template-columns: minmax(44px, auto) auto auto "
+                "auto minmax(0, 1fr);" not in css)
+        # [v2.2.2.4-fix1] THE SPLAYOUT KILLED — the header sits at START
+        # like the rows, never space-between (the misalignment driver)
+        import re as _re
+        m = _re.search(r"\.home-alert-cols \{[^}]*\}", css)
+        assert m, "the .home-alert-cols base block must exist"
+        assert "justify-content: space-between" not in m.group(0)
+        # the 1fr tails own the leftover on both shapes (the rows' own
+        # tails match — the has-ex ROW was auto-tailed before, so the
+        # due cells splayed while the header's labels sat elsewhere)
+        m2 = _re.search(r"\.home-alert-item\.home-alert-has-ex \{[^}]*\}",
+                        css)
+        assert m2 and "minmax(0, 1fr)" in m2.group(0)
+        # the cluster ROW rides the same tightened tracks + the 6px gap
+        m3 = _re.search(
+            r"\.home-alert-item\.home-alert-cluster \{[^}]*\}", css)
+        assert m3 and "gap: 6px" in m3.group(0)
+        # the 2-COLUMN FIT: the volume cell's 11px font + the ellipsis
+        # guard (the user's ask: "reduzing volume font size a littel bit")
+        assert ".home-alert-item.home-alert-cluster .alert-vol {" in css
+        assert "font-size: 11px;" in css
+
+    def test_the_delete_button_and_the_manage_head(self):
+        """[v2.2.2.4-fix1] the 🚫 per-entry delete + the ⚠/🌐 cards'
+        header-as-⚙️-door (the user's asks): the row-level button rides
+        OUTSIDE the anchor, the delegated wiring lives in the grid
+        boot, and the manage head carries its own affordance."""
+        js30 = self._js("30-ticker-tools.js")
+        js50 = self._js("50-grid-system.js")
+        css = _CSS
+        assert 'class="home-alert-del"' in js30
+        assert "data-del-watch=" in js30
+        assert "data-del-rule=" in js30
+        # the price-alert delete rides the endpoint by id; the market
+        # rule is filtered out of painel.market_alerts on identity
+        assert "'/api/webui/portfolio/alerts/' +" in js50
+        assert "'painel.market_alerts'" in js50
+        assert "data-del-rule" in js50
+        # the manage head: the attr names the section; the wiring
+        # calls window.__spOpen
+        assert "data-manage-open=" in js30
+        assert "window.__spOpen('" not in js30  # the wiring lives in 50
+        assert "window.__spOpen(sec)" in js50
+        # the CSS family
+        assert ".home-alert-del {" in css
+        assert ".home-alert-del:hover {" in css
+        assert ".home-card-manage .home-card-head[data-manage-open] {" in css
+
+    def test_the_cluster_volume_wears_the_side_color(self):
+        """[v2.2.2.4-fix1] the 🏢 cluster row's volume reads GREEN on
+        compra / RED on venda (the user's ask) — the renderer wraps
+        the vol span with the val-pos/val-neg class by the row's own
+        side, and the carteira 🕵️ table matches."""
+        js30 = self._js("30-ticker-tools.js")
+        js70 = self._js("70-carteira-page.js")
+        assert "var volCls = (String(it.type_label || '') === 'compra')" \
+            in js30
+        assert "val-pos' : ' val-neg" in js30
+        assert "(buy ? 'val-pos' : 'val-neg')" in js70
+
+    def test_the_renderer_picks_the_headers_shape(self):
+        """F8 — the JS: the renderer reads the rows it labels and
+        picks the modifier class (cluster rows → the cluster template ·
+        ex-carrying rows → the has-ex one)."""
+        js30 = self._js("30-ticker-tools.js")
+        assert "items.some(function(x) { return x && x.cluster; })" in js30
+        assert "' home-alert-cols-cluster'" in js30
+        assert "' home-alert-cols-ex'" in js30
+        # the header only renders when the rows' shape has one
+        assert "var _sh = items.some(function(x)" in js30
+
+    def test_the_carteira_cluster_table_rides_one_vocabulary(self):
+        """U1 — the carteira 🕵️ table's columns match the 🏢 card's
+        (Ticker · Lado · Registros · Semana · Volume — the old
+        Semana↔Registros order was the card's alone)."""
+        js70 = self._js("70-carteira-page.js")
+        assert ("<th>Ticker</th><th>Lado</th><th>Registros</th>"
+                "<th>Semana</th><th>Volume</th>" in js70)
+
+    def test_the_one_doughnut_builder_css_shape(self):
+        """U2/U3 — the proventos-mix pair rides ONE builder + ONE
+        palette (the born-twice palette retired with its twin)."""
+        js70 = self._js("70-carteira-page.js")
+        assert "function buildMixDoughnut(" in js70
+        assert "var MIX_COLORS = { div: '#F9CEA2'" in js70
+        assert "var MIX_NAMES = { div: 'Dividendos'" in js70
+        assert "st.mixChart = buildMixDoughnut(" in js70
+        assert "st.tkChart = buildMixDoughnut(" in js70
+        assert "var MIX_COLORS2" not in js70

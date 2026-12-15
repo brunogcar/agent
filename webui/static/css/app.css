@@ -1149,6 +1149,51 @@ tr.ir-subnote-row > td { padding: 0 !important; border-bottom: 1px solid var(--c
   min-width: 0;
   border-bottom: none;
 }
+/* [v2.2.2.4-fix1] THE 🚫 DELETE BUTTON (the user's ask: "add icon to
+   delete entries from the widget") — rides beside the row's anchor
+   (never nested in it), centered, the danger-red hover; the in-flight
+   state grays it while the DELETE/PUT answers */
+.home-alert-del {
+  flex: 0 0 auto;
+  align-self: center;
+  margin: 0 2px 0 4px;
+  padding: 2px 5px;
+  font-size: 12px;
+  line-height: 1.4;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm, 6px);
+  background: none;
+  color: var(--color-text-sec);
+  cursor: pointer;
+}
+.home-alert-del:hover {
+  color: var(--color-danger, #ef4444);
+  border-color: color-mix(in srgb, var(--color-danger, #ef4444) 40%,
+                          transparent);
+  background: color-mix(in srgb, var(--color-danger, #ef4444) 10%,
+                        transparent);
+}
+.home-alert-del:disabled { opacity: .45; cursor: wait; }
+/* [v2.2.2.4-fix1] THE MANAGE HEAD (the user's ask: "when clicking on
+   header of this widget - open ⚙️ Configurações > … on right side
+   bar") — the ⚠/🌐 cards' own header is the door to the matching
+   settings section */
+.home-card-manage .home-card-head[data-manage-open] {
+  cursor: pointer;
+  user-select: none;
+}
+.home-card-manage .home-card-head[data-manage-open]:hover,
+.home-card-manage .home-card-head[data-manage-open]:focus-visible {
+  color: var(--color-accent, #e11d48);
+}
+.home-card-manage .home-card-head[data-manage-open]:hover
+  .home-card-title::after,
+.home-card-manage .home-card-head[data-manage-open]:focus-visible
+  .home-card-title::after {
+  content: ' ⚙';
+  font-size: 12px;
+  opacity: .8;
+}
 .home-alert-item {
   display: grid;
   /* [v2.2.1.14] THE FLAGLESS ROW'S OWN COLUMNS (the user's report:
@@ -1185,15 +1230,23 @@ tr.ir-subnote-row > td { padding: 0 !important; border-bottom: 1px solid var(--c
 }
 /* [v2.2.2.3] U3b — THE CLUSTER ROW'S SPLIT COLUMNS (the user's ask:
    "split the last one into proper columns with Registros - Semana -
-   Volume Total"): the 🏢 Registro de cluster rows read five spans now
-   — Ticker · Lado · Registros · Semana · Volume Total — the volume
+   Volume"): the 🏢 Registro de cluster rows read five spans now
+   — Ticker · Lado · Registros · Semana · Volume — the volume
    right-aligned on the 1fr tail, the numbers mono tabular like every
-   signed read in the app. */
+   signed read in the app.
+   [v2.2.2.4-fix1] THE 2-COLUMN FIT (the user's ask: "make it fit in
+   2 colum widget - perhaps reduzing volume font size a littel bit"):
+   the tracks tightened, the week rides the compact dd/mm the payload
+   now ships, and the volume cell reads 11px — the whole row fits a
+   span-2 cell (~300px content) without a side scrollbar; the 1fr
+   tail + min-width:0 + ellipsis guards the absurd volumes (the row's
+   own tooltip keeps the full read). */
 .home-alert-item.home-alert-cluster {
-  grid-template-columns: minmax(44px, auto) minmax(52px, auto)
-                         minmax(56px, auto) minmax(72px, auto)
+  grid-template-columns: minmax(40px, auto) minmax(44px, auto)
+                         minmax(30px, auto) minmax(38px, auto)
                          minmax(0, 1fr);
-  justify-content: space-between;
+  gap: 6px;
+  column-gap: 6px;
 }
 .home-alert-item.home-alert-cluster .alert-n {
   font-family: var(--font-mono); font-size: 12.5px;
@@ -1204,38 +1257,90 @@ tr.ir-subnote-row > td { padding: 0 !important; border-bottom: 1px solid var(--c
   font-size: 11.5px; color: var(--color-text-sec); white-space: nowrap;
 }
 .home-alert-item.home-alert-cluster .alert-vol {
-  font-family: var(--font-mono); font-size: 12.5px;
+  font-family: var(--font-mono);
+  /* [v2.2.2.4-fix1] the volume font a touch smaller (the fit ask) +
+     the side's own color rides the payload (val-pos/val-neg) */
+  font-size: 11px;
   font-variant-numeric: tabular-nums; white-space: nowrap;
   text-align: right;
+  overflow: hidden; text-overflow: ellipsis; min-width: 0;
 }
 /* [v2.2.2.3] U4/U5 — THE DATA EX COLUMN (the user's ask: the 📅/💰
    proventos cards gain the ex-date column beside the actionable
    com/paga read): the row's own fifth span, the due column's own
-   muted styling. */
+   muted styling.
+   [v2.2.2.4-fix1] the LAST track reads minmax(0,1fr) (it was auto —
+   an auto tail lets the per-row content splay the columns apart,
+   which is exactly the misalignment the user reported); the due
+   text right-aligns into it and the ellipsis guards the absurd. */
 .home-alert-item.home-alert-has-ex {
   grid-template-columns: minmax(44px, auto) minmax(30px, auto)
-                         minmax(52px, auto) minmax(64px, auto) auto;
+                         minmax(52px, auto) minmax(64px, auto)
+                         minmax(0, 1fr);
 }
 .home-alert-item .alert-ex {
   font-size: 11.5px; color: var(--color-text-sec); text-align: right;
   white-space: nowrap;
 }
-/* [v2.2.2.3] U3b/U4/U5 — THE COLUMN HEADERS row (the cards that
-   carry a cols array): a light label line above the items, the
-   same five tracks the rows below wear (the last label right-
-   aligned on the 1fr tail). */
+.home-alert-item .alert-due {
+  overflow: hidden; text-overflow: ellipsis; min-width: 0;
+}
+/* [v2.2.2.3] U3b/U4/U5 — [v2.2.2.4] F7 — THE COLUMN HEADERS row
+   (the cards that carry a cols array): a light label line above the
+   items. The header wears THE ROWS' OWN TRACKS — one modifier class
+   per shape, picked by the renderer from the rows it is labeling.
+   [v2.2.2.4-fix1] THE SPLAYOUT KILLED: justify-content:space-between
+   on the header while the ROWS sat at start is what kept the labels
+   off the cells whenever the tracks had leftover width — the header
+   reads START now like every row under it, the 1fr tails (both
+   shapes) own the leftover, and the LAST label right-aligns exactly
+   over the right-aligned tail cells. Same template + same gap +
+   same padding as the rows = the labels sit over the cells. */
 .home-alert-cols {
   display: grid;
-  grid-template-columns: minmax(44px, auto) auto auto auto minmax(0, 1fr);
-  justify-content: space-between;
   gap: var(--space-2);
   align-items: center;
   padding: 5px var(--space-4) 3px;
   font-size: 10px; text-transform: uppercase;
   letter-spacing: .04em; color: var(--color-text-sec);
   border-bottom: 1px solid var(--color-border);
+  white-space: nowrap;
 }
 .home-alert-cols span:last-child { text-align: right; }
+/* the 🏢 cluster rows' OWN five tracks — Ticker · Lado · Registros ·
+   Semana · Volume — mirrored track-for-track (the 6px cluster gap
+   owns the header too) */
+.home-alert-cols.home-alert-cols-cluster {
+  grid-template-columns: minmax(40px, auto) minmax(44px, auto)
+                         minmax(30px, auto) minmax(38px, auto)
+                         minmax(0, 1fr);
+  gap: 6px;
+  column-gap: 6px;
+}
+/* the 📅/💰 proventos rows' OWN five tracks — Ticker · Tipo · DPA ·
+   Data ex · Data pag. — the has-ex shape below (the 1fr tail ends
+   the splay the auto track let in) */
+.home-alert-cols.home-alert-cols-ex {
+  grid-template-columns: minmax(44px, auto) minmax(30px, auto)
+                         minmax(52px, auto) minmax(64px, auto)
+                         minmax(0, 1fr);
+}
+/* the tabbed prov cards' rows wear the 6px column-gap + the
+   space-3 horizontal padding (.home-alert-tabbed .home-alert-item's
+   own rules) — the header riding the same card must mirror BOTH or
+   its tracks start a few pixels off the rows' */
+.home-alert-tabbed .home-alert-cols {
+  gap: 6px;
+  column-gap: 6px;
+  padding: 5px var(--space-3) 3px;
+}
+/* [v2.2.2.4-fix1] the tabbed cluster gap mirror rides the cluster
+   header too (the tabbed cards' own rules below mirror their rows —
+   the cluster card never rides tabs, the base pair above owns it) */
+.home-alert-tabbed .home-alert-cols.home-alert-cols-cluster {
+  gap: 6px;
+  column-gap: 6px;
+}
 .home-alert-empty {
   padding: var(--space-4);
   font-size: 12px;

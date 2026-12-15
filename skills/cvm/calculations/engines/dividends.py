@@ -874,7 +874,14 @@ def _merge_ddm(tk: str, events: list[dict],
             (r.get("tipo") or "").strip(),
             ((r.get("tipo") or "").strip().title() or "—", "outros"))
         rate = _num_or_none(r.get("value"))
-        ex_date = _iso(r.get("ex_date")) or _iso(r.get("record_date"))
+        # [v2.2.2.4] F2 — NO record_date substitute for the ex-date: the
+        # agenda's record_date IS the data-com (the model's own docstring
+        # — the doc below kept the truth all along); a row that ships no
+        # ex_date reads an honest None data_ex ("—" on every surface)
+        # instead of wearing its com as its ex. The dedupe's 5-day
+        # window guards both sides' dates now (the pay match alone
+        # rides a None ex).
+        ex_date = _iso(r.get("ex_date"))
         data_com = _iso(r.get("record_date"))
         pay_date = _iso(r.get("payment_date"))
         event_date = ex_date or pay_date
@@ -885,7 +892,7 @@ def _merge_ddm(tk: str, events: list[dict],
             if ev.get("type_key") != type_key:
                 continue
             ev_ex = ev.get("ex_date") or ev.get("event_date") or ""
-            near_date = (abs(_days_between(ev_ex, ex_date)) <= 5
+            near_date = ((ex_date and abs(_days_between(ev_ex, ex_date)) <= 5)
                          or (pay_date and ev.get("pay_date") == pay_date))
             ev_rate = ev.get("rate")
             close_rate = (ev_rate is not None and
@@ -920,7 +927,8 @@ def _merge_ddm(tk: str, events: list[dict],
             if px is not None and px > 0:
                 yield_ex = rate / px
         # DDM events: data_ex is the agenda's OWN ex_date (the source
-        # truth); data_com is record_date when the agenda ships one.
+        # truth — None when the agenda ships none, never the com);
+        # data_com is record_date when the agenda ships one.
         events.append({
             "data_com": data_com,
             "data_ex": ex_date,

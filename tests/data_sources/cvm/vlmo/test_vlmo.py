@@ -656,3 +656,48 @@ class TestV2222SalesWindow:
             assert sum(m["Volume"] for m in movs) == 600.0
         finally:
             _idx_reset()
+
+
+class TestTheV2224LadderExponent:
+    """[v2.2.2.4] F6 — the busy ladder's exponent is CLAMPED: the
+    attempts counter is unbounded and ``60.0 * (2 ** n)`` overflows
+    the float conversion once 2**n passes the float range (n ≈ 1025) —
+    the OverflowError escaped the "never raises" contract into the
+    read path. Any rung ≥ 2**7 already sits on the 1h ceiling, so the
+    clamp changes no reachable delay."""
+
+    def test_many_busy_failures_never_raise_and_cap(self):
+        from data_sources.cvm.vlmo import query_engine as qe
+        _idx_reset()
+        try:
+            import time as _t
+            # the long-running busy db: far past the overflow point
+            for _ in range(2000):
+                qe._idx_cooldown(
+                    sqlite3.OperationalError("database is locked"))
+            assert qe._IDX_ATTEMPTS == 2000
+            assert qe._IDX_LAST_CLASS == "busy"
+            # the ladder sits ON the 1h ceiling — never beyond, never
+            # the OverflowError the unbounded pow raised
+            assert qe._IDX_NEXT_AT - _t.monotonic() <= 3600.0 + 1.0
+            assert qe._IDX_STATE == 0       # still retryable, never dead
+        finally:
+            _idx_reset()
+
+    def test_the_reachable_ladder_unchanged_by_the_clamp(self):
+        """The first seven rungs read 60 · 120 · 240 · 480 · 960 ·
+        1920 · 3600 (capped) — the clamp changes no reachable delay
+        (the pre-fix ladder's own values)."""
+        from data_sources.cvm.vlmo import query_engine as qe
+        _idx_reset()
+        try:
+            import time as _t
+            for want in (60.0, 120.0, 240.0, 480.0, 960.0,
+                         1920.0, 3600.0, 3600.0):
+                before = _t.monotonic()
+                qe._idx_cooldown(
+                    sqlite3.OperationalError("database is locked"))
+                got = qe._IDX_NEXT_AT - before
+                assert abs(got - want) <= 1.0, (got, want)
+        finally:
+            _idx_reset()

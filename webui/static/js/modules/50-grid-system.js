@@ -836,6 +836,124 @@ function initPainelDrag() {
         b.setAttribute('aria-selected', on ? 'true' : 'false');
       });
   });
+  // [v2.2.2.4-fix1] THE 🚫 DELETE + THE MANAGE HEAD — the same
+  // delegated pattern the tab switch owns: one body listener that
+  // survives every re-render the grid paints.
+  //   • .home-alert-del[data-del-watch] — the ⚠ price-alert rows:
+  //   DELETE /api/webui/portfolio/alerts/{id}; on ok the row leaves
+  //   the DOM AND window._homeData (a tab flip never resurrects it).
+  //   • .home-alert-del[data-del-rule] — the 🌐 market rows: the
+  //   rules live in settings (painel.market_alerts) with no id — the
+  //   read filters the matching rule out by identity and PUTs the
+  //   rest back (the same GET→filter→PUT chain the settings editor
+  //   itself rides).
+  //   • .home-card-head[data-manage-open] — the ⚠/🌐 cards' head
+  //   opens the side panel's matching section (the user's ask).
+  document.body.addEventListener('click', function(e) {
+    var t = e.target && e.target.closest ? e.target : null;
+    var del = t && t.closest ? t.closest('.home-alert-del') : null;
+    if (del && !del.disabled) {
+      e.preventDefault();
+      e.stopPropagation();
+      var row = del.closest('.home-alert-row');
+      var cardEl = del.closest('[data-painel-id]');
+      var cardKey = cardEl
+        ? String(cardEl.getAttribute('data-painel-id') || '').split(':')[1]
+        : '';
+      del.disabled = true;
+      var _done = function() {
+        // remove the row from the DOM + from the in-memory card (a
+        // tab re-render never resurrects a deleted entry); an emptied
+        // card re-renders its own honest empty state
+        if (row) row.remove();
+        ((window._homeData && window._homeData.alert_cards) || [])
+          .forEach(function(c) {
+            if (!c || c.key !== cardKey) return;
+            (c.tabs || []).forEach(function(tb) {
+              if (tb && tb.items) tb.items = tb.items.filter(function(x) {
+                return !x || x === _gone || !_sameDel(x, _gone);
+              });
+            });
+            if (c.items) c.items = c.items.filter(function(x) {
+              return !x || x === _gone || !_sameDel(x, _gone);
+            });
+            if (!(c.items || []).length && !(c.tabs || []).length) {
+              var body = cardEl && cardEl.querySelector('.home-alert-body');
+              if (body) body.innerHTML =
+                '<div class="home-alert-empty">' +
+                valEsc(c.empty || 'Nenhuma entrada.') + '</div>';
+            }
+          });
+      };
+      var _gone = null;
+      var _sameDel = function(x, gone) { return false; };
+      if (del.getAttribute('data-del-watch')) {
+        var aid = String(del.getAttribute('data-del-watch') || '');
+        _gone = { aid: aid };
+        _sameDel = function(x, gone) {
+          return !!x && String(x.aid || '') === String(gone.aid);
+        };
+        fetch('/api/webui/portfolio/alerts/' + encodeURIComponent(aid), {
+          method: 'DELETE'
+        })
+          .then(function(r) { return r.json().catch(function() { return {}; }); })
+          .then(function(j) {
+            if (j && j.ok) { _done(); }
+            else { del.disabled = false; }
+          })
+          .catch(function() { del.disabled = false; });
+      } else if (del.getAttribute('data-del-rule')) {
+        var rule = null;
+        try { rule = JSON.parse(del.getAttribute('data-del-rule') || '{}'); }
+        catch (err) { rule = null; }
+        if (!rule) { del.disabled = false; return; }
+        _gone = rule;
+        _sameDel = function(x, gone) {
+          if (!x || !x.rule) return false;
+          return (String(x.rule.metric || '') === String(gone.metric || '')) &&
+                 (String(x.rule.op || '') === String(gone.op || '')) &&
+                 (String(x.rule.value) === String(gone.value)) &&
+                 (String(x.rule.label || '') === String(gone.label || ''));
+        };
+        fetch('/api/webui/settings')
+          .then(function(r) { return r.json(); })
+          .then(function(j) {
+            var cur = ((j && j.values) || {})[
+              'painel.market_alerts'] || [];
+            var kept = cur.filter(function(r2) {
+              return !((String((r2 && r2.metric) || '') === String(rule.metric || '')) &&
+                       (String((r2 && r2.op) || '') === String(rule.op || '')) &&
+                       (String((r2 && r2.value)) === String(rule.value)) &&
+                       (String((r2 && r2.label) || '') === String(rule.label || '')));
+            });
+            return fetch('/api/webui/settings', {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ 'painel.market_alerts': kept })
+            });
+          })
+          .then(function(r) {
+            if (r && r.ok) {
+              window.__settingsRev = (window.__settingsRev || 0) + 1;
+              document.dispatchEvent(
+                new CustomEvent('webui:settings-saved'));
+              _done();
+            } else { del.disabled = false; }
+          })
+          .catch(function() { del.disabled = false; });
+      }
+      return;
+    }
+    var head = t && t.closest
+      ? t.closest('.home-card-head[data-manage-open]') : null;
+    if (head) {
+      e.preventDefault();
+      var sec = String(head.getAttribute('data-manage-open') || '');
+      if (sec && typeof window.__spOpen === 'function') {
+        window.__spOpen(sec);
+      }
+    }
+  });
 }
 
 // ═══ [v2.1.3] THE GRID PAINEL'S RESIZE GRIP — POINTER-BASED ═══════════════

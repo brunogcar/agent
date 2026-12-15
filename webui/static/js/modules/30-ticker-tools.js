@@ -3734,6 +3734,12 @@ function homeAlertBodyHtml(card, list) {
           ? '<span class="alert-ex" title="Data ex — quando o papel ficou sem ' +
             'direito">' + valEsc(it.ex_br) + '</span>' : '';
         if (it.cluster) {
+          // [v2.2.2.4-fix1] the VOLUME wears the side's own color (the
+          // user's ask: "make values when its compra green and when
+          // its venda red") — the same val-pos/val-neg vocabulary
+          // every signed read in the app wears
+          var volCls = (String(it.type_label || '') === 'compra')
+            ? ' val-pos' : ' val-neg';
           return '<div class="home-alert-row">' +
             '<a class="home-alert-item home-alert-cluster" href="' +
             (it.href || card.href || '/webui/carteira') + '" title="' +
@@ -3744,8 +3750,11 @@ function homeAlertBodyHtml(card, list) {
             '<span class="alert-type"><span class="' + tkCss + '">' +
             valEsc(it.type_label || '') + '</span></span>' +
             '<span class="alert-n">' + valEsc(it.n_br || '—') + '</span>' +
-            '<span class="alert-wk">' + valEsc(it.week_br || '—') + '</span>' +
-            '<span class="alert-vol">' + valEsc(it.vol_br || '—') + '</span>' +
+            '<span class="alert-wk" title="' + valEsc(it.due_br || '') +
+              '">' + valEsc(it.week_br || '—') + '</span>' +
+            '<span class="alert-vol' + volCls + '" title="' +
+              valEsc(it.vol_br || '') + '">' +
+            valEsc(it.vol_br || '—') + '</span>' +
             '</a>' +
             '</div>';
         }
@@ -3799,15 +3808,46 @@ function homeAlertBodyHtml(card, list) {
         '<span class="alert-due">' + due + '</span>' +
         bal +
         '</a>' +
+        // [v2.2.2.4-fix1] THE 🚫 DELETE BUTTON (the user's ask:
+        // "add icon to delete entries from the widget") — the ⚠
+        // price-alert rows carry the alert's own id (DELETE
+        // /api/webui/portfolio/alerts/{id}); the 🌐 market rows carry
+        // the raw rule (filtered out of painel.market_alerts on
+        // identity). The button rides OUTSIDE the anchor — a nested
+        // button inside the row's own link would be invalid HTML and
+        // would navigate on every click.
+        (card.key === 'watch' && it.aid
+          ? '<button type="button" class="home-alert-del" data-del-watch="' +
+            esc(String(it.aid)) + '" title="Apagar este alerta de preço"' +
+            ' aria-label="Apagar o alerta ' + valEsc(it.code || '') +
+            '">🚫</button>'
+          : '') +
+        (card.key === 'market' && it.rule
+          ? '<button type="button" class="home-alert-del" data-del-rule="' +
+            esc(JSON.stringify(it.rule)) +
+            '" title="Apagar esta regra de mercado"' +
+            ' aria-label="Apagar a regra ' + valEsc(it.code || '') +
+            '">🚫</button>'
+          : '') +
         '</div>';
     }).join('') + '</div>';
     // [v2.2.2.3] U3b/U4/U5 — the COLUMN HEADERS (the cards that
     // carry a cols array — the 🏢 cluster card's five columns, the
     // 📅/💰 proventos pair's Data ex column): a light label row
-    // above the items, the same grid the rows below wear
+    // above the items.
+    // [v2.2.2.4] F7/F8 — the header wears THE ROWS' OWN shape: the
+    // renderer reads the rows it is labeling and picks the modifier
+    // class whose CSS tracks mirror them (cluster rows → the
+    // five-column cluster template · ex-carrying rows → the has-ex
+    // one) — the header's labels sit on the same tracks the cells
+    // below ride, on every card that carries a cols array
     var _cols = (list && list.cols) || card.cols;
     if (_cols && _cols.length) {
-      h = '<div class="home-alert-cols">' + _cols.map(function(c) {
+      var _sh = items.some(function(x) { return x && x.cluster; })
+        ? ' home-alert-cols-cluster'
+        : (items.some(function(x) { return x && x.ex_br && !x.cluster; })
+           ? ' home-alert-cols-ex' : '');
+      h = '<div class="home-alert-cols' + _sh + '">' + _cols.map(function(c) {
         return '<span>' + valEsc(c) + '</span>';
       }).join('') + '</div>' + h;
     }
@@ -3891,6 +3931,14 @@ function homeAlertCard(card, width) {
     // row (ticker + value on the first line, the condition under it);
     // no side/bottom scrollbars on a lone entry.
     (card.compact ? ' home-alert-compact' : '') +
+    // [v2.2.2.4-fix1] THE MANAGE HEAD (the user's ask: "when clicking
+    // on header of this widget - open ⚙️ Configurações > 🌐 Alertas de
+    // mercado / ⚠️ Alertas de preço on right side bar"): the ⚠/🌐
+    // cards' OWN header opens the side panel's matching section —
+    // the wiring lives in the grid boot's delegated listener
+    // (50-grid-system.js), the attr names the section
+    ((card.key === 'market' || card.key === 'watch')
+      ? ' home-card-manage' : '') +
     ' painel-w-' + valEsc(width || 'medium') +
     '" data-painel-key="' + esc(String(card.key != null ? card.key : '')) +
     '" data-painel-id="alert:' + esc(String(card.key != null ? card.key : '')) +
@@ -3898,7 +3946,13 @@ function homeAlertCard(card, width) {
     painelDragHandle() +
     painelResizeHandle() +
     painelHideHandle() +
-    '<div class="home-card-head"><div class="home-card-title">' +
+    '<div class="home-card-head"' +
+    ((card.key === 'market' || card.key === 'watch')
+      ? ' data-manage-open="' + (card.key === 'market' ? 'market' : 'alerts') +
+        '" title="Abrir o ⚙️ Configurações (a aba ' +
+        (card.key === 'market' ? '🌐 Alertas de mercado' : '⚠️ Alertas de preço') +
+        ') — gerencie as entradas ali" tabindex="0" role="button"'
+      : '') + '><div class="home-card-title">' +
     valEsc(card.title || '') + '</div>';
   if (card.subtitle) {
     h += '<div class="home-card-sub">' + valEsc(card.subtitle) + '</div>';

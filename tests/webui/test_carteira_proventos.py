@@ -1555,11 +1555,26 @@ class TestV2209ProventosVisao:
 
     def test_the_por_ativo_donut_wears_the_pie_palette(self):
         """The user's ask — each ticker has its own color on the ring:
-        the legend dots AND the chart's backgroundColor ride
-        _pieColors."""
+        the legend dots AND the chart's colors ride _pieColors.
+        [v2.2.2.4] U3 — the chart-refactor round: the doughnuts ride
+        the ONE buildMixDoughnut builder (the palette rides its
+        argument, not the retired inline property form)."""
         assert "var tkPal = _pieColors(" \
                "Object.keys(im.by_ticker).length);" in self.JS
-        assert "backgroundColor: _pieColors(tkKeys.length)," in self.JS
+        assert "_pieColors(tkKeys.length)," in self.JS
+
+    def test_the_one_doughnut_builder(self):
+        """[v2.2.2.4] U2/U3 — THE CHART REFACTOR: both 🍩 ride ONE
+        builder + ONE color vocabulary (the palette was born twice in
+        the same file — MIX_COLORS the legend's, MIX_COLORS2 the
+        chart's — one round apart; the refactor retired the twin)."""
+        assert "function buildMixDoughnut(" in self.JS
+        assert "st.mixChart = buildMixDoughnut(" in self.JS
+        assert "st.tkChart = buildMixDoughnut(" in self.JS
+        assert "new Chart(canvas.getContext('2d'), {" in self.JS
+        # ONE palette — the declared twin copy is retired
+        assert "var MIX_COLORS2" not in self.JS
+        assert "var MIX_COLORS = { div: '#F9CEA2'" in self.JS
 
     def test_the_tooltip_slice_read(self):
         """The slice's own tooltip carries the % + the BRL — the

@@ -2110,6 +2110,12 @@ class TestV2113MarketAlertsCard:
             {"metric": "meta_selic", "op": "changed"}]})["ok"]
         card = homemod.HomeService._market_alert_card()
         assert card["items"] and "mudou" in card["items"][0]["due_br"]
+        # [v2.2.2.4-fix1] every row carries its RAW RULE — the 🚫
+        # button filters the rule out of painel.market_alerts on this
+        # identity (the rules carry no id of their own)
+        assert card["items"][0]["rule"] == {
+            "metric": "meta_selic", "op": "changed", "value": None,
+            "label": ""}
 
     def test_a_quote_rule_reads_the_snapshot_fell(
             self, tmp_path, monkeypatch):
@@ -2236,7 +2242,7 @@ class TestV2113InsiderClusterCard:
         assert row["week_br"]
         assert row["vol_br"]
         assert card["cols"] == ["Ticker", "Lado", "Registros",
-                                "Semana", "Volume Total"]
+                                "Semana", "Volume"]
 
     def test_two_records_do_not_fire(self, tmp_path, monkeypatch):
         """The bar is ≥3 in the SAME week — two is noise."""
@@ -4192,9 +4198,12 @@ class TestV2222InsiderClusterCardBothSides:
         assert len(items) == 3
         # NEWEST-FIRST: the LAST week's rows ride FIRST (week desc),
         # the older venda week (prev_mon) LAST; inside the SAME week
-        # the reverse tie-break is side ("venda" > "compra").
-        assert items[0]["type_label"] == "venda"   # last week
-        assert items[1]["type_label"] == "compra"  # last week
+        # the tie-break is side ASCENDING ("compra" < "venda" —
+        # [v2.2.2.4] F5: the old reverse=True flipped the whole tuple,
+        # the same-week sides read venda-then-compra; the two-pass
+        # stable sort owns the contract now).
+        assert items[0]["type_label"] == "compra"  # last week
+        assert items[1]["type_label"] == "venda"   # last week
         assert items[2]["type_label"] == "venda"   # prev week (4 recs)
         assert items[0]["href"] == "/webui/company/PETR4/insiders"
         assert items[0]["ticker"] == "PETR4"
@@ -4203,4 +4212,384 @@ class TestV2222InsiderClusterCardBothSides:
         # [v2.2.2.3] the read is week DESC)
         assert items[2]["sort"][0] < items[0]["sort"][0]
         assert items[0]["sort"][0] == items[1]["sort"][0]
-        assert items[0]["sort"][2] > items[1]["sort"][2]  # venda > compra
+        assert items[0]["sort"][2] < items[1]["sort"][2]  # compra < venda
+
+
+# ═══ [v2.2.2.4] THE DATE-SEMANTICS ROUND (F1/F2) — the Data ex column ═══
+# reads the TRUE data-ex (data_ex — the canonical model's field), never
+# the com anchor the ex_date alias carried; the DDM record_date
+# substitute is gone (record_date IS the com); the ordering rides the
+# true data-ex with the com as the unresolved fallback.
+
+class TestTheV2224DateSemanticsRound:
+
+    def test_the_mine_rows_ex_br_reads_the_true_data_ex(
+            self, tmp_path, monkeypatch):
+        """F1 — the 📅 card's rows read events_for: the Data ex column
+        shows the event's data_ex (the engine's resolved next session /
+        the DDM's own ex-date), "—" when unresolved — never the com
+        anchor the ex_date alias carries. The ordering rides the
+        data-ex (com as the unresolved fallback, pay last)."""
+        from tests.webui.conftest import _isolated_settings
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+
+        class _FakeSvc:
+            def events_for(self, tk, offline=False):
+                # two events: one RESOLVED data-ex, one unresolved (no
+                # calendar answer yet) — both future coms
+                return [
+                    {"rate": 1.0, "ex_date": "2099-01-04",
+                     "data_ex": "2099-01-05", "pay_date": "2099-02-01",
+                     "type_key": "div"},
+                    {"rate": 0.5, "ex_date": "2099-03-04",
+                     "data_ex": None, "pay_date": "2099-04-01",
+                     "type_key": "jcp"},
+                ]
+
+        monkeypatch.setattr(homemod, "_proventos_service",
+                            lambda: _FakeSvc())
+        monkeypatch.setattr(homemod.HomeService, "_held_tickers",
+                            staticmethod(lambda: {"PETR4"}), raising=False)
+        card = homemod.HomeService._prov_alert_card()
+        mine = [t for t in card["tabs"] if t["key"] == "mine"][0]
+        by_type = {i["type_key"]: i for i in mine["items"]}
+        # the resolved event: the column reads the DATA-EX; the due
+        # cell reads the DATE ALONE (the [v2.2.2.4-fix1] user's ask:
+        # "the data doesnt need to have text paga, just the date" —
+        # the payment date plainly, the com/ex as the no-pay fallback)
+        assert by_type["div"]["ex_br"] == "05/01/2099"
+        assert by_type["div"]["due_br"] == "01/02/2099"
+        # the unresolved event: the honest "—" (never its com wearing
+        # the ex costume); the due reads its own payment date alone
+        assert by_type["jcp"]["ex_br"] == "—"
+        assert by_type["jcp"]["due_br"] == "01/04/2099"
+        # the ORDER rides the true data-ex: the resolved event (data-ex
+        # 05/01) leads the unresolved one (com fallback 04/03)
+        assert mine["items"][0]["type_key"] == "div"
+        assert mine["items"][1]["type_key"] == "jcp"
+
+    def test_the_todos_b3_rows_resolve_through_the_one_resolver(
+            self, tmp_path, monkeypatch):
+        """F1 — the TODOS tab's inline B3 rows resolve their data-ex
+        through the engine's ONE resolver (the canonical model's own
+        _resolve_data_ex — home.py imports it; no forked arithmetic)."""
+        from tests.webui.conftest import _isolated_settings
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+
+        resolved: list[str] = []
+
+        def _fake_resolve(data_com):
+            resolved.append(data_com)
+            return "2099-01-05" if data_com == "2099-01-04" else None
+
+        monkeypatch.setattr(homemod, "_resolve_data_ex", _fake_resolve)
+        # a B3 agenda row whose com is future — the resolver answers
+        import data_sources.b3.dividends.catalog as b3cat
+        import sqlite3
+
+        db = tmp_path / "b3-dividends.db"
+        conn = sqlite3.connect(db)
+        conn.row_factory = sqlite3.Row
+        conn.execute("""CREATE TABLE cash_dividends (
+            ticker TEXT, label TEXT, isin_code TEXT, approved_on TEXT,
+            last_date_prior TEXT, rate REAL, related_to TEXT,
+            payment_date TEXT, remarks TEXT)""")
+        conn.execute(
+            "INSERT INTO cash_dividends VALUES "
+            "('PETR4','DIVIDENDO','BRPETRACNPR6','2099-01-02',"
+            "'2099-01-04',1.0,'','2099-02-01','')")
+        conn.commit()
+        conn.close()
+        def _b3conn(read_only=True):
+            c = sqlite3.connect(db)
+            c.row_factory = sqlite3.Row
+            return c
+
+        monkeypatch.setattr(b3cat, "connect", _b3conn)
+
+        # the DDM twin absent (the optional source) — a FileNotFoundError
+        import data_sources.ddm.dividends.catalog as ddmcat
+        monkeypatch.setattr(
+            ddmcat, "connect",
+            lambda read_only=True: (_ for _ in ()).throw(
+                FileNotFoundError("no ddm db")))
+
+        card = homemod.HomeService._prov_alert_card()
+        todos = [t for t in card["tabs"] if t["key"] == "all"][0]
+        assert resolved == ["2099-01-04"]     # the ONE resolver answered
+        row = todos["items"][0]
+        assert row["ex_br"] == "05/01/2099"  # the resolved data-ex
+        # the due cell reads the payment date ALONE ([v2.2.2.4-fix1]
+        # the user's ask — the "com dd/mm" prefix is gone)
+        assert row["due_br"] == "01/02/2099"
+
+    def test_the_ddm_record_date_never_wears_the_ex_costume(
+            self, tmp_path, monkeypatch):
+        """F2 — the DDM agenda twin: a row with a record_date (the
+        data-COM) but NO ex_date reads the honest "—" on the Data ex
+        column — record_date never substitutes for the ex-date again;
+        the row stays listed (the com anchor + the payment both
+        future), the due read rides the com."""
+        from tests.webui.conftest import _isolated_settings
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+        monkeypatch.setattr(homemod, "_resolve_data_ex",
+                            lambda com: "2099-02-10")
+        import sqlite3
+
+        db = tmp_path / "b3-dividends.db"
+        conn = sqlite3.connect(db)
+        conn.row_factory = sqlite3.Row
+        conn.execute("""CREATE TABLE cash_dividends (
+            ticker TEXT, label TEXT, isin_code TEXT, approved_on TEXT,
+            last_date_prior TEXT, rate REAL, related_to TEXT,
+            payment_date TEXT, remarks TEXT)""")
+        conn.commit()
+        conn.close()
+        import data_sources.b3.dividends.catalog as b3cat
+
+        def _b3conn2(read_only=True):
+            c = sqlite3.connect(db)
+            c.row_factory = sqlite3.Row
+            return c
+
+        monkeypatch.setattr(b3cat, "connect", _b3conn2)
+
+        # the DDM agenda: a row with record_date + payment, NO ex_date
+        ddb = tmp_path / "ddm-dividends.db"
+        dconn = sqlite3.connect(ddb)
+        dconn.execute("""CREATE TABLE dividends (
+            ticker TEXT NOT NULL, tipo TEXT, value REAL,
+            record_date TEXT, ex_date TEXT, payment_date TEXT,
+            synced_at TEXT,
+            PRIMARY KEY (ticker, record_date, tipo))""")
+        dconn.execute(
+            "INSERT INTO dividends VALUES "
+            "('VALE3','Dividendo',0.90,'2099-02-09',NULL,"
+            "'2099-03-01','2099-01-01')")
+        # and a twin WITH its own ex_date (the true data-ex surfaces)
+        dconn.execute(
+            "INSERT INTO dividends VALUES "
+            "('PETR4','Dividendo',1.10,'2099-02-11','2099-02-12',"
+            "'2099-03-02','2099-01-01')")
+        dconn.commit()
+        dconn.close()
+        import data_sources.ddm.dividends.catalog as ddmcat
+
+        def _ddmconn(read_only=True):
+            c = sqlite3.connect(ddb)
+            c.row_factory = sqlite3.Row
+            return c
+
+        monkeypatch.setattr(ddmcat, "connect", _ddmconn)
+
+        card = homemod.HomeService._prov_alert_card()
+        todos = [t for t in card["tabs"] if t["key"] == "all"][0]
+        rows = {i["ticker"]: i for i in todos["items"]}
+        # record_date-only: the honest "—" (never the com in the
+        # column); the due cell reads the payment date ALONE
+        assert rows["VALE3"]["ex_br"] == "—"
+        assert rows["VALE3"]["due_br"] == "01/03/2099"
+        # the ex_date-carrying twin: the agenda's OWN ex-date surfaces;
+        # the due reads the payment date alone
+        assert rows["PETR4"]["ex_br"] == "12/02/2099"
+        assert rows["PETR4"]["due_br"] == "02/03/2099"
+
+    def test_the_cluster_card_same_week_reads_tickers_a_to_z(
+            self, tmp_path, monkeypatch):
+        """F5 — the same-week tie-break reads ticker A→Z (the old
+        reverse=True flipped the whole tuple: Z→A within the week)."""
+        from tests.webui.conftest import _isolated_settings
+        from datetime import date, timedelta
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+        monkeypatch.setattr(
+            homemod.HomeService, "_held_tickers",
+            staticmethod(lambda: {"PETR4", "VALE3"}), raising=False)
+        _today = date(2026, 12, 8)
+        last_mon = _today - timedelta(days=_today.weekday())
+        from datetime import datetime as _dt
+        monkeypatch.setattr("webui.ports.brazil_now",
+                            lambda: _dt.fromisoformat("2026-12-08T16:30:00"),
+                            raising=True)
+
+        def _rows(side):
+            return [{"Data_Movimentacao": last_mon.isoformat(),
+                     "Tipo_Movimentacao": side, "Volume": 10.0}
+                    for _ in range(3)]
+
+        monkeypatch.setattr(
+            "data_sources.cvm.vlmo.query_engine.purchases_window",
+            lambda company, since_iso, **kw: {
+                "status": "ok", "company": company,
+                "movements": _rows("Compra à vista")})
+        monkeypatch.setattr(
+            "data_sources.cvm.vlmo.query_engine.sales_window",
+            lambda company, since_iso, **kw: {
+                "status": "ok", "company": company,
+                "movements": []})
+        card = homemod.HomeService._insider_cluster_card()
+        same_week = [i for i in card["items"]
+                     if i["sort"][0] == last_mon.isoformat()]
+        assert [i["ticker"] for i in same_week] == ["PETR4", "VALE3"]
+
+
+# ═══ [v2.2.2.4-fix1] THE USER'S ROUND — digest groups · the 💰 data-ex
+# order · the compact week · the watch/manage payloads ═════════════════
+
+class TestTheV2224Fix1Round:
+    """The user's fix1 asks, each pinned at the payload level."""
+
+    def test_digest_carries_the_three_new_groups(
+            self, tmp_path, monkeypatch):
+        """🕰️ O que mudou + the three asks: 🏢 Registro de cluster (new
+        clusters on the carteiras' companies) · 💰 Últimos proventos
+        (the payments group RENAMED, dia de pagamento) · 📅 Próximos
+        proventos (dia data ex — the item's own date is the TRUE
+        data-ex, "—" when unresolved)."""
+        from datetime import date, datetime, timedelta
+        from tests.webui.conftest import _isolated_settings
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+        _today = date(2026, 12, 8)
+        monkeypatch.setattr("webui.ports.brazil_now",
+                            lambda: datetime.fromisoformat(
+                                "2026-12-08T16:30:00"),
+                            raising=True)
+        monkeypatch.setattr(homemod.HomeService, "_held_tickers",
+                            staticmethod(lambda: {"PETR4"}), raising=False)
+
+        class _FakeSvc:
+            def events_for(self, tk, offline=False):
+                # a payment INSIDE the window (ex already past) + an
+                # upcoming event with a resolved data-ex + one without
+                return [
+                    {"rate": 1.0, "approved_on": "2026-12-05",
+                     "ex_date": "2026-11-20", "data_ex": "2026-11-21",
+                     "pay_date": "2026-12-05", "type_key": "div"},
+                    {"rate": 2.0, "approved_on": "2026-12-05",
+                     "ex_date": "2027-01-04", "data_ex": "2027-01-05",
+                     "pay_date": "2027-02-01", "type_key": "div"},
+                    {"rate": 3.0, "approved_on": "2026-12-05",
+                     "ex_date": "2027-03-04", "data_ex": None,
+                     "pay_date": "2027-04-01", "type_key": "jcp"},
+                ]
+
+        monkeypatch.setattr(homemod, "_proventos_service",
+                            lambda: _FakeSvc())
+        # three compra records since the stamp (one cluster)
+        wk = (_today - timedelta(days=_today.weekday())).isoformat()
+        monkeypatch.setattr(
+            "data_sources.cvm.vlmo.query_engine.purchases_window",
+            lambda company, since_iso, **kw: {
+                "status": "ok", "company": company,
+                "movements": [
+                    {"Data_Movimentacao": wk, "Volume": 10.0}
+                    for _ in range(3)]})
+        monkeypatch.setattr(
+            "data_sources.cvm.vlmo.query_engine.sales_window",
+            lambda company, since_iso, **kw: {
+                "status": "ok", "company": company, "movements": []})
+        from webui.services.settings import settings_service
+        settings_service().update(
+            {"painel.last_visit": "2026-12-01T00:00"})
+
+        d = homemod.HomeService._digest(None)
+        titles = [g["title"] for g in d["groups"]]
+        assert "Registro de cluster" in titles
+        assert "Últimos proventos" in titles
+        assert "Próximos proventos" in titles
+        # the payments group's own note (the user's "dia pagamento")
+        pay = next(g for g in d["groups"]
+                   if g["title"] == "Últimos proventos")
+        assert pay["note"] == "dia de pagamento"
+        assert pay["items"][0]["due_br"] == "05/12/2026"
+        # the cluster group: the held ticker's 3 registros, the week
+        clu = next(g for g in d["groups"]
+                   if g["title"] == "Registro de cluster")
+        assert clu["items"][0]["code"] == "PETR4"
+        assert clu["items"][0]["value_br"] == "3 registros"
+        assert "semana de" in clu["items"][0]["due_br"]
+        # the upcoming group: the item's own date IS the data-ex ("—"
+        # for the unresolved twin) — the user's "dia data ex"
+        upc = next(g for g in d["groups"]
+                   if g["title"] == "Próximos proventos")
+        assert upc["note"] == "dia data ex"
+        dues = [i["due_br"] for i in upc["items"]]
+        assert "05/01/2027" in dues and "—" in dues
+
+    def test_prov_last_orders_by_data_ex_newest_first(
+            self, tmp_path, monkeypatch):
+        """💰 Últimos proventos — the user's ask: "sorting by data ex
+        isnt working properly, i want newest first": the order rides
+        the DATA-EX descending (the credit date was the old, wrong
+        key), the due cell reads the DATE ALONE (no "pago"/"com")."""
+        from datetime import date, timedelta
+        from tests.webui.conftest import _isolated_settings
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+        _today = date(2026, 12, 8)
+        d15 = (_today - timedelta(days=15)).isoformat()
+        d5 = (_today - timedelta(days=5)).isoformat()
+
+        class _FakeSvc:
+            def events_for(self, tk, offline=False):
+                # two paid credits: the OLDER credit has the NEWER
+                # data-ex — the data-ex order must NOT follow the
+                # credit order (the old bug class)
+                return [
+                    {"rate": 1.0, "ex_date": d5, "data_ex": None,
+                     "pay_date": d5, "type_key": "div"},
+                    {"rate": 2.0, "ex_date": d15,
+                     "data_ex": (_today - timedelta(days=2)).isoformat(),
+                     "pay_date": d15, "type_key": "div"},
+                ]
+
+        monkeypatch.setattr(homemod, "_proventos_service",
+                            lambda: _FakeSvc())
+        monkeypatch.setattr(homemod.HomeService, "_held_tickers",
+                            staticmethod(lambda: {"PETR4"}), raising=False)
+        card = homemod.HomeService._prov_last_card()
+        assert card["cols"] == ["Ticker", "Tipo", "DPA", "Data ex",
+                                "Data pag."]
+        assert "por data ex" in card["subtitle"]
+        mine = [t for t in card["tabs"] if t["key"] == "mine"][0]
+        items = mine["items"]
+        # the newest data-ex leads (the row whose ex = today−2);
+        # the data-ex-less twin (credit fallback) rides last
+        assert [i["ex_br"] for i in items] == ["06/12/2026", "—"]
+        assert items[0]["due_br"] == "23/11/2026"
+        assert items[1]["due_br"] == "03/12/2026"
+        # the due cells carry NO pago/com prefix — the date alone
+        assert all("pago" not in i["due_br"] and "com " not in i["due_br"]
+                   for i in items)
+
+    def test_the_cluster_card_week_is_compact(
+            self, tmp_path, monkeypatch):
+        """The 🏢 cluster card's fit ask: the Semana cell reads the
+        compact dd/mm (the 90-day window carries no year ambiguity)
+        while the row's own due_br tooltip keeps the full date."""
+        from datetime import date, datetime, timedelta
+        from tests.webui.conftest import _isolated_settings
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+        _today = date(2026, 12, 8)
+        last_mon = _today - timedelta(days=_today.weekday())
+        monkeypatch.setattr("webui.ports.brazil_now",
+                            lambda: datetime.fromisoformat(
+                                "2026-12-08T16:30:00"), raising=True)
+        monkeypatch.setattr(homemod.HomeService, "_held_tickers",
+                            staticmethod(lambda: {"PETR4"}), raising=False)
+        monkeypatch.setattr(
+            "data_sources.cvm.vlmo.query_engine.purchases_window",
+            lambda company, since_iso, **kw: {
+                "status": "ok", "company": company,
+                "movements": [
+                    {"Data_Movimentacao": last_mon.isoformat(),
+                     "Tipo_Movimentacao": "Compra à vista", "Volume": 1.0}
+                    for _ in range(3)]})
+        monkeypatch.setattr(
+            "data_sources.cvm.vlmo.query_engine.sales_window",
+            lambda company, since_iso, **kw: {
+                "status": "ok", "company": company, "movements": []})
+        card = homemod.HomeService._insider_cluster_card()
+        row = card["items"][0]
+        # the compact dd/mm (5 chars) — the fit ask's own format
+        assert row["week_br"] == "07/12"
+        # the full week date survives in the row's own due tooltip
+        assert row["due_br"] == "semana de 07/12/2026"

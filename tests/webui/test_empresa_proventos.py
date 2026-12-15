@@ -2072,3 +2072,43 @@ def test_v2114_consistencia_partial_year_coverage_note():
         {2023: 1.0, 2024: 2.0}, [2023, 2024], {"div": 3.0},
         first_event_month={2023: 1, 2024: 1})
     assert not any("parcial" in n for n in cons2["nums"])
+
+
+# ═══ [v2.2.2.4] THE DATE-SEMANTICS ROUND — the engine's own contract ═══
+# F2 — the DDM merge never substitutes record_date for the ex-date: a
+# row without ex_date reads an honest None data_ex (event_date falls
+# back to the payment), never its com wearing the ex costume.
+
+def test_the_ddm_merge_never_substitutes_record_date(
+        tmp_path, monkeypatch, fake_ddm):
+    """The agenda's record_date IS the data-com; a row shipping NO
+    ex_date reads data_ex None (every surface reads "—"), and the
+    merge's dedupe window guards the None (the pay match alone rides
+    it — the old `or record_date` substitute presented the com as the
+    data-ex AND indexed the dedupe on the invented date)."""
+    import sqlite3
+    # the fixture's db plus ONE record_date-only row
+    db = fake_ddm
+    conn = sqlite3.connect(db)
+    conn.execute(
+        "INSERT INTO dividends VALUES "
+        "('PETR4','Rendimento',0.20,'2026-10-06',NULL,"
+        "'2026-11-15','2026-11-01')")
+    conn.commit()
+    conn.close()
+    from webui.services.proventos import ProventosService
+    events = ProventosService()._fetch_events("PETR4")
+    no_ex = [e for e in events
+             if e["source"] == "ddm" and e["rate"] == 0.20]
+    assert len(no_ex) == 1
+    ev = no_ex[0]
+    # the honest empty (None or "" — the engine's _iso form) —
+    # record_date never wears the ex costume
+    assert ev["data_ex"] in (None, "")
+    # the com stays the com (the model's own field)
+    assert ev["data_com"] == "2026-10-06"
+    # the event anchors on the payment when no ex exists
+    assert ev["event_date"] == "2026-11-15"
+    # the ex_date alias (the entitlement anchor the surfaces read)
+    # reads empty too — the honest "—" everywhere
+    assert ev["ex_date"] in (None, "")
