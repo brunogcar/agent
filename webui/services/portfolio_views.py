@@ -911,10 +911,15 @@ def simulate(scope: str, trades: list[dict]) -> dict[str, Any]:
             "sells_br": _brl2(sells_total),
             # [v2.2.1.2] THE COMPRAS − VENDAS READ (the user's ask:
             # "instead of Σ Δ Lucro realizado i want the difference
-            # between compras e vendas") — the operations' own net flow
-            # (173.100 − 160.560 = R$ 12.540 on the user's own example).
-            "flow_br": _brl2(buys_total - sells_total),
-            "flow": round(buys_total - sells_total, 2),
+            # between compras e vendas") — the operations' own net flow.
+            # [v2.2.2.5] THE DIRECTION FLIPS (the user's ask: "atm its
+            # compras - vendas, i want vendas - compras"): the flow
+            # reads Σ VENDAS − Σ COMPRAS now — the cash view (positivo =
+            # saiu mais vendendo do que entrou comprando; negativo =
+            # aporte líquido). The widget's Resultado hides when the
+            # simulation doesn't carry BOTH sides (the client's gate).
+            "flow_br": _brl2(sells_total - buys_total),
+            "flow": round(sells_total - buys_total, 2),
         },
         "auto_tickers": sorted(set(auto_priced)),
         "complete": complete,

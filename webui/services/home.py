@@ -3040,10 +3040,18 @@ class HomeService:
             # user's ask: "the data doesnt need to have text paga,
             # just the date"): the payment date when the source ships
             # one, the com/ex date as the no-pay fallback — the
-            # "com dd/mm" / "paga dd/mm" words are gone
+            # "com dd/mm" / "paga dd/mm" words are gone.
+            # [v2.2.2.5] due_fb marks the FALLBACK cell (no payment
+            # date — the com/ex under a "Data pag." header) so the
+            # client can wear the muted + tooltip marker (deepseek's
+            # ask — the date alone stays, the disclosure rides the
+            # marker)
+            due_fb = not pay
             due = (_fmt_date(pay) if pay
                    else _fmt_date(ex) if ex
                    else "anunciado")
+            if not ex and not pay:
+                due_fb = False
             sort_date = dex or ex or pay
             return {
                 # [v2.1.10] the row reads TICKER + TIPO as SEPARATE
@@ -3069,6 +3077,10 @@ class HomeService:
                 # carried: "—" when the calendar can't resolve it yet
                 "ex_br": (_fmt_date(dex) if dex else "—"),
                 "due_br": due,
+                # [v2.2.2.5] the fallback marker (the muted + tooltip
+                # read on the cell — a com/ex date under the "Data
+                # pag." header)
+                "due_fb": due_fb,
                 "sort": (sort_date, tk, tkey),
             }
 
@@ -3281,10 +3293,13 @@ class HomeService:
                     # [v2.2.2.4-fix1] the DATE-ALONE due (the user's
                     # ask: the payment date plainly — the com/ex fallback
                     # when only those exist; the "com/paga" words gone)
+                    # [v2.2.2.5] due_fb marks the com/ex fallback (the
+                    # muted + tooltip marker the client wears)
                     "due_br": (_fmt_date(r["pay"])
                                 if r["pay"]
                                 else (_fmt_date(r["ex"])
                                       if r["ex"] else "anunciado")),
+                    "due_fb": (not r["pay"]) if r["ex"] else False,
                 } for r in all_rows]
             # [v2.1.6] THE FULL LIST (the card's own scroll area owns
             # the height; the count rides the tab for the badge).
@@ -3401,8 +3416,11 @@ class HomeService:
                 # [v2.2.2.4-fix1] the DATE-ALONE due (the user's ask:
                 # the payment date plainly, the com/ex fallback — the
                 # "pago dd/mm"/"com dd/mm" words are gone)
+                # [v2.2.2.5] due_fb marks the com/ex fallback (the
+                # muted + tooltip marker the client wears)
                 "due_br": (_fmt_date(pay) if pay
                            else _fmt_date(ex) if ex else "—"),
+                "due_fb": (not pay) if ex else False,
                 # [v2.2.2.4-fix1] THE SORT RIDES THE DATA EX (the
                 # user's ask: "sorting by data ex … newest first"):
                 # _date_desc_key(dex) descends the ex; the credit
@@ -4160,7 +4178,16 @@ class HomeService:
             # smaller (the CSS owns that) and the volume VALUE wears
             # the side's own color (compra green · venda red — the
             # renderer reads type_label)
-            "cols": ["Ticker", "Lado", "Registros", "Semana",
+            # [v2.2.2.5] THE ALIGNMENT ROUND'S OWN LABEL: "Registros" →
+            # "Reg." (the fixed 34px track a 2-digit count owns — a
+            # 62px "REGISTROS" label would waste the width the Volume
+            # tail needs; the card's tooltip keeps the REGISTROS
+            # vocabulary) + the week carries the YEAR BACK (the user's
+            # ask — dd/mm/aa: the digest group reads dates that can
+            # span years, and the widget matches) + the numeric `vol`
+            # rides the payload (the zero-volume rule: R$ 0,00 wears
+            # no green/red)
+            "cols": ["Ticker", "Lado", "Reg.", "Semana",
                      "Volume"],
             "empty": "Nenhum cluster de insider (compra ou venda) nos "
                      f"últimos {HomeService._INSIDER_WINDOW_DAYS} dias "
@@ -4257,11 +4284,17 @@ class HomeService:
                     # inside the window — the defensive guards stay
                     # (the honest card never trusts a fence it doesn't
                     # own).
+                    # [v2.2.2.5] the FUTURE BOUND (the review's
+                    # date-semantics residue: a future-dated row must
+                    # never cluster as a "newest" week) — the SQL owns
+                    # its own upper bound; this is the belt on top.
                     tipo = str(m.get("Tipo_Movimentacao") or "").strip()
                     if not tipo.lower().startswith(want):
                         continue
                     mov = str(m.get("Data_Movimentacao") or "")[:10]
                     if not mov or mov < window_start:
+                        continue
+                    if mov > today.isoformat():
                         continue
                     try:
                         d = date.fromisoformat(mov)
@@ -4292,8 +4325,15 @@ class HomeService:
                         # renderer colors it by the side
                         "cluster": True,
                         "n_br": fmt_num(w["count"], decimals=0),
-                        "week_br": _fmt_date(wk)[:5],
+                        # [v2.2.2.5] the compact week carries the YEAR
+                        # back (the user's ask — dd/mm/aa; the due_br
+                        # tooltip keeps the full date)
+                        "week_br": f"{wk[8:10]}/{wk[5:7]}/{wk[2:4]}",
                         "vol_br": fmt_brl(w["vol"]),
+                        # [v2.2.2.5] the numeric vol rides the payload —
+                        # the zero-volume rule (R$ 0,00 wears no side
+                        # color, the mensal table's own contract)
+                        "vol": round(w["vol"], 2),
                         "value_br": (f"{w['count']} registros · "
                                      + fmt_brl(w["vol"])),
                         "due_br": f"semana de {_fmt_date(wk)}",
@@ -5232,11 +5272,15 @@ class HomeService:
                 pass
             ann.sort(key=lambda x: (x[0], x[1]))
             pay_in.sort(key=lambda x: (x[0], x[1]))
-            # the upcoming read sorts by the data-ex ASC (the nearest
-            # ex first — the digest's "próximos" read), "—" (no
-            # resolved ex) riding the END of the list by its com/pay
-            # fallback
-            upcoming.sort(key=lambda x: (x[0] or x[1] or x[2], x[3]))
+            # [v2.2.2.5] THE UNRESOLVED SEPARATION (the review's P2:
+            # an unresolved ex keyed on its com could interleave
+            # BEFORE a resolved ex — a com is always EARLIER than the
+            # ex it precedes): the resolved rows own the chronological
+            # read (asc, nearest ex first); the unresolved ones ride
+            # the END of the list by their com/pay fallback — the
+            # comment that always promised this, now the code too.
+            upcoming.sort(key=lambda x: (not x[0],
+                                           x[0] or x[1] or x[2], x[3]))
             if ann[:5]:
                 groups.append({
                     "flag": "💰", "title": "Proventos anunciados",
@@ -5263,21 +5307,38 @@ class HomeService:
                 from data_sources.cvm.vlmo.query_engine import (
                     purchases_window as _pw, sales_window as _sw)
                 clu: list[tuple[str, str, str, int, float]] = []
+                # [v2.2.2.5] THE HONEST PARTIAL DISCLOSURE (the
+                # review's P2: a VLMO read that raised or answered
+                # not_ok was silently skipped — a partial group never
+                # said so). not_found stays silent (the engine's own
+                # honest no-data answer); every other miss discloses.
+                vlmo_partial: list[str] = []
                 for tk in sorted(held):
                     for side, reader in (("compra", _pw),
                                          ("venda", _sw)):
                         try:
                             res = reader(tk, since)
                         except Exception:
+                            vlmo_partial.append(tk)
                             continue
                         if (not isinstance(res, dict)
                                 or res.get("status") != "ok"):
+                            if (isinstance(res, dict)
+                                    and res.get("status") == "not_found"):
+                                continue
+                            vlmo_partial.append(tk)
                             continue
                         weeks: dict[str, dict[str, Any]] = {}
                         for m in res.get("movements") or []:
                             mov = str(m.get("Data_Movimentacao")
                                        or "")[:10]
                             if not mov or mov < since:
+                                continue
+                            # [v2.2.2.5] the FUTURE BOUND — the same
+                            # belt the card wears (a future-dated row
+                            # is never a "new" cluster; `today` is the
+                            # digest's own ISO STRING here)
+                            if mov > today:
                                 continue
                             try:
                                 d = date.fromisoformat(mov)
@@ -5304,10 +5365,24 @@ class HomeService:
                     groups.append({
                         "flag": "🏢",
                         "title": "Registro de cluster",
+                        # [v2.2.2.5] the SIDE rides the item's own read
+                        # (the review's P2: two same-week clusters — a
+                        # compra and a venda — read as indistinguishable
+                        # "N registros" twins; the value names the side
+                        # now) + the partial note when the VLMO walk
+                        # missed tickers (a partial group never wears
+                        # the complete costume)
                         "note": "novos registros nas empresas das "
-                                "carteiras",
+                                "carteiras"
+                                + (" — leitura parcial (VLMO indisponível "
+                                   "para "
+                                   + ", ".join(sorted(set(vlmo_partial)))
+                                   + ")"
+                                   if vlmo_partial else ""),
                         "items": [{"code": tk,
-                                   "value_br": f"{n} registros",
+                                   "value_br": (f"{n} "
+                                                + ("compras" if side == "compra"
+                                                   else "vendas")),
                                    "due_br": f"semana de {_fmt_date(wk)}"}
                                   for wk, tk, side, n, v in clu[:5]]
                                   + ([{"more": len(clu) - 5}]

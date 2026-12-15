@@ -32,7 +32,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from data_sources.cvm._db import cnpj_digits
+from data_sources.cvm._db import cnpj_digits, cnpj_norm_sql
 from data_sources.cvm._bridge import _resolve_via_bridge, _auto_sync_bridge
 from data_sources.cvm._db import connect_vlmo
 
@@ -43,7 +43,12 @@ import threading
 # two silently costs the whole perf contract, so there is ONE home
 # both read from... well, one literal here and its twin in the SCHEMA —
 # the round's tests pin the two together).
-_CNPJ_NORM = "REPLACE(REPLACE(REPLACE(CNPJ_Companhia, '.', ''), '/', ''), '-', '')"
+# [v2.2.2.5] THE ONE HOME — the expression lives in _db.cnpj_norm_sql
+# (the review's centralization ask: the index-vs-WHERE textual parity
+# is load-bearing, and two private copies + ten inline .replace chains
+# were one drift away from killing the index seek). The module-level
+# name stays as the alias the tests pin.
+_CNPJ_NORM = cnpj_norm_sql()
 
 # [v2.2.2.1] The once-per-process ensure state — [v2.2.2.2] openai's
 # MEDIUM fix: the flag latched BEFORE the attempt, so a TRANSIENT
@@ -298,13 +303,21 @@ def _movements_window(company: str, since_iso: str,
         rows = conn.execute(
             f"""SELECT m.Data_Movimentacao, m.Tipo_Movimentacao, m.Volume
            FROM vlmo_movements m
-           WHERE {_CNPJ_NORM.replace('CNPJ_Companhia', 'm.CNPJ_Companhia')} = ?
+           WHERE {cnpj_norm_sql("m")} = ?
              AND m.Data_Movimentacao >= ?
+             /* [v2.2.2.5] THE FUTURE BOUND (the review's date-semantics
+                residue: a future-dated row — a data error at the source
+                — must never cluster as a "newest" week nor out-window
+                the read). date('now') is UTC; the 21h-23h59 BRT window
+                where UTC runs a day AHEAD can admit a next-BRT-day row
+                by one day — the callers' own brazil_now guards close
+                that gap. */
+             AND m.Data_Movimentacao <= date('now')
              AND m.Tipo_Movimentacao LIKE ?
              AND NOT EXISTS (
                     SELECT 1 FROM vlmo_movements m2
-                    WHERE {_CNPJ_NORM.replace('CNPJ_Companhia', 'm2.CNPJ_Companhia')}
-                          = {_CNPJ_NORM.replace('CNPJ_Companhia', 'm.CNPJ_Companhia')}
+                    WHERE {cnpj_norm_sql("m2")}
+                          = {cnpj_norm_sql("m")}
                       AND m2.Data_Referencia = m.Data_Referencia
                       AND CAST(m2.Versao AS INTEGER) > CAST(m.Versao AS INTEGER)
                  )
@@ -376,11 +389,15 @@ def _query_history(conn, cnpj: str, company: str, limit: int) -> dict:
                          m.Tipo_Operacao, m.Caracteristica_Valor_Mobiliario,
                          m.Data_Referencia"""
     where_sql = f"""
-            WHERE {_CNPJ_NORM.replace('CNPJ_Companhia', 'm.CNPJ_Companhia')} = ?
+            WHERE {cnpj_norm_sql("m")} = ?
+            /* [v2.2.2.5] THE FUTURE BOUND — a future-dated row must
+               never read as the "newest" insider trade (the review's
+               date-semantics residue). */
+            AND m.Data_Movimentacao <= date('now')
             AND NOT EXISTS (
                     SELECT 1 FROM vlmo_movements m2
-                    WHERE {_CNPJ_NORM.replace('CNPJ_Companhia', 'm2.CNPJ_Companhia')}
-                          = {_CNPJ_NORM.replace('CNPJ_Companhia', 'm.CNPJ_Companhia')}
+                    WHERE {cnpj_norm_sql("m2")}
+                          = {cnpj_norm_sql("m")}
                       AND m2.Data_Referencia = m.Data_Referencia
                       AND CAST(m2.Versao AS INTEGER) > CAST(m.Versao AS INTEGER)
                  )
@@ -396,8 +413,8 @@ def _query_history(conn, cnpj: str, company: str, limit: int) -> dict:
         # covering seek names Data_Entrega — an exact per-row lookup).
         delivery_sub = f"""
             (SELECT MIN(dd.Data_Entrega) FROM vlmo_documents dd
-             WHERE { _CNPJ_NORM.replace('CNPJ_Companhia', 'dd.CNPJ_Companhia') }
-                   = { _CNPJ_NORM.replace('CNPJ_Companhia', 'm.CNPJ_Companhia') }
+             WHERE { cnpj_norm_sql("dd") }
+                   = { cnpj_norm_sql("m") }
                AND dd.Data_Referencia = m.Data_Referencia
                AND dd.Versao = m.Versao
                AND dd.Data_Entrega IS NOT NULL) AS Data_Entrega"""
@@ -481,7 +498,7 @@ def _query_by_role(conn, cnpj: str, company: str, limit: int) -> dict:
                   MIN(Data_Movimentacao) as earliest_date,
                   MAX(Data_Movimentacao) as latest_date
            FROM vlmo_movements
-           WHERE {_CNPJ_NORM} = ?
+           WHERE {cnpj_norm_sql()} = ?
            GROUP BY Tipo_Cargo
            ORDER BY volume_bought + volume_sold DESC
            LIMIT ?""",
@@ -520,7 +537,7 @@ def _query_by_tipo(conn, cnpj: str, company: str, limit: int) -> dict:
                   MIN(Data_Movimentacao) as earliest_date,
                   MAX(Data_Movimentacao) as latest_date
            FROM vlmo_movements
-           WHERE {_CNPJ_NORM} = ?
+           WHERE {cnpj_norm_sql()} = ?
            GROUP BY Tipo_Movimentacao
            ORDER BY transaction_count DESC
            LIMIT ?""",
@@ -556,7 +573,7 @@ def _query_by_ativo(conn, cnpj: str, company: str, limit: int) -> dict:
                   MIN(Data_Movimentacao) as earliest_date,
                   MAX(Data_Movimentacao) as latest_date
            FROM vlmo_movements
-           WHERE {_CNPJ_NORM} = ?
+           WHERE {cnpj_norm_sql()} = ?
            GROUP BY Tipo_Ativo
            ORDER BY transaction_count DESC
            LIMIT ?""",
@@ -592,13 +609,17 @@ def _query_summary(conn, cnpj: str, company: str) -> dict:
                   SUM(CASE WHEN Tipo_Movimentacao LIKE 'Compra%' THEN Volume ELSE 0 END) as volume_bought,
                   SUM(CASE WHEN Tipo_Movimentacao LIKE 'Venda%' THEN Volume ELSE 0 END) as volume_sold
            FROM vlmo_movements
-           WHERE {_CNPJ_NORM} = ?
+           WHERE {cnpj_norm_sql()} = ?
              AND Data_Movimentacao IS NOT NULL
              /* [v2.1.11] openai 1.4 — the 24 rows were the 24 months
                 WITH events, which for an infrequently-traded company
                 spanned several YEARS while the KPIs said "24 meses".
                 The window is now the last 24 CALENDAR months. */
              AND Data_Movimentacao >= date('now', 'start of month', '-23 months')
+             /* [v2.2.2.5] THE FUTURE BOUND — a future-dated row must
+                never land as a future month bucket on the Mensal
+                table (the review's date-semantics residue). */
+             AND Data_Movimentacao <= date('now')
            GROUP BY substr(Data_Movimentacao, 1, 7)
            ORDER BY month DESC
            LIMIT 24""",

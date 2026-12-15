@@ -847,6 +847,14 @@ function initPainelDrag() {
   //   read filters the matching rule out by identity and PUTs the
   //   rest back (the same GET→filter→PUT chain the settings editor
   //   itself rides).
+  //   [v2.2.2.5] THE REVIEW'S TWO HARD GUARDS (openai P2 ×2):
+  //   (a) a FAILED settings GET can never wipe the rules — the old
+  //   path read the error body as an empty list and PUT it back,
+  //   clearing painel.market_alerts; the GET must be .ok and the
+  //   list an Array, or the delete aborts (the button re-enables).
+  //   (b) ONE 🚫 removes ONE occurrence — identical duplicate rules
+  //   all matched the old identity filter and vanished together; the
+  //   filter now drops only the FIRST matching occurrence.
   //   • .home-card-head[data-manage-open] — the ⚠/🌐 cards' head
   //   opens the side panel's matching section (the user's ask).
   document.body.addEventListener('click', function(e) {
@@ -863,20 +871,30 @@ function initPainelDrag() {
       del.disabled = true;
       var _done = function() {
         // remove the row from the DOM + from the in-memory card (a
-        // tab re-render never resurrects a deleted entry); an emptied
-        // card re-renders its own honest empty state
+        // tab re-render never resurrectes a deleted entry); an emptied
+        // card re-renders its own honest empty state.
+        // [v2.2.2.5] the in-memory purge drops ONE occurrence too
+        // (the settings PUT above kept the identical twin — the
+        // in-memory twin vanishing until the next payload refresh
+        // was the same duplicate-wipe class the review flagged)
+        var _dropOne = function(list) {
+          var gone = false;
+          return (list || []).filter(function(x) {
+            if (!gone && (x === _gone || _sameDel(x, _gone))) {
+              gone = true;
+              return false;
+            }
+            return true;
+          });
+        };
         if (row) row.remove();
         ((window._homeData && window._homeData.alert_cards) || [])
           .forEach(function(c) {
             if (!c || c.key !== cardKey) return;
             (c.tabs || []).forEach(function(tb) {
-              if (tb && tb.items) tb.items = tb.items.filter(function(x) {
-                return !x || x === _gone || !_sameDel(x, _gone);
-              });
+              if (tb && tb.items) tb.items = _dropOne(tb.items);
             });
-            if (c.items) c.items = c.items.filter(function(x) {
-              return !x || x === _gone || !_sameDel(x, _gone);
-            });
+            if (c.items) c.items = _dropOne(c.items);
             if (!(c.items || []).length && !(c.tabs || []).length) {
               var body = cardEl && cardEl.querySelector('.home-alert-body');
               if (body) body.innerHTML =
@@ -916,16 +934,37 @@ function initPainelDrag() {
                  (String(x.rule.label || '') === String(gone.label || ''));
         };
         fetch('/api/webui/settings')
-          .then(function(r) { return r.json(); })
+          .then(function(r) {
+            // [v2.2.2.5] the GET must BE .ok — an error body parsed
+            // as an empty list would PUT the wipe (the review's
+            // failed-read-deletes-everything finding)
+            if (!r.ok) { throw new Error('settings read failed'); }
+            return r.json();
+          })
           .then(function(j) {
             var cur = ((j && j.values) || {})[
               'painel.market_alerts'] || [];
+            if (!Array.isArray(cur) || !cur.length) {
+              // nothing to remove (or the payload is not a list) — a
+              // failed/unexpected read never reaches the PUT
+              throw new Error('no market rules to remove');
+            }
+            // [v2.2.2.5] ONE occurrence: the first identical match
+            // drops, an identical twin stays (the review's duplicate
+            // wipe finding)
+            var dropped = false;
             var kept = cur.filter(function(r2) {
-              return !((String((r2 && r2.metric) || '') === String(rule.metric || '')) &&
-                       (String((r2 && r2.op) || '') === String(rule.op || '')) &&
-                       (String((r2 && r2.value)) === String(rule.value)) &&
-                       (String((r2 && r2.label) || '') === String(rule.label || '')));
+              if (!dropped &&
+                  (String((r2 && r2.metric) || '') === String(rule.metric || '')) &&
+                  (String((r2 && r2.op) || '') === String(rule.op || '')) &&
+                  (String((r2 && r2.value)) === String(rule.value)) &&
+                  (String((r2 && r2.label) || '') === String(rule.label || ''))) {
+                dropped = true;
+                return false;
+              }
+              return true;
             });
+            if (!dropped) { throw new Error('rule already gone'); }
             return fetch('/api/webui/settings', {
               method: 'PUT',
               headers: { 'Content-Type': 'application/json' },

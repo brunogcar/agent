@@ -71,7 +71,6 @@ See [API.md](webui/API.md) for the full route reference.
 - [CHANGELOG.md](webui/CHANGELOG.md) — Version history
 - [INSTRUCTIONS.md](webui/INSTRUCTIONS.md) — Rules for AI editors (NEVER DO, ALWAYS DO)
 - [ROADMAP.md](webui/ROADMAP.md) — What's built, what's next
-- [REVIEW_PROMPTS.md](webui/REVIEW_PROMPTS.md) — Ready-to-paste prompts for asking other LLMs to review a round (the v2.2.1.8 ask)
 
 ## Tech Stack
 

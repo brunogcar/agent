@@ -85,7 +85,9 @@ agent/
 │   ├── static/                       # Static assets (CSS, JS, vendor)
 │   │   ├── favicon.svg               # Teal bar-chart icon
 │   │   ├── css/app.css               # 3-layer token system + layout + components
-│   │   ├── js/app.js                 # Tab/subtab loaders + generic section renderer + chart lifecycle
+│   │   ├── js/modules/            # [v2.2.2.2] the app.js split — NINE ordered plain
+│   │   │                          # script modules (00-bootstrap → 80-settings-boot),
+│   │   │                          # one shared global scope, no bundler
 │   │   └── vendor/                   # Vendored JS (local, no CDN)
 │   │       ├── htmx.min.js           # HTMX 2.0 (50 KB)
 │   │       ├── alpine.min.js         # Alpine.js 3.x (44 KB)
@@ -157,7 +159,7 @@ agent/
 | `webui/routes/portfolio.py` | [v1.21] Carteira REST — state/positions/overview + users/accounts/txs/watchlist CRUD + ticker-metadata refresh |
 | `webui/templates/base.html` | Shell — sidebar, topbar, FOUC prevention, vendor JS |
 | `webui/static/css/app.css` | 3-layer CSS: primitives (from theme JSON) → semantic → component |
-| `webui/static/js/app.js` | Tab/subtab loaders + the generic section renderer + the Chart.js lifecycle + the carteira/nota-import/backtest/comparison/screener page initializers — 10,990 lines in ONE file (the [SPINOFF.md](SPINOFF.md) Phase 1.5 split target: the 55 section banners are the module map; plain ordered `<script>` tags, no bundler) |
+| `webui/static/js/modules/` | [v2.2.2.2] The app.js split — NINE page-level modules (00-bootstrap · 10-flight-charts · 20-company-charts · 30-ticker-tools · 40-sim-widgets · 50-grid-system · 60-alerts-global · 70-carteira-page · 80-settings-boot) loaded as plain ordered `<script>` tags from base.html (tests/webui/js_bundle.py pins the list, order, the ONE shared cache version and — [v2.2.2.5] — the no-duplicate top-level name guard) |
 
 ---
 
@@ -250,7 +252,7 @@ class CompanyService:
 
 ### 8. HTMX Chart Initialization
 
-**Decision:** `app.js` listens for `htmx:afterSwap` and initializes any `<canvas data-chart-type="...">` found in the swapped content.
+**Decision:** the JS modules listen for `htmx:afterSwap` and initialize any `<canvas data-chart-type="...">` found in the swapped content.
 
 **Rationale:**
 - Inline `<script>` tags in HTMX-swapped content don't execute by default
@@ -387,7 +389,7 @@ Browser
   │  skills/cvm/valuation/report/* → section dicts
   │    │
   │    ▼
-  │  JSON → app.js renderValSubtab (generic renderer)
+  │  JSON → the JS modules renderValSubtab (generic renderer)
   │
   └─ GET /api/webui/sync/stream  (SSE)
        │
@@ -581,7 +583,7 @@ the settings page's own chrome ([WebUI 2.0]) — the panel reuses them.
     ICONS are one editable vocabulary (`painel.icons` + the ✏️ on each
     tab — one edit follows into the tabs, the section headers AND the
     page's own ⭐ Observados / 🕰️ digest headers; watch defaults 🔎).
-  - **PageGrids** (app.js, the `var PageGrids` module): every page's
+  - **PageGrids** (30-ticker-tools.js, the `var PageGrids` module): every page's
     KPI rows ride their OWN grid — the renderers call
     `PageGrids.kpis('<viewKey>', kpis)` where they used to call
     `valKpisHtml`; the module registers the view's cards, applies the

@@ -17,12 +17,10 @@
 // per-user subtotals). Both no-op away from their pages.
 // ═════════════════════════════════════════════════════════════════════════
 
-// [v2.1.5] The 🪙 Proventos view's CLIENT filter state — the type pills
-// (type_key) + the heatmap drill-down month ("AAAA-MM"), module-scoped
-// like _alertTabState: they must survive a renderProventos re-render
-// AND a re-boot of the page's closure (a no-reload re-entry rebuilds
-// initCarteiraPage's whole st — the filters stay put).
-var _provFilterState = { type: '', month: '' };
+// [v2.2.2.5] THE SPINOFF-PREP MOVE (the review's ask):
+// _provFilterState moved to 70-carteira-page.js — next to its only
+// consumer (a plain-script global is ONE shared scope; the move is
+// inert at runtime and the module now owns what it reads).
 
 // [v2.1.13] CARTEIRA VIEW URLS — the account level's subtabs are URLs
 // now (/webui/carteira/conta/{id}/transacoes, …/proventos, …/evolucao …),

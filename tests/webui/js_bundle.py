@@ -17,9 +17,20 @@ across tags went unnoticed. The helper still derives from base.html
 the one shared version — are asserted right here at import, so any
 drift fails loudly before a single test reads WEBUI_JS.
 
-The concatenation is byte-identical to the old single app.js (the
-split's construction guarantee — plain ordered script tags share the
-global lexical scope, so the module order IS the semantics).
+[v2.2.2.5] THE HONEST WORDING (the review's finding — the three texts
+that claimed "byte-for-byte" were false: the split commit shipped the
+v2.2.2.2 Insiders feature in the same breath, so the concatenation
+differs from the pre-split app.js by those documented hunks): the
+concatenation PRESERVES the pre-split app.js byte-for-byte APART FROM
+the [v2.2.2.2] feature hunks committed in the same round; the split
+loses no global (verified by execution at split time: 593 shared
+names, 0 lost). Plain ordered script tags share the global lexical
+scope, so the module order IS the semantics.
+
+[v2.2.2.5] THE SPLIT'S REAL GUARD — no two modules may declare the
+same top-level name (a duplicate `function NAME` / `var NAME` /
+`window.NAME =` silently last-wins across the shared scope; the
+execution check below fails at import the moment one appears).
 """
 from __future__ import annotations
 
@@ -67,6 +78,32 @@ _TAG_VERSIONS = {
 assert len(_TAG_VERSIONS) == 1 and "" not in _TAG_VERSIONS, (
     f"the nine script tags do not share one cache version: "
     f"{sorted(_TAG_VERSIONS)!r}")
+
+# [v2.2.2.5] THE TOP-LEVEL NAME GUARD — one shared lexical scope means
+# one name: every top-level declaration (function NAME / var NAME /
+# window.NAME = / const NAME / let NAME at column 0) must be UNIQUE
+# across the nine modules. A duplicate `function`/`var`/`window`
+# silently last-wins (the exact hazard a spin-off edit invites); the
+# const/let twins are per-script scoped but the codebase keeps them
+# unique too (pinned so a stranger's edit cannot introduce one).
+_TOPNAME_RE = re.compile(
+    r"^(?:function\s+([A-Za-z0-9_$]+)"
+    r"|var\s+([A-Za-z0-9_$]+)"
+    r"|window\.([A-Za-z0-9_$]+)\s*=(?!=)"
+    r"|const\s+([A-Za-z0-9_$]+)"
+    r"|let\s+([A-Za-z0-9_$]+))",
+    re.M)
+_NAME_HOME: dict[str, str] = {}
+for _p, _tag in zip(JS_MODULES, _JS_TAGS):
+    for _m in _TOPNAME_RE.finditer(
+            _p.read_text(encoding="utf-8")):
+        _nm = next(g for g in _m.groups() if g)
+        if _nm in _NAME_HOME and _NAME_HOME[_nm] != _p.name:
+            raise AssertionError(
+                f"the app-js split declares '{_nm}' at top level in "
+                f"BOTH {_NAME_HOME[_nm]} and {_p.name} — one shared "
+                f"lexical scope owns one name (last-wins is silent)")
+        _NAME_HOME[_nm] = _p.name
 
 WEBUI_JS = "".join(
     p.read_text(encoding="utf-8") for p in JS_MODULES)

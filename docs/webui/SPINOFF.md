@@ -304,10 +304,26 @@ wave-2 reviews verified them at 4bc430e — the round's biggest finding:
 | `core.config` | 5 files — incl. `_base/catalog.py` (the data-root contract's own home) and `cvm/_db.py` | preserved import path (a small compatibility package) or repointed onto `_vendor/config` — decided at Phase 0.5, not discovered at the cut |
 | `tools.*` | 19 files in `skills/` (incl. `tools.report_ops.formats` in the report builders) | preserved import path (`tools.report_ops.formats` compat package) |
 | `core.db_wal` | `webui.py` (the launcher) | §4.1's row — the pragma pass ports into `run.py` |
+| `core.gateway_backend.routes.*` | `webui/app.py:354` (ONE import site — the gateway mount) | **[v2.2.2.5] the 284→55 collapse, recorded:** cutting this single block drops 229 agent-repo modules from the closure (the LangGraph/MCP surface — langgraph, langchain-core, chromadb, chonkie, playwright, tree-sitter, prometheus-client, structlog… none of which a published finance WebUI needs). The standalone's `--standalone` mode already exercises the cut at runtime |
+| `registry` (the root MCP registry) | `skills/dispatcher.py` + `data_sources/dispatcher.py` (2 sites) | a slim plugin-registry compat shim (the registry's own `workflows.*` fan-out is what makes it heavy) |
+| `tools.browser_ops.*` | `skills/investsite/fetcher.py` (1 site) | **drop `skills/investsite` from the move** — nothing under `webui/` references it (12 modules the standalone never ships) |
 
 The §3 claim "no service file changes" is corrected: the repoint
 sites are `ports.py` PLUS the trees' compatibility decisions above —
 which is exactly why Phase 0.5 exists (§6).
+
+**[v2.2.2.5] The re-measured denominator (the v2.2.2.4 external
+reviews' walk):** the agent-root dependency surface of the moving
+trees is **24 modules, not 284** — the single `core.gateway_backend`
+import is what drags the 94-module workflow family in (the table's
+three new rows above are the actual cut decisions: gateway at the
+root · the registry shim · investsite dropped). The genuinely open
+port list: `core.atomic_write` · `br_validator` · `config` + the 12
+`core.config_backend.*` modules (§4.7's compat package) · `contracts`
+· `db_wal` · `path_guard` · `tracer` → `observability.tracer_engine`
+· the six `tools.report_ops.*` formatters that move anyway — a
+`spinoff-closure-standalone.json` computed with the gateway already
+cut (Phase 2's re-walk) puts the REAL port list on one page.
 
 ### 4.8 The financials pipeline's own seam (the v2.2.1.4–1.8 perf line + the v2.2.1.8 pipeline review)
 
@@ -1085,9 +1101,15 @@ company-charts 6,690 · ticker-tools 3,877 · sim-widgets 1,534 ·
 grid-system 2,459 · alerts-global 283 · carteira-page 9,480 ·
 settings-boot 2,793). NO bundler, no SPA, no import/export — the
 standing constraint: plain ordered scripts share the global lexical
-scope exactly as the single file did, and the concatenation of the
-nine files in base.html's order IS the old app.js **byte-for-byte**
-(the split's construction guarantee).
+scope exactly as the single file did. [v2.2.2.5] THE HONEST WORDING
+(the reviews proved the old "IS the old app.js byte-for-byte" claim
+false — the split commit shipped the v2.2.2.2 Insiders feature in the
+same breath, so the concatenation differs from the pre-split file by
+exactly those documented feature hunks): the concatenation PRESERVES
+the pre-split app.js byte-for-byte APART FROM the [v2.2.2.2] Insiders
+feature hunks, and the split loses no global (verified by execution at
+split time: 593 shared names, 0 lost — pinned since v2.2.2.5 by
+js_bundle.py's no-duplicate-top-level-name guard).
 
 The tests read the bundle the same way the browser loads it:
 `tests/webui/js_bundle.py` derives the module list from base.html's
@@ -1267,7 +1289,23 @@ the whole apparatus ("i dont want those files if they are worthless,
 just part of tests"): the script, the manifest and the per-suite gate
 are DELETED — test-only artifacts. The surviving boundary tests (the
 inventory · the one-way seam · the dynamic-path rule) read the source
-tree directly; Phase 2's re-verification re-walks the closure then (§14).
+tree directly.
+
+**[v2.2.2.5] The retirement's two residues, closed by the reviews:**
+(1) the unversioned `docs/webui/spinoff-closure.json` had ridden BACK
+into the commit the retirement claimed to delete (the classic
+self-regenerating-fixture footgun — `git add -A` picking up the
+manifest the last test pass re-froze); the v2.2.2.5 round REMOVES it
+for good, and §13.1/§14 remain the recorded truth; (2) Phase 2's
+"re-walks the closure" needs an instrument — the walker lives in the
+git history and Phase 2 restores it from there:
+`git show 619d6d9:scripts/spinoff_closure_audit.py` (tag the last
+commit that carried it — `git tag spinoff-audit-tools` — so the recipe
+is one command, not an archaeology dig). The third-party count's own
+wording is corrected too: the frozen set reads **12** top-level
+packages, not 11 — the direct-import walk recorded `fastapi.templating`
+and missed the `jinja2` behind it (requirements-webui.txt was always
+right; the CLAIM was one short).
 
 **The proventos date semantics (F1/F2 — the review's P1).** The
 canonical model (§ the dividends engine's docstring) separates DATA COM

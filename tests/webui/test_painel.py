@@ -2241,7 +2241,7 @@ class TestV2113InsiderClusterCard:
         assert row["n_br"] == "3"
         assert row["week_br"]
         assert row["vol_br"]
-        assert card["cols"] == ["Ticker", "Lado", "Registros",
+        assert card["cols"] == ["Ticker", "Lado", "Reg.",
                                 "Semana", "Volume"]
 
     def test_two_records_do_not_fire(self, tmp_path, monkeypatch):
@@ -4505,15 +4505,23 @@ class TestTheV2224Fix1Round:
         clu = next(g for g in d["groups"]
                    if g["title"] == "Registro de cluster")
         assert clu["items"][0]["code"] == "PETR4"
-        assert clu["items"][0]["value_br"] == "3 registros"
+        # [v2.2.2.5] the item names the SIDE (the review's P2: a
+        # compra and a venda cluster in the same week read as
+        # indistinguishable "N registros" twins before)
+        assert clu["items"][0]["value_br"] == "3 compras"
         assert "semana de" in clu["items"][0]["due_br"]
-        # the upcoming group: the item's own date IS the data-ex ("—"
-        # for the unresolved twin) — the user's "dia data ex"
+        # [v2.2.2.5] the unresolved data-ex rides AFTER the resolved
+        # ones (the review's P2: the com fallback used to interleave
+        # AHEAD of a later resolved ex)
         upc = next(g for g in d["groups"]
                    if g["title"] == "Próximos proventos")
         assert upc["note"] == "dia data ex"
         dues = [i["due_br"] for i in upc["items"]]
         assert "05/01/2027" in dues and "—" in dues
+        # [v2.2.2.5] the unresolved data-ex rides AFTER the resolved
+        # ones (the review's P2: the com fallback used to interleave
+        # AHEAD of a later resolved ex)
+        assert dues.index("05/01/2027") < dues.index("—")
 
     def test_prov_last_orders_by_data_ex_newest_first(
             self, tmp_path, monkeypatch):
@@ -4589,7 +4597,11 @@ class TestTheV2224Fix1Round:
                 "status": "ok", "company": company, "movements": []})
         card = homemod.HomeService._insider_cluster_card()
         row = card["items"][0]
-        # the compact dd/mm (5 chars) — the fit ask's own format
-        assert row["week_br"] == "07/12"
+        # [v2.2.2.5] the compact week carries the YEAR back (the
+        # user's ask: dd/mm/aa — the digest reads dates that can span
+        # years) + the numeric vol rides the payload (the zero-volume
+        # rule: R$ 0,00 wears no side color)
+        assert row["week_br"] == "07/12/26"
+        assert row["vol"] == 3.0
         # the full week date survives in the row's own due tooltip
         assert row["due_br"] == "semana de 07/12/2026"

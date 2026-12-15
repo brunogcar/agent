@@ -10,6 +10,13 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
+# [v2.2.2.5] THE ONE HOME — the expression-index literals ride the
+# shared builder (data_sources/cvm/_db.cnpj_norm_sql), the same ONE
+# expression the query engine's WHERE terms ride: the index and the
+# WHERE must stay TEXTUALLY IDENTICAL for SQLite to match the index
+# — one builder, zero drift (the review's centralization ask).
+from data_sources.cvm._db import cnpj_norm_sql
+
 
 
 # ── Database path ────────────────────────────────────────────────────────────
@@ -28,7 +35,7 @@ def connect(read_only: bool = True) -> sqlite3.Connection:
 
 # ── Schema ───────────────────────────────────────────────────────────────────
 
-SCHEMA_SQL = """
+SCHEMA_SQL = f"""
 -- Filing metadata (one row per VLMO document filed)
 CREATE TABLE IF NOT EXISTS vlmo_documents (
     Categoria                   TEXT,
@@ -90,10 +97,10 @@ CREATE INDEX IF NOT EXISTS idx_vlmo_mov_cargo ON vlmo_movements(Tipo_Cargo);
 -- query_engine._ensure_query_indexes), so a db synced before this
 -- round gains them on the first insider read, no re-sync needed.
 CREATE INDEX IF NOT EXISTS idx_vlmo_mov_cnpjn ON vlmo_movements(
-    REPLACE(REPLACE(REPLACE(CNPJ_Companhia, '.', ''), '/', ''), '-', ''),
+    {cnpj_norm_sql()},
     Data_Referencia, Versao);
 CREATE INDEX IF NOT EXISTS idx_vlmo_doc_cnpjn ON vlmo_documents(
-    REPLACE(REPLACE(REPLACE(CNPJ_Companhia, '.', ''), '/', ''), '-', ''),
+    {cnpj_norm_sql()},
     Data_Referencia, Versao, Data_Entrega);
 
 -- Sync state

@@ -1219,6 +1219,11 @@ def test_simulate_totals_and_delta_rows(svc):
     assert res["totals"]["delta_realized_br"] == "R$ 100,00"
     assert res["totals"]["sells_br"] == "R$ 600,00"
     assert res["totals"]["buys_br"] == "R$ 110,00"
+    # [v2.2.2.5] the DIRECTION FLIP (the user's ask: "atm its compras
+    # - vendas, i want vendas - compras"): flow = Σ VENDAS − Σ COMPRAS
+    # (600 − 110 = 490 — positive = more sold than bought)
+    assert res["totals"]["flow_br"] == "R$ 490,00"
+    assert res["totals"]["flow"] == pytest.approx(490.0)
     # a NEGATIVE realized delta stays sign-honest (the client's red)
     res2 = simulate("all", [{"ticker": "PETR4", "type": "sell",
                              "quantity": 50, "price": 8.0}])

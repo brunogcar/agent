@@ -32,7 +32,7 @@ Every entry answers the same three questions, always in this order:
   unified, the stock-future/rights/receipts/warrants reads, and the
   five [dados] pipeline items); those left THIS file for the CHANGELOG
   (the house contract), the [tickers] ranking-cards item stays 🔔
-  (its reads shipped; the twin render is an app.js round).
+  (its reads shipped; the twin render is a JS-modules round).
 - **Where** — the exact surface it lands on (page → view → section),
   so you know where to look when it ships;
 - **What changes** — what gets built, backend and frontend, in one or
@@ -143,7 +143,7 @@ Every entry answers the same three questions, always in this order:
     on shipped (the roll calendar / volume-OI / basis reads above,
     the same _trades_latest probe the twin rides); the twin's own
     render (the ranking cards in the 🏷️ Ticker Extra pane) needs an
-    app.js round — its fixed-column renderer is a client change.
+    JS-modules round — its fixed-column renderer is a client change.
 
   - **Where**: 🏷️ Ticker → Extra (the market-wide families).
   - **What changes**: the other families' own shape — próximos vencimentos, maior volume, maior OI — once the market reads land.
@@ -261,7 +261,7 @@ Every entry answers the same three questions, always in this order:
 - [ ] **The cold-build PROGRESSIVE ANSWER beyond the building poll** (the next step of what v2.2.1.9 started) `[dados]`
   - **Status (v2.2.1.15)**: 🔔 PARTIAL — the building:true + poll shipped (v2.2.1.9); per-section streaming is open.
 
-  - **Where**: webui/services/financials.py (the cold-miss kick answers `{building: true}` + the client polls) + webui/static/js/app.js (finFetchOverview/finBuildPoll).
+  - **Where**: webui/services/financials.py (the cold-miss kick answers `{building: true}` + the client polls) + webui/static/js/modules/20-company-charts.js (finFetchOverview/finBuildPoll).
   - **What changes**: v2.2.1.9 killed the dropped-connection failure (the first-ever financeiro visit answers building:true immediately and the pane polls every 3s — the user's "almost always fails on first try" pattern); the remaining step is PER-SECTION streaming (the KPI row first, the tables as they land — an SSE/poll per section over the same SWR registry).
   - **Result**: the user sees the KPI row in <1s even on a cold cache — the roadmap's progressive-render pick, step 2.
 
@@ -376,7 +376,7 @@ Every entry answers the same three questions, always in this order:
 - [ ] **i18n honesty pass** `[ux]`
 
   - **Where**: the whole WebUI (a one-time sweep).
-  - **What changes**: externalize app.js strings via `window.I18N` OR document pt-BR as the content language.
+  - **What changes**: externalize the JS modules' strings via `window.I18N` OR document pt-BR as the content language.
   - **Result**: the language contract is explicit — no mixed-language surprises.
 
 ### The 🎯 Meta feature, retried another way (the user's own call)
@@ -427,6 +427,33 @@ Every entry answers the same three questions, always in this order:
 > round's own **User asks**, and **Open** (the honest remainder). The
 > full engineering detail lives in each round's commit; this is the
 > reader's index, not the history book.
+
+### REVIEW-21 (v2.2.2.5) — THE TRUE-ALIGNMENT + FIVE-REVIEWS ROUND (the user's asks + deepseek/openai/claude/minimax/mistral on v2.2.2.4)
+
+**Result**: shipped, every finding read in the code first; the misalignment's ROOT CAUSE was the per-row auto tracks (every row is its own grid and sizes its own columns — the "header not aligned with the data" the user kept seeing on 4 surfaces).
+
+**Shipped (the user's five asks):**
+- 📅/💰/🏢/🕵️ THE TRUE ALIGNMENT — the headers AND every row ride the SAME FIXED-px tracks (cluster 52·56·34·52 + 1fr · has-ex 52·44·72·66 + 1fr), every cell ellipsizes into its own track, the tabbed space-between splay is dead; the 🏢 Registros label reads the compact "Reg." (34px); the carteira 🕵️ table's Volume th rides th-num (a left th over a right td was the skew).
+- 🏢 Semana carries the YEAR back — dd/mm/aa on the card + the carteira table (the tooltip keeps dd/mm/aaaa).
+- Mensal/Por-Cargo/Movimentações/carteira tables — a ZERO volume wears NO font color (the numeric vol rides every payload; _side_vol_cell decides by the value).
+- 🧪 Simular — Resultado = Σ VENDAS − Σ COMPRAS (the direction flip; positive = more sold than bought), HIDDEN when the simulation doesn't carry BOTH sides (the widget + the Carteira strip).
+
+**Shipped (the five reviews' real findings):**
+- openai P2 ×4 — a failed settings GET can never wipe painel.market_alerts (the read must be .ok + an Array, or the delete aborts); one 🚫 removes ONE occurrence (identical duplicates survive); the digest's upcoming group sorts the unresolved ex AFTER the resolved ones (the com fallback used to interleave ahead); the 🏢 digest group names the SIDE (n compras/vendas) + discloses the partial VLMO read.
+- openai P2 (the 400-row cap residue) — the company page's cluster pair rides the date-bounded windowed twins (the SQL owns the 90-day window; a >400-movement ticker never drops in-window records again).
+- claude P2 ×2 — the DDM merge keeps record_date-only rows (event_date falls back to the com — announced-but-unscheduled rows vanished from Próximos) + the dedupe compares the COM anchors.
+- minimax — the VLMO reads gain the FUTURE bound (date('now') on the window · the history · the monthly buckets — a future-dated row is never the newest trade nor a future-week cluster); the callers wear the brazil_now belt.
+- deepseek — the "Data pag." fallback reads muted + its own tooltip (due_fb — no invented prefix back, the disclosure on the marker).
+- mistral F2 — the "byte-for-byte" split claim reworded honestly in SPINOFF §13.1 + js_bundle.py ("apart from the documented [v2.2.2.2] hunks, 593 names, 0 lost") + js_bundle gains the no-duplicate-top-level-name guard (the split's real pin).
+
+**The spinoff-prep steps of the round:**
+- `cnpj_norm_sql` — the CNPJ normalization rides ONE builder (data_sources/cvm/_db.py); the engine's WHERE terms + the catalog's expression indexes come from the same home (the textual parity that makes the index match is now structural, not maintained by discipline).
+- `_provFilterState` moved next to its only consumer (60-alerts-global → 70-carteira-page); SPINOFF §4.7 records the 284→24 collapse (the gateway/registry/investsite rows — the actual cut decisions); §13.1 records the Phase-2 walker recipe (`git show 619d6d9:scripts/spinoff_closure_audit.py`) + the orphan-manifest residue + the jinja2 count fix; the stale pointers died (requirements-webui.txt · pyproject v2.2.2.5 + the build-in-place caveat · WEBUI.md's dead REVIEW_PROMPTS link · ARCHITECTURE/ROADMAP app.js refs → modules/).
+- The orphan `docs/webui/spinoff-closure.json` (rode back into the v2.2.2.4 commit) is REMOVED for good — the recorded truth stays in SPINOFF §13.1/§14.
+
+**Considered, deliberately not taken (recorded for the next round):**
+- claude P2 (the projected data-ex): `_resolve_data_ex` reads "—" when the com sits beyond the synced sessions — the honest read + the 60s re-probe (a later cotahist sync resolves it) beat an invented projected date under a TRUE label; measured on the live db: zero B3 future-com rows in the current window (the agenda rows all ship their own ex_date).
+- minimax P2 (pyproject at the repo root): moving webui/pyproject.toml to the root now would change the agent repo's own tooling resolution (an unintended install target) — the move stays a Phase-3 cut step, now documented with the build-in-place caveat in the file itself.
 
 ### REVIEW-20 (v2.2.2.4) — THE DATE-SEMANTICS + ALIGNMENT + USER-UI WAVE ROUND (the review of v2.2.2.3 + the user's fix1 asks)
 

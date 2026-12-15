@@ -803,16 +803,24 @@ class TestTheV2212Round(unittest.TestCase):
     def test_the_totals_strip_reads_the_flow(self):
         """The user's ask — 'instead of Σ Δ Lucro realizado i want the
         difference between compras e vendas': the totals gain
-        flow_br (buys − sells) and BOTH surfaces render the flow.
+        flow_br and BOTH surfaces render the flow.
         [v2.2.1.3] the label reads "Resultado" (the user's ask — the
-        short bottom-line read; the tooltip keeps the Σ compras − Σ
-        vendas math); the Δ left the table header."""
-        self.assertIn('"flow_br": _brl2(buys_total - sells_total),',
+        short bottom-line read; the tooltip keeps the math); the Δ
+        left the table header.
+        [v2.2.2.5] THE DIRECTION FLIPS (the user's ask: "atm its
+        compras - vendas, i want vendas - compras"): the flow reads
+        Σ VENDAS − Σ COMPRAS, and the Resultado HIDES when the
+        simulation doesn't carry BOTH sides."""
+        self.assertIn('"flow_br": _brl2(sells_total - buys_total),',
                       self.VIEWS)
         self.assertIn("Resultado: <b>", self.JS)
         self.assertIn(
             "O resultado líquido das operações simuladas"
-            " (Σ compras − Σ vendas", self.JS)
+            " (Σ vendas − Σ compras", self.JS)
+        # the both-sides gate: the Resultado only renders when the sim
+        # carries buys AND sells (the user's hide ask)
+        self.assertIn("var hasBuy = (j.trades || []).some", self.JS)
+        self.assertIn("hasBuy && hasSell", self.JS)
         self.assertNotIn("Compras − Vendas: <b>", self.JS)
         self.assertNotIn("Σ Δ Lucro realizado: <b>", self.JS)
         self.assertIn('<th class="th-num">Lucro realizado</th>', self.JS)

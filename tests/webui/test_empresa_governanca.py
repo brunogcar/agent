@@ -1771,11 +1771,24 @@ class TestV2222InsiderClusterTwins:
         ):
             pass  # (the loop below is the real walk — kept explicit)
         # both sides → two sections, the first paired
+        # [v2.2.2.5] the overview's cluster feed is the windowed
+        # twins now (the genuinely date-bounded read — the 400-row cap
+        # residue); the preview/movements read stays _vlmo_query
         monkeypatch.setattr(
             "webui.services.insiders._vlmo_query",
-            lambda company, limit, **kw: {
+            lambda company, limit=50, **kw: {
                 "status": "ok",
                 "movements": _mv("Compra", 3) + _mv("Venda", 4)})
+        monkeypatch.setattr(
+            "webui.services.insiders.purchases_window",
+            lambda company, since_iso, **kw: {
+                "status": "ok",
+                "movements": _mv("Compra", 3)})
+        monkeypatch.setattr(
+            "webui.services.insiders.sales_window",
+            lambda company, since_iso, **kw: {
+                "status": "ok",
+                "movements": _mv("Venda", 4)})
         out = InsiderService().overview("PETR4")
         secs = [x for x in out.get("sections", [])
                 if str(x.get("title", "")).startswith("Clusters")]
@@ -1785,9 +1798,9 @@ class TestV2222InsiderClusterTwins:
         assert secs[0].get("pair_with_next") is True
         # compras only → one section, no pair flag
         monkeypatch.setattr(
-            "webui.services.insiders._vlmo_query",
-            lambda company, limit, **kw: {
-                "status": "ok", "movements": _mv("Compra", 3)})
+            "webui.services.insiders.sales_window",
+            lambda company, since_iso, **kw: {
+                "status": "ok", "movements": []})
         out2 = InsiderService().overview("PETR4")
         secs2 = [x for x in out2.get("sections", [])
                  if str(x.get("title", "")).startswith("Clusters")]
@@ -1934,13 +1947,22 @@ class TestTheV2224CompanyClusterHonesty:
             for i in range(6)
         ]
 
-        def _vlmo_query(company="", limit=50, **kw):
-            if limit == 400:      # the cluster pair's windowed read
-                return {"status": "error", "error": "boom"}
-            return {"status": "ok", "movements": movs}
-
-        import webui.services.insiders as insmod
-        monkeypatch.setattr(insmod, "_vlmo_query", _vlmo_query)
+        # [v2.2.2.5] the overview's cluster feed is the windowed
+        # twins (not the 400-row capped read): the preview's own read
+        # answers ok (movements present — the page renders) but the
+        # twins error — the sections hide, never understated
+        monkeypatch.setattr(
+            "webui.services.insiders._vlmo_query",
+            lambda company, limit=50, **kw: {
+                "status": "ok", "movements": movs})
+        monkeypatch.setattr(
+            "webui.services.insiders.purchases_window",
+            lambda company, since_iso, **kw: {
+                "status": "error", "error": "boom"})
+        monkeypatch.setattr(
+            "webui.services.insiders.sales_window",
+            lambda company, since_iso, **kw: {
+                "status": "error", "error": "boom"})
         from webui.services.insiders import InsiderService
         out = InsiderService().overview("PETR4")
         titles = " | ".join(str(s.get("title", "")) for s in
@@ -1962,11 +1984,22 @@ class TestTheV2224CompanyClusterHonesty:
             for i in range(6)
         ]
 
-        def _vlmo_query(company="", limit=50, **kw):
-            return {"status": "ok", "movements": movs}
-
-        import webui.services.insiders as insmod
-        monkeypatch.setattr(insmod, "_vlmo_query", _vlmo_query)
+        # [v2.2.2.5] the ok path: the twins' rows feed the sections
+        # (the same 6 movs → one compra cluster week — now riding the
+        # DATE-BOUNDED read, never the 400-row cap); the preview
+        # reads its own feed as before
+        monkeypatch.setattr(
+            "webui.services.insiders._vlmo_query",
+            lambda company, limit=50, **kw: {
+                "status": "ok", "movements": movs})
+        monkeypatch.setattr(
+            "webui.services.insiders.purchases_window",
+            lambda company, since_iso, **kw: {
+                "status": "ok", "movements": movs})
+        monkeypatch.setattr(
+            "webui.services.insiders.sales_window",
+            lambda company, since_iso, **kw: {
+                "status": "ok", "movements": []})
         from webui.services.insiders import InsiderService
         out = InsiderService().overview("PETR4")
         titles = " | ".join(str(s.get("title", "")) for s in
@@ -2031,6 +2064,72 @@ def test_the_monthly_table_volume_columns_carry_the_cls_cells(
     assert row[4] == {"text": "R$ 10.000,00", "cls": "val-pos"}
     assert row[5] == {"text": "R$ 9.500,00", "cls": "val-neg"}
     assert row[6] == {"text": "R$ 500,00", "cls": "val-pos"}
+
+
+def test_the_zero_volume_cells_wear_no_color():
+    """[v2.2.2.5] the user's zero rule ("vol comprado and vol vendido
+    when the value is 0 dont color font"): a R$ 0,00 volume reads the
+    PLAIN string on every insider surface — the side color rides the
+    VALUE, not the column (_side_vol_cell)."""
+    from webui.services.insiders import _side_vol_cell
+    assert _side_vol_cell(0.0, "compra") == "R$ 0,00"
+    assert _side_vol_cell(0.0, "venda") == "R$ 0,00"
+    assert _side_vol_cell(10.0, "compra") == {
+        "text": "R$ 10,00", "cls": "val-pos"}
+    assert _side_vol_cell(10.0, "venda") == {
+        "text": "R$ 10,00", "cls": "val-neg"}
+    assert _side_vol_cell(None, "compra") == "—"
+    # the Movimentações rows: a ZERO-volume compra reads plain
+    from webui.services.insiders import InsiderService
+    svc = InsiderService()
+    movs = [
+        {"Data_Movimentacao": "2026-12-01", "Tipo_Cargo": "Diretor",
+         "Tipo_Movimentacao": "Compra à vista", "Tipo_Ativo": "AÇÕES",
+         "Quantidade": 100, "Preco_Unitario": 0.0, "Volume": 0.0},
+    ]
+    rows = svc._tx_rows(movs)
+    assert rows[0][6] == "R$ 0,00"        # no cls on the zero
+
+
+def test_the_portfolio_clusters_ship_week_c_and_vol(
+        tmp_path, monkeypatch):
+    """[v2.2.2.5] the carteira 🕵️ payload rows carry week_c (the
+    dd/mm/aa compact year the cell reads) + the numeric vol (the
+    zero-volume rule) beside the full week_br tooltip date."""
+    from datetime import date, datetime, timedelta
+    from tests.webui.conftest import _isolated_settings
+    _isolated_settings(tmp_path, monkeypatch)
+    _today = date(2026, 12, 8)
+    last_mon = _today - timedelta(days=_today.weekday())
+    monkeypatch.setattr("webui.ports.brazil_now",
+                        lambda: datetime.fromisoformat(
+                            "2026-12-08T16:30:00"), raising=True)
+    class _FakeSvc:
+        def positions(self, scope):
+            return {"status": "ok",
+                    "positions": [{"ticker": "PETR4", "qty": 100}]}
+    monkeypatch.setattr(
+        "webui.services.portfolio.portfolio_service",
+        lambda: _FakeSvc())
+    import webui.services.insiders as insmod
+    monkeypatch.setattr(
+        insmod, "purchases_window",
+        lambda company, since_iso, **kw: {
+            "status": "ok", "company": company,
+            "movements": [
+                {"Data_Movimentacao": last_mon.isoformat(),
+                 "Volume": 0.0} for _ in range(3)]})
+    monkeypatch.setattr(
+        insmod, "sales_window",
+        lambda company, since_iso, **kw: {
+            "status": "ok", "company": company, "movements": []})
+    from webui.services.insiders import InsiderService
+    out = InsiderService().portfolio_clusters("all")
+    row = out["rows"][0]
+    assert row["week_c"] == "07/12/26"
+    assert row["week_br"] == "07/12/2026"      # the tooltip's own
+    assert row["vol"] == 0.0                   # numeric rides zero
+    assert row["vol_br"] == "R$ 0,00"          # and stays plain
 
 
 def test_the_by_role_volume_columns_carry_the_cls_cells(

@@ -701,3 +701,82 @@ class TestTheV2224LadderExponent:
                 assert abs(got - want) <= 1.0, (got, want)
         finally:
             _idx_reset()
+
+
+class TestV2225FutureBoundAndOneCnpjHome:
+    """[v2.2.2.5] the review-wave round: the FUTURE bound (a
+    future-dated row — a data error at the source — never reads as the
+    newest trade, a future week cluster or a future month bucket) +
+    the CNPJ normalization's ONE home (the engine's WHERE terms and the
+    catalog's expression indexes ride the same builder)."""
+
+    PETR = "33000167000101"
+
+    def _db_with_rows(self, tmp_path, rows):
+        db = tmp_path / "vlmo.db"
+        conn = sqlite3.connect(str(db))
+        conn.executescript(SCHEMA_SQL)
+        conn.executemany(
+            "INSERT INTO vlmo_movements (CNPJ_Companhia, "
+            "Data_Movimentacao, Tipo_Movimentacao, Volume, "
+            "Data_Referencia, Versao) VALUES (?,?,?,?,?,?)", rows)
+        conn.commit()
+        conn.close()
+        return db
+
+    def test_future_dated_rows_never_ride_the_reads(
+            self, tmp_path, monkeypatch):
+        """A row dated BEYOND today is excluded from the windowed
+        read, the history read and the monthly summary — the
+        date-semantics residue the review found (no future bound at
+        all on the VLMO side)."""
+        from datetime import date, timedelta
+        from data_sources.cvm.vlmo import query_engine as qe
+        past = (date.today() - timedelta(days=10)).isoformat()
+        future = (date.today() + timedelta(days=30)).isoformat()
+        db = self._db_with_rows(tmp_path, [
+            (self.PETR, past, "Compra", 100.0, past, 1),
+            (self.PETR, future, "Compra", 999.0, future, 1),
+            (self.PETR, future, "Venda", 777.0, future, 1),
+        ])
+        monkeypatch.setattr(
+            "data_sources.cvm._db.vlmo_db_path", lambda: db)
+        _idx_reset()
+        try:
+            # the windowed read: only the past row rides
+            r = qe.purchases_window(self.PETR, "2026-01-01")
+            assert r["status"] == "ok"
+            assert [m["Data_Movimentacao"]
+                    for m in r["movements"]] == [past]
+            # the history read: the newest is the PAST row (the future
+            # compra never reads as the latest trade)
+            h = qe.query(company=self.PETR, limit=10)
+            assert h["status"] == "ok"
+            dates = [m["Data_Movimentacao"] for m in h["movements"]]
+            assert dates == [past]
+            # the monthly summary: no future month bucket
+            s = qe.query(company=self.PETR, summary=True)
+            assert s["status"] == "ok"
+            assert all(m["month"] <= date.today().strftime("%Y-%m")
+                       for m in s["monthly"])
+        finally:
+            _idx_reset()
+
+    def test_the_cnpj_expression_has_one_home(self):
+        """The engine's WHERE terms and the catalog's expression
+        indexes ride the ONE builder (data_sources/cvm/_db.
+        cnpj_norm_sql) — the textual parity that makes SQLite match
+        the index is structural now, not discipline."""
+        from data_sources.cvm._db import cnpj_norm_sql
+        from data_sources.cvm.vlmo import query_engine as qe
+        # the no-alias shape is the schema's own expression
+        assert cnpj_norm_sql() in SCHEMA_SQL
+        assert qe._CNPJ_NORM == cnpj_norm_sql()
+        # the aliased twins the engine's SQL rides
+        assert "m.CNPJ_Companhia" in cnpj_norm_sql("m")
+        assert "m2.CNPJ_Companhia" in cnpj_norm_sql("m2")
+        assert "dd.CNPJ_Companhia" in cnpj_norm_sql("dd")
+        # the SQL text itself rides the builder calls (no private
+        # .replace chains left in the engine)
+        src = Path(qe.__file__).read_text(encoding="utf-8")
+        assert ".replace('CNPJ_Companhia'" not in src

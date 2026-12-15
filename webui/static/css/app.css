@@ -1240,13 +1240,34 @@ tr.ir-subnote-row > td { padding: 0 !important; border-bottom: 1px solid var(--c
    now ships, and the volume cell reads 11px — the whole row fits a
    span-2 cell (~300px content) without a side scrollbar; the 1fr
    tail + min-width:0 + ellipsis guards the absurd volumes (the row's
-   own tooltip keeps the full read). */
+   own tooltip keeps the full read).
+   [v2.2.2.5] THE TRUE ALIGNMENT (the user's report: "header with
+   column names are not aligned with the data / space columns better"):
+   the auto-max tracks were the ROOT CAUSE — every row is its OWN grid
+   and an auto track sizes to THAT row's content (a "compra" badge
+   wider than "venda", an OUTROS wider than DIV), so the columns sat
+   at different x on every row and the header matched neither. The
+   tracks are FIXED px now — same template on the header, on every
+   row, on both shapes: the columns sit at the SAME x everywhere,
+   and every cell ellipsizes into its own fixed track instead of
+   pushing the neighbors apart. Track budget: 52+56+34+52 (fixed) +
+   the 1fr Volume tail — the Semana cell carries the dd/mm/aa year
+   back (the user's ask) in 52px, the Registros column reads the
+   compact "Reg." label (34px fits a 2-digit count; "Registros"
+   would need 62px of dead width). */
 .home-alert-item.home-alert-cluster {
-  grid-template-columns: minmax(40px, auto) minmax(44px, auto)
-                         minmax(30px, auto) minmax(38px, auto)
-                         minmax(0, 1fr);
+  grid-template-columns: 52px 56px 34px 52px minmax(0, 1fr);
   gap: 6px;
   column-gap: 6px;
+}
+.home-alert-item.home-alert-cluster .alert-tk,
+.home-alert-item.home-alert-cluster .alert-type,
+.home-alert-item.home-alert-cluster .alert-n,
+.home-alert-item.home-alert-cluster .alert-wk,
+.home-alert-item.home-alert-cluster .alert-vol {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
 }
 .home-alert-item.home-alert-cluster .alert-n {
   font-family: var(--font-mono); font-size: 12.5px;
@@ -1273,16 +1294,32 @@ tr.ir-subnote-row > td { padding: 0 !important; border-bottom: 1px solid var(--c
    an auto tail lets the per-row content splay the columns apart,
    which is exactly the misalignment the user reported); the due
    text right-aligns into it and the ellipsis guards the absurd. */
+/* [v2.2.2.5] THE TRUE ALIGNMENT — the base has-ex shape (the
+   non-tabbed twin) rides the same FIXED tracks the tabbed pair and
+   the header own: 52 (pill) · 44 (badge) · 72 (DPA chip) · 66
+   (dd/mm/aaaa at 11px) · the 1fr tail — one template, every surface. */
 .home-alert-item.home-alert-has-ex {
-  grid-template-columns: minmax(44px, auto) minmax(30px, auto)
-                         minmax(52px, auto) minmax(64px, auto)
-                         minmax(0, 1fr);
+  grid-template-columns: 52px 44px 72px 66px minmax(0, 1fr);
 }
 .home-alert-item .alert-ex {
   font-size: 11.5px; color: var(--color-text-sec); text-align: right;
   white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis; min-width: 0;
 }
 .home-alert-item .alert-due {
+  overflow: hidden; text-overflow: ellipsis; min-width: 0;
+}
+/* [v2.2.2.5] THE PAYMENT-FALLBACK MARKER (deepseek 3 — a "Data pag."
+   cell that shows the com/ex fallback under a payment header reads
+   muted + its own tooltip: no invented prefix back on the cell,
+   the disclosure lives on the dotted underline). */
+.home-alert-item .alert-due.alert-due-fb {
+  opacity: .7;
+  border-bottom: 1px dotted var(--color-text-sec);
+}
+.home-alert-item .alert-tk,
+.home-alert-item .alert-type,
+.home-alert-item .alert-val {
   overflow: hidden; text-overflow: ellipsis; min-width: 0;
 }
 /* [v2.2.2.3] U3b/U4/U5 — [v2.2.2.4] F7 — THE COLUMN HEADERS row
@@ -1295,7 +1332,12 @@ tr.ir-subnote-row > td { padding: 0 !important; border-bottom: 1px solid var(--c
    reads START now like every row under it, the 1fr tails (both
    shapes) own the leftover, and the LAST label right-aligns exactly
    over the right-aligned tail cells. Same template + same gap +
-   same padding as the rows = the labels sit over the cells. */
+   same padding as the rows = the labels sit over the cells.
+   [v2.2.2.5] THE FIXED-TRACK ALIGNMENT: the header templates are the
+   SAME fixed px the rows own (the auto tracks were the last splay —
+   a header sized its labels' own content, the rows theirs), and
+   every label ellipsizes into its own track (a label can never push
+   a column again). */
 .home-alert-cols {
   display: grid;
   gap: var(--space-2);
@@ -1306,24 +1348,25 @@ tr.ir-subnote-row > td { padding: 0 !important; border-bottom: 1px solid var(--c
   border-bottom: 1px solid var(--color-border);
   white-space: nowrap;
 }
+.home-alert-cols span {
+  overflow: hidden; text-overflow: ellipsis; min-width: 0;
+}
 .home-alert-cols span:last-child { text-align: right; }
-/* the 🏢 cluster rows' OWN five tracks — Ticker · Lado · Registros ·
+/* the 🏢 cluster rows' OWN five tracks — Ticker · Lado · Reg. ·
    Semana · Volume — mirrored track-for-track (the 6px cluster gap
-   owns the header too) */
+   owns the header too) — the SAME fixed template every row owns
+   (the [v2.2.2.5] alignment: the columns sit at the same x on the
+   header and on every row) */
 .home-alert-cols.home-alert-cols-cluster {
-  grid-template-columns: minmax(40px, auto) minmax(44px, auto)
-                         minmax(30px, auto) minmax(38px, auto)
-                         minmax(0, 1fr);
+  grid-template-columns: 52px 56px 34px 52px minmax(0, 1fr);
   gap: 6px;
   column-gap: 6px;
 }
 /* the 📅/💰 proventos rows' OWN five tracks — Ticker · Tipo · DPA ·
-   Data ex · Data pag. — the has-ex shape below (the 1fr tail ends
-   the splay the auto track let in) */
+   Data ex · Data pag. — the fixed tracks + the 1fr tail (one
+   template, every row + the header) */
 .home-alert-cols.home-alert-cols-ex {
-  grid-template-columns: minmax(44px, auto) minmax(30px, auto)
-                         minmax(52px, auto) minmax(64px, auto)
-                         minmax(0, 1fr);
+  grid-template-columns: 52px 44px 72px 66px minmax(0, 1fr);
 }
 /* the tabbed prov cards' rows wear the 6px column-gap + the
    space-3 horizontal padding (.home-alert-tabbed .home-alert-item's
@@ -1488,26 +1531,28 @@ tr.ir-subnote-row > td { padding: 0 !important; border-bottom: 1px solid var(--c
 }
 .home-alert-tabbed .home-alert-item .alert-val:empty { display: none; }
 /* [v2.2.2.3] the tabbed proventos rows keep their own five-column
-   read with the Data ex cell — the same even-gaps contract the
-   four-column v2.1.11 rule owns (space-between, the date wrapping
-   never truncating). */
+   read with the Data ex cell — [v2.2.2.5] THE TRUE ALIGNMENT: the
+   SAME fixed template the header owns (the old minmax(...,auto) set
+   + justify-content:space-between sized EVERY row by its own
+   content and spread the leftover BETWEEN the tracks — the splay
+   the user kept seeing: each row's columns sat at different x). The
+   1fr tail owns the leftover now; the cells ellipsize into their
+   fixed tracks; the dates never wrap (a date never splits across
+   lines — the ellipsis is the narrow-card fallback). */
 .home-alert-tabbed .home-alert-item.home-alert-has-ex {
-  grid-template-columns: minmax(44px, auto) minmax(30px, auto)
-                         minmax(52px, auto) minmax(64px, auto) auto;
-  justify-content: space-between;
+  grid-template-columns: 52px 44px 72px 66px minmax(0, 1fr);
   column-gap: 6px;
 }
-.home-alert-tabbed .home-alert-item .alert-ex {
-  font-size: 11px;
-  white-space: normal;          /* the ex date NEVER truncates */
-  overflow-wrap: anywhere;
-  line-height: 1.25;
-}
-.home-alert-tabbed .home-alert-item .alert-due {
-  font-size: 11px;
-  white-space: normal;          /* the date NEVER truncates */
-  overflow-wrap: anywhere;
-  line-height: 1.25;
+.home-alert-tabbed .home-alert-item.home-alert-has-ex .alert-tk,
+.home-alert-tabbed .home-alert-item.home-alert-has-ex .alert-type,
+.home-alert-tabbed .home-alert-item.home-alert-has-ex .alert-val,
+.home-alert-tabbed .home-alert-item.home-alert-has-ex .alert-ex,
+.home-alert-tabbed .home-alert-item.home-alert-has-ex .alert-due {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  overflow-wrap: normal;
 }
 .home-alert-tabbed .home-alert-item .alert-val { font-size: 12px; }
 .home-alert-tabbed .home-alert-item .alert-type {

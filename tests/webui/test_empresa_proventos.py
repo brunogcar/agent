@@ -2112,3 +2112,50 @@ def test_the_ddm_merge_never_substitutes_record_date(
     # the ex_date alias (the entitlement anchor the surfaces read)
     # reads empty too — the honest "—" everywhere
     assert ev["ex_date"] in (None, "")
+
+
+def test_ddm_record_date_only_row_survives_and_com_dedupe(
+        tmp_path, monkeypatch, fake_ddm):
+    """[v2.2.2.5] the merge's two review residues (claude P2 x2):
+    (a) an agenda row that ships ONLY a record_date (announced,
+    nothing scheduled yet) kept hitting `not event_date: continue`
+    and VANISHING from Proximos — event_date falls back to the com
+    now; (b) a DDM row without ex_date and a different pay_date could
+    duplicate the B3 row of the SAME com — the dedupe compares the
+    com anchors too."""
+    _seed_b3_events(tmp_path, monkeypatch, [
+        ("PETR4", "JRS CAP PROPRIO", "BRPETRACNPR6", "2026-05-10",
+         "2026-06-04", 0.30, "", "2026-06-30", "AGO 2026"),
+    ])
+    # extend the fake_ddm db with the two residue rows
+    import sqlite3 as _sq
+    p = tmp_path / "ddm-dividends.db"
+    conn = _sq.connect(p)
+    conn.execute(
+        "INSERT INTO dividends VALUES (?,?,?,?,?,?,?)",
+        ("PETR4", "Dividendo", 1.50, "2027-01-10", None, None,
+         "2026-11-01"))      # (a) record_date-ONLY, no ex, no pay
+    conn.execute(
+        "INSERT INTO dividends VALUES (?,?,?,?,?,?,?)",
+        ("PETR4", "JCP", 0.30, "2026-06-05", None, "2027-01-01",
+         "2026-11-01"))      # (b) same com as the B3 JCP (±1d), no
+                             # ex, a DIFFERENT pay date
+    conn.commit()
+    conn.close()
+    from webui.services.proventos import ProventosService
+    events = ProventosService()._fetch_events("PETR4")
+    kinds = [(e["type"], e["ex_date"], round(e["rate"], 4), e["source"])
+             for e in events]
+    # (a) the record_date-only row SURVIVES — event_date falls back
+    # to the com (2027-01-10), ex_date stays the honest None/empty
+    row = next(e for e in events
+               if (e.get("rate") or 0) == 1.50 and e["source"] == "ddm")
+    assert not row["ex_date"]            # no ex on the source
+    assert not row["pay_date"]           # no pay on the source
+    assert row["event_date"] == "2027-01-10"   # the com fallback
+    assert row["data_com"] == "2027-01-10"
+    # (b) the same-com twin is a DUPLICATE of the B3 row (dropped) —
+    # only ONE JCP around 2026-06-04/05 exists
+    jcps = [k for k in kinds if k[0] == "JCP" and k[1] is not None
+            and str(k[1]).startswith("2026-06")]
+    assert jcps == [("JCP", "2026-06-04", 0.30, "b3")]

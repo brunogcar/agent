@@ -1,3 +1,11 @@
+// [v2.1.5] The 🪙 Proventos view's CLIENT filter state — the type pills
+// (type_key) + the heatmap drill-down month ("AAAA-MM").
+// [v2.2.2.5] THE SPINOFF-PREP MOVE (the review's ask): the state lived
+// in 60-alerts-global.js while its ONLY consumer sits here — a
+// plain-script global is ONE shared scope, so the move is inert; the
+// state now lives next to the code that reads it.
+var _provFilterState = { type: '', month: '' };
+
 function initCarteiraPage() {
   var root = document.getElementById('carteira-root');
   if (!root || root._booted) return;
@@ -2779,8 +2787,11 @@ function initCarteiraPage() {
     // pre-aggregated server-side and cannot be split per-type, so the
     // map gets visually DIMMED while a type filter is on (the wrapper's
     // own title explains — never a silent lie). The state rides the
-    // module-scoped _provFilterState (the _alertTabState precedent: it
-    // must survive re-renders AND a re-boot of this page's closure).
+    // [v2.2.2.5] MOVED-IN _provFilterState (the spinoff-prep step: it
+    // used to live in 60-alerts-global.js while THIS page is its only
+    // consumer — a plain-script global is one shared scope, so the
+    // move is inert at runtime; the state now lives next to the code
+    // that reads it).
     var hasHeat = !!(j.heatmap && j.heatmap.years && j.heatmap.years.length);
     var hasEvents = !!((j.events || []).length || (j.events_years || []).length);
     if (hasHeat || hasEvents) {
@@ -4601,14 +4612,27 @@ function initCarteiraPage() {
         // [v2.2.2.4] U1 — ONE column vocabulary with the Painel's 🏢
         // card: Ticker · Lado · Registros · Semana · Volume (the old
         // Semana↔Registros order was the card's alone)
-        '<th>Ticker</th><th>Lado</th><th>Registros</th><th>Semana</th><th>Volume</th>' +
+        // [v2.2.2.5] THE HEADER ALIGNMENT (the user's report: "header
+        // with column names are not aligned with the data"): the
+        // numeric columns' th rides th-num so each label sits over
+        // its right-aligned cells — a left th over a right td was the
+        // skew the user saw on this table.
+        '<th>Ticker</th><th>Lado</th><th class="th-num">Registros</th>' +
+        '<th>Semana</th><th class="th-num">Volume</th>' +
         '</tr></thead><tbody>' +
         rows.map(function(r) {
           var buy = r.side === 'compra';
           // [v2.2.2.4-fix1] the VOLUME wears the side's own color + the
           // compact dd/mm week — the SAME vocabulary the Painel's 🏢
           // card now owns (the user's fit/color asks, adapted to this
-          // table as well); the row tooltip keeps the full week date
+          // table as well); the row tooltip keeps the full week date.
+          // [v2.2.2.5] the week carries the YEAR back (the user's ask —
+          // dd/mm/aa via the payload's week_c, the tooltip keeping the
+          // full date) + a ZERO volume stays unadorned (the payload's
+          // numeric vol decides — the mensal table's own zero rule)
+          var volCls = (typeof r.vol === 'number'
+                        ? (r.vol > 0 ? (buy ? 'val-pos' : 'val-neg') : '')
+                        : (buy ? 'val-pos' : 'val-neg'));
           return '<tr>' +
             '<td><a class="cart-tk" href="' + esc(r.href ||
               ('/webui/company/' + encodeURIComponent(r.ticker) + '/insiders')) +
@@ -4616,10 +4640,11 @@ function initCarteiraPage() {
               tkPillHtml(r.ticker) + '</a></td>' +
             '<td><span class="prov-badge prov-badge-' + (buy ? 'compras' : 'vendas') +
               '">' + (buy ? 'compra' : 'venda') + '</span></td>' +
-            '<td>' + esc(String(r.count != null ? r.count : '—')) + '</td>' +
+            '<td class="val-val">' + esc(String(r.count != null ? r.count : '—')) + '</td>' +
             '<td title="' + esc('semana de ' + (r.week_br || '—')) + '">' +
-              esc(String((r.week_br || '—').slice(0, 5))) + '</td>' +
-            '<td class="val-val"><span class="' + (buy ? 'val-pos' : 'val-neg') +
+              esc(String(r.week_c != null ? r.week_c
+                : (r.week_br || '—').slice(0, 5))) + '</td>' +
+            '<td class="val-val"><span class="' + volCls +
               '" title="' + esc(r.vol_br || '') + '">' +
               esc(r.vol_br || '—') + '</span></td>' +
             '</tr>';
@@ -6810,6 +6835,12 @@ function loadAlloc() {
     // vendas") — the operations' own net flow replaces the realized
     // total on the strip (the per-row Lucro realizado keeps its
     // column; the panel edition and the Painel widget read the same).
+    // [v2.2.2.5] THE DIRECTION FLIPS + THE BOTH-SIDES GATE (the user's
+    // ask: "i want vendas - compras … if there isnt both operations,
+    // hide resultado"): Resultado = Σ VENDAS − Σ COMPRAS, and a
+    // one-sided simulation hides the read (no difference to read).
+    var hasBuy = (j.trades || []).some(function(t) { return t.type !== 'sell'; });
+    var hasSell = (j.trades || []).some(function(t) { return t.type === 'sell'; });
     if (tot.buys_br || tot.sells_br) {
       html += '<div class="cart-sim-totals">' +
         '<span title="O valor total das VENDAS simuladas (Σ qtd × preço)">❌ Vendas: <b>' +
@@ -6819,8 +6850,11 @@ function loadAlloc() {
         // [v2.2.1.3] "Compras − Vendas" → "Resultado" (the user's ask
         // — the short label reads as THE bottom line of the strip; the
         // tooltip keeps the math; the widget edition reads the same).
-        '<span title="O resultado líquido das operações simuladas (Σ compras − Σ vendas — o fluxo líquido das operações)">Resultado: <b>' +
-          simDeltaHtml(tot.flow_br || 'R$ 0,00') + '</b></span>' +
+        // [v2.2.2.5] vendas − compras + the both-sides gate
+        (hasBuy && hasSell
+          ? '<span title="O resultado líquido das operações simuladas (Σ vendas − Σ compras — o fluxo de caixa líquido; positivo = mais vendas que compras)">Resultado: <b>' +
+                simDeltaHtml(tot.flow_br || 'R$ 0,00') + '</b></span>'
+          : '') +
         '</div>';
     }
     html += '<div class="cart-table-wrap"><table class="val-table cart-table"><thead><tr>' +

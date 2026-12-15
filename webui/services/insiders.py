@@ -121,6 +121,23 @@ def _signed_vol_cell(v: Any) -> Any:
     return fmt_brl(n)
 
 
+def _side_vol_cell(v: Any, side: str) -> Any:
+    """[v2.2.2.5] A SIDE volume cell — the user's zero rule ("vol
+    comprado and vol vendido when the value is 0 dont color font"):
+    the comprado column wears green and the vendido column red ONLY
+    when the value is > 0 — R$ 0,00 reads the plain font (a month
+    with no buys/sells is not a green/red zero). The net columns keep
+    _signed_vol_cell (their color rides the sign)."""
+    try:
+        n = float(v)
+    except (TypeError, ValueError):
+        return fmt_brl(v)
+    if n > 0:
+        return {"text": fmt_brl(n),
+                "cls": "val-pos" if side == "compra" else "val-neg"}
+    return fmt_brl(n)
+
+
 # How many recent movements the transactions subtab renders + feeds the
 # cumulative chart with (the static dashboard's cumulative line covered
 # only its 10-row table — a window this narrow says nothing about trend).
@@ -290,12 +307,13 @@ class InsiderService:
             # Movimentações tables' Volume cell wears the side's own
             # color — the same val-pos/val-neg vocabulary the
             # Mensal/Por-Cargo tables and the charts carry
+            # [v2.2.2.5] a ZERO volume stays unadorned (the user's
+            # zero rule — _side_vol_cell decides by the VALUE)
             vol_cell: Any = fmt_brl(vol)
-            if vol is not None:
-                if _is_buy(tipo):
-                    vol_cell = {"text": fmt_brl(vol), "cls": "val-pos"}
-                elif _is_sell(tipo):
-                    vol_cell = {"text": fmt_brl(vol), "cls": "val-neg"}
+            if vol is not None and _is_buy(tipo):
+                vol_cell = _side_vol_cell(vol, "compra")
+            elif vol is not None and _is_sell(tipo):
+                vol_cell = _side_vol_cell(vol, "venda")
             rows.append([
                 {"text": _fmt_date(data),
                  "tooltip": f"{cargo} — {tipo}"
@@ -687,23 +705,39 @@ class InsiderService:
         # lone side renders alone; nothing clusters → neither section
         # renders (the hide rule the compra section already owned).
         try:
-            hist_all = _safe(_vlmo_query, company=tk, limit=400)
-            # [v2.2.2.4] F4 — the honest status contract rides the LAST
-            # cluster surface: the windowed read is the ONLY feed the
-            # clusters may count from (the .1.13.1 cap rule — "a
-            # dedicated 400-row read walks the whole window the section
-            # claims to cover"). The old `or movements` fallback
-            # rebuilt them from the capped 20-row PREVIEW whenever the
-            # windowed read answered anything but ok — the exact
-            # understated-counts bug that round killed, reborn on the
-            # error path. A failed/errored windowed read now answers
-            # [] and the sections simply hide (the .2.2.2.2 hide rule:
-            # no info → no section — never a false cluster, never an
-            # understated one).
-            _mv_all = (hist_all.get("movements")
-                       if hist_all.get("status") == "ok" else []) or []
-            buys = self._side_clusters(_mv_all, "compra")
-            sells = self._side_clusters(_mv_all, "venda")
+            # [v2.2.2.5] THE GENUINELY DATE-BOUNDED READ (the review's
+            # P2: the 400-row capped history read applied the 90-day
+            # cutoff only AFTER the rows arrived — a high-activity
+            # ticker with >400 movements in the window silently
+            # dropped in-window records and understated the clusters).
+            # The windowed twins (purchases_window / sales_window —
+            # the module-level names the tests can seam) bound the SQL
+            # itself by the window — the same read the Painel card and
+            # the carteira tab ride — and the honest status contract
+            # stays: a failed read answers [] and the sections simply
+            # hide (the F4 rule — never understated, never false).
+            from datetime import date as _odate, timedelta as _otd
+            try:
+                from webui.ports import brazil_now as _brazil_now
+                _bnow = _brazil_now()
+            except Exception:
+                _bnow = None
+            _today = (_bnow.date() if _bnow is not None
+                      else _odate.today())
+            window_start = (_today - _otd(
+                days=self._CLUSTER_WINDOW_DAYS)).isoformat()
+            _mv_buy: list[dict] = []
+            _mv_sell: list[dict] = []
+            _rb = _safe(purchases_window, company=tk,
+                        since_iso=window_start)
+            if _rb.get("status") == "ok":
+                _mv_buy = _rb.get("movements") or []
+            _rs = _safe(sales_window, company=tk,
+                        since_iso=window_start)
+            if _rs.get("status") == "ok":
+                _mv_sell = _rs.get("movements") or []
+            buys = self._side_clusters(_mv_buy, "compra")
+            sells = self._side_clusters(_mv_sell, "venda")
             if buys and sells:
                 buys["pair_with_next"] = True
                 sections.append(buys)
@@ -947,8 +981,10 @@ class InsiderService:
             [[{"text": r["cargo"], "pill": cargo_color(r["cargo"])},
               fmt_int(r["count"]),
               fmt_int(r["qtd_bought"]), fmt_int(r["qtd_sold"]),
-              {"text": fmt_brl(r["vol_bought"]), "cls": "val-pos"},
-              {"text": fmt_brl(r["vol_sold"]), "cls": "val-neg"},
+              # [v2.2.2.5] the ZERO rule: a 0 volume wears no font
+              # color (the user's ask on this family of tables)
+              _side_vol_cell(r["vol_bought"], "compra"),
+              _side_vol_cell(r["vol_sold"], "venda"),
               _signed_vol_cell(r["net"])] for r in enriched],
             description=(
                 "Movimentações agrupadas por cargo (Tipo_Cargo) em TODO o "
@@ -1380,10 +1416,11 @@ class InsiderService:
             [[_br_month(m.get("month")),
               fmt_int(m.get("transaction_count")),
               fmt_int(m.get("bought")), fmt_int(m.get("sold")),
-              {"text": fmt_brl(m.get("volume_bought")),
-               "cls": "val-pos"},
-              {"text": fmt_brl(m.get("volume_sold")),
-               "cls": "val-neg"},
+              # [v2.2.2.5] the ZERO rule (the user's ask: "vol
+              # comprado and vol vendido when the value is 0 dont
+              # color font") — a 0 volume wears the plain font
+              _side_vol_cell(m.get("volume_bought"), "compra"),
+              _side_vol_cell(m.get("volume_sold"), "venda"),
               _signed_vol_cell(m.get("net_volume"))] for m in monthly],
             description=(
                 "Resumo mensal das movimentações (janela de 24 meses). "
@@ -1507,8 +1544,15 @@ class InsiderService:
                         "ticker": tk,
                         "side": side,
                         "week": wk,
+                        # [v2.2.2.5] week_c: the compact dd/mm/aa the
+                        # table cell reads (the user's "add year back"
+                        # ask — week_br keeps the full date for the
+                        # tooltip) + vol: the numeric volume (the
+                        # zero-volume rule — R$ 0,00 wears no side color)
                         "week_br": _fmt_date(wk),
+                        "week_c": (f"{wk[8:10]}/{wk[5:7]}/{wk[2:4]}"),
                         "count": w["n"],
+                        "vol": round(w["vol"], 2),
                         "vol_br": fmt_brl(w["vol"]),
                         "href": f"/webui/company/{tk}/insiders",
                     })

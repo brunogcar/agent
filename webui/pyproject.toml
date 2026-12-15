@@ -18,15 +18,23 @@
 # At the cut (Phase 3) this file moves to the standalone repo ROOT and
 # gains the packaging backends (wheel build) + CI. Until then nothing
 # in the agent repo consumes it.
+# [v2.2.2.5] THE REVIEW'S CAVEAT, stated plainly: a wheel built where
+# this file SITS (inside webui/) is EMPTY — packages.find with
+# include "webui*" resolves nothing from inside the package's own
+# directory. The build runs from the REPO ROOT at the cut (the move
+# the plan already describes); while the file lives here it is a
+# contract document, never a buildable target.
 
 [project]
 name = "agent-webui"
 description = "The Brazilian Financial Data WebUI (the agent repo's webui package, seed of the standalone)"
 requires-python = ">=3.10"
-version = "2.2.2.2"
+version = "2.2.2.5"
 
 dependencies = [
-    # the measured moving-tree set (docs/webui/spinoff-closure-v2.2.2.2.json)
+    # the measured moving-tree set (frozen at v2.2.2.3 — the
+    # recorded summary lives in SPINOFF.md §13.1/§14; the walker
+    # itself retired with the closure-audit apparatus)
     "fastapi",
     "uvicorn",
     "jinja2",

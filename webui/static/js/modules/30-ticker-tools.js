@@ -3737,9 +3737,16 @@ function homeAlertBodyHtml(card, list) {
           // [v2.2.2.4-fix1] the VOLUME wears the side's own color (the
           // user's ask: "make values when its compra green and when
           // its venda red") — the same val-pos/val-neg vocabulary
-          // every signed read in the app wears
-          var volCls = (String(it.type_label || '') === 'compra')
-            ? ' val-pos' : ' val-neg';
+          // every signed read in the app wears.
+          // [v2.2.2.5] a ZERO volume stays UNADORNED (the user's
+          // zero-color ask on the insider tables, adapted here): the
+          // payload ships the numeric vol — R$ 0,00 wears no green/red.
+          var volCls = '';
+          if (typeof it.vol === 'number' ? it.vol > 0
+              : String(it.vol_br || '').indexOf('R$ 0,00') < 0) {
+            volCls = (String(it.type_label || '') === 'compra')
+              ? ' val-pos' : ' val-neg';
+          }
           return '<div class="home-alert-row">' +
             '<a class="home-alert-item home-alert-cluster" href="' +
             (it.href || card.href || '/webui/carteira') + '" title="' +
@@ -3758,6 +3765,15 @@ function homeAlertBodyHtml(card, list) {
             '</a>' +
             '</div>';
         }
+        // [v2.2.2.5] THE PAYMENT-FALLBACK MARKER (deepseek 3 — the
+        // review's ask): a "Data pag." cell that carries the com/ex
+        // fallback (no payment date on the source) reads muted + its
+        // own dotted-underline tooltip — the date alone stays on the
+        // cell (the user's ask, never the "com dd/mm" words back),
+        // the disclosure rides the marker, not the value.
+        var dueFb = (it.due_fb ? ' alert-due-fb' : '');
+        var dueTip = (it.due_fb
+          ? ' title="sem data de pagamento — data com/ex"' : '');
         return '<div class="home-alert-row">' +
           '<a class="home-alert-item' + (exCell ? ' home-alert-has-ex' : '') +
           '" href="' +
@@ -3773,7 +3789,8 @@ function homeAlertBodyHtml(card, list) {
           valEsc(it.type_label || '') + '</span></span>' +
           '<span class="alert-val">' + valCell + '</span>' +
           exCell +
-          '<span class="alert-due">' + valEsc(it.due_br || '—') + '</span>' +
+          '<span class="alert-due' + dueFb + '"' + dueTip + '>' +
+            valEsc(it.due_br || '—') + '</span>' +
           '</a>' +
           '</div>';
       }

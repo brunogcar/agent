@@ -41,6 +41,27 @@ def cnpj_digits(raw: str) -> str:
     return digits if len(digits) == 14 else ""
 
 
+def cnpj_norm_sql(alias: str = "") -> str:
+    """[v2.2.2.5] The ONE CNPJ normalization SQL expression — the
+    single home the VLMO engine's WHERE terms and the catalog's
+    expression INDEXES both ride (the review's centralization ask: the
+    literal lived as two separate constants + ~10 inline
+    '.replace(CNPJ_Companhia, m.CNPJ_Companhia)' chains — a drift
+    between the index expression and the WHERE term silently kills the
+    index seek, the exact class of regression the expression-index
+    round closed).
+
+    The index and the WHERE clause MUST stay TEXTUALLY IDENTICAL for
+    SQLite to match the index — both call this ONE builder:
+    ``cnpj_norm_sql()``            → REPLACE(...(CNPJ_Companhia...))
+    ``cnpj_norm_sql("m")``         → the m.CNPJ_Companhia twin
+    ``cnpj_norm_sql("m2")``        → the m2.CNPJ_Companhia twin
+    """
+    col = f"{alias}." if alias else ""
+    return (f"REPLACE(REPLACE(REPLACE({col}CNPJ_Companhia, '.', ''), "
+            "'/', ''), '-', '')")
+
+
 # ── Escala (scale) parsing ───────────────────────────────────────────────────
 # [v1.2] parse_escala moved to core/br_validator.py for reuse across skills.
 # Re-exported here for backward compatibility with existing callers.

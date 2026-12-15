@@ -881,10 +881,19 @@ def _merge_ddm(tk: str, events: list[dict],
         # instead of wearing its com as its ex. The dedupe's 5-day
         # window guards both sides' dates now (the pay match alone
         # rides a None ex).
+        # [v2.2.2.5] THE REVIEW'S TWO MERGE RESIDUES (claude P2 ×2):
+        # (a) an agenda row that ships ONLY a record_date (announced,
+        # nothing scheduled yet) hit `if not event_date: continue`
+        # and VANISHED from Próximos — event_date falls back to the
+        # com now (the future window's own anchor semantics);
+        # (b) the dedupe never compared the COM anchors — a DDM row
+        # without ex_date and with a different/missing pay_date could
+        # duplicate the B3 row of the SAME com; near_date rides the
+        # com pair too now.
         ex_date = _iso(r.get("ex_date"))
         data_com = _iso(r.get("record_date"))
         pay_date = _iso(r.get("payment_date"))
-        event_date = ex_date or pay_date
+        event_date = ex_date or pay_date or data_com
         if not event_date or rate is None:
             continue
         dup = False
@@ -893,6 +902,8 @@ def _merge_ddm(tk: str, events: list[dict],
                 continue
             ev_ex = ev.get("ex_date") or ev.get("event_date") or ""
             near_date = ((ex_date and abs(_days_between(ev_ex, ex_date)) <= 5)
+                         or (data_com and ev_ex
+                             and abs(_days_between(ev_ex, data_com)) <= 5)
                          or (pay_date and ev.get("pay_date") == pay_date))
             ev_rate = ev.get("rate")
             close_rate = (ev_rate is not None and

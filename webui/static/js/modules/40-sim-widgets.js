@@ -790,6 +790,15 @@ function _homeSimResultsHtml(j) {
   // of Σ Δ Lucro realizado i want the difference between compras e
   // vendas") — the operations' own net flow replaces the realized
   // total on the strip (the per-row Lucro realizado keeps its column).
+  // [v2.2.2.5] THE DIRECTION FLIPS (the user's ask: "atm its compras
+  // - vendas, i want vendas - compras"): Resultado = Σ VENDAS −
+  // Σ COMPRAS (the cash read — positivo = saiu mais dinheiro
+  // vendendo do que entrou comprando; negativo = aporte líquido) —
+  // and the Resultado HIDES when the simulation doesn't carry BOTH
+  // sides ("if there isnt both operations, hide resultado"): a
+  // one-sided read has no difference to read.
+  var hasBuy = (j.trades || []).some(function(t) { return t.type !== 'sell'; });
+  var hasSell = (j.trades || []).some(function(t) { return t.type === 'sell'; });
   if (tot.buys_br || tot.sells_br) {
     h += '<div class="cart-sim-totals">' +
       '<span title="O valor total das VENDAS simuladas (Σ qtd × preço)">❌ Vendas: <b>' +
@@ -799,8 +808,11 @@ function _homeSimResultsHtml(j) {
       // [v2.2.1.3] "Compras − Vendas" → "Resultado" (the user's ask —
       // the short label reads as THE bottom line of the strip; the
       // tooltip keeps the math).
-      '<span title="O resultado líquido das operações simuladas (Σ compras − Σ vendas — o fluxo líquido das operações)">Resultado: <b>' +
-        _hsDeltaHtml(tot.flow_br || 'R$ 0,00') + '</b></span>' +
+      // [v2.2.2.5] vendas − compras + the both-sides gate
+      (hasBuy && hasSell
+        ? '<span title="O resultado líquido das operações simuladas (Σ vendas − Σ compras — o fluxo de caixa líquido; positivo = mais vendas que compras)">Resultado: <b>' +
+            _hsDeltaHtml(tot.flow_br || 'R$ 0,00') + '</b></span>'
+        : '') +
       '</div>';
   }
   // [v2.2.1.4] THE WIDGET'S OWN COMPACT TABLE (the user's ask: "is

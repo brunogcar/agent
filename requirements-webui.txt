@@ -5,10 +5,13 @@
 # (v2.2.2.2, the real spinoff-prep round). The set is NOT hand-waved:
 # every line maps to a MEASURED import in the moving trees
 # (webui/ + skills/ + data_sources/ + the launcher + the §4.7 compat
-# chain), frozen by scripts/spinoff_closure_audit.py at
-# docs/webui/spinoff-closure-v2.2.2.2.json — regenerate + re-freeze
-# after any deliberate surface change (tests/webui/test_boundary.py::
-# TestTheV2222ClosureAudit is the gate).
+# chain), frozen at v2.2.2.3 by the closure walk (scripts/
+# spinoff_closure_audit.py — RETIRED at v2.2.2.4; the frozen summary
+# lives in SPINOFF.md §13.1/§14, and Phase 2 re-walks the closure
+# restoring the walker from the git history — see §13.1's recipe).
+# [v2.2.2.5] jinja2 joins the RECORDED runtime set (the walk's
+# direct-import count missed it behind fastapi.templating — the
+# review's wording fix).
 #
 # The DELIBERATE OMISSIONS (the plan's older list corrected by the
 # audit — the standalone needs NONE of these):
