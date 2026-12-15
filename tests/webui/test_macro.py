@@ -12,6 +12,7 @@ tests in test_painel.py — this file owns the macro PAGE's family.
 Run:  python -m pytest tests/webui/test_macro.py -v"""
 
 from __future__ import annotations
+from tests.webui.js_bundle import WEBUI_JS
 
 import pytest
 
@@ -31,8 +32,7 @@ class TestV22010MacroPagePins:
     focus split into inner subtabs (was the TestV22010UserRoundPins
     split)."""
 
-    JS = (REPO / "webui" / "static" / "js" / "app.js"
-          ).read_text(encoding="utf-8")
+    JS = WEBUI_JS
     MACRO = (REPO / "webui" / "templates" / "pages" / "macro.html"
              ).read_text(encoding="utf-8")
     NAV = (REPO / "webui" / "nav.py").read_text(encoding="utf-8")

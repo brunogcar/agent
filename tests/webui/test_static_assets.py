@@ -13,15 +13,17 @@ Run:  python -m pytest tests/webui/test_static_assets.py -v"""
 
 from __future__ import annotations
 
+from tests.webui.js_bundle import (
+    JS_BUNDLE_VERSION, JS_MODULES, WEBUI_JS,
+)
 from pathlib import Path
 import re
 
 from tests.webui.conftest import REPO
 
-APP_JS = REPO / "webui" / "static" / "js" / "app.js"
 APP_CSS = REPO / "webui" / "static" / "css" / "app.css"
 TPL = REPO / "webui" / "templates"
-_JS = APP_JS.read_text(encoding="utf-8")
+_JS = WEBUI_JS
 _CSS = APP_CSS.read_text(encoding="utf-8")
 _BASE = (TPL / "base.html").read_text(encoding="utf-8")
 TAB_PARTIALS = [
@@ -102,8 +104,7 @@ def test_ticker_card_reads_in_three_bands():
 
     # the renderer builds the same bands, and NO price text rides the
     # chart (the line marks the value)
-    js = (REPO / "webui" / "static" / "js" / "app.js").read_text(
-        encoding="utf-8")
+    js = WEBUI_JS
     assert "home-tk-stack" in js
     assert "home-tk-head" in js
     assert "home-tk-chart" in js
@@ -132,8 +133,7 @@ def test_ranking_tooltip_carries_the_value():
     no company name ("i didnt say Volume - value - Company"). Pinned
     against the renderer's source, the same way the layout pins read
     the stylesheet."""
-    js = (REPO / "webui" / "static" / "js" / "app.js").read_text(
-        encoding="utf-8")
+    js = WEBUI_JS
     m = re.search(
         r"var infoTip = item\.extra\s*\n?\s*\?\s*\(valEsc\(item\.extra\.label"
         r" \|\| ''\) \+ ' — ' \+ valEsc\(item\.extra\.text \|\| ''\)\)\s*\n?\s*"
@@ -222,9 +222,95 @@ def test_css_and_asset_versions():
     # CART-PILL-UNIFY + SCOPED-RISCO round.
     # [v2.2.2.1] v=186 (JS) · v=185 (CSS) — the HONEST-PAINEL +
     # VLMO-PERF + SPINOFF-ORGANIZE round.
-    assert "app.js?v=186" in _BASE
+    assert "00-bootstrap.js?v=187" in _BASE
     assert "app.css?v=185" in _BASE
     assert "v1.28.4" in _BASE
+
+
+
+# ── [v2.2.2.2] THE APP.JS SPLIT — Phase 1.5's first installment ──────────────
+# (docs/webui/SPINOFF.md §13): the one 31,039-line file is NINE ordered
+# plain <script> modules now. The browser's load order IS the semantics
+# (top-level const/let/hoisted functions shared through the global
+# lexical scope), and the tests read the SAME bundle (js_bundle.py —
+# derived from base.html's own script order, never a hand-maintained
+# list). The class pins the discipline, not just today's shape.
+
+class TestTheV2222AppJsSplit:
+    """The split's four contracts: the ordered family, the standalone
+    syntax validity of every module (each boundary is statement-safe),
+    the bundle-is-the-whole-client, and the helper-stays-derived."""
+
+    def test_base_html_loads_the_nine_modules_in_order(self):
+        base = _BASE
+        tags = re.findall(
+            r'<script src="(/static/js/modules/[^"]+)"></script>', base)
+        names = [t.split("?")[0].rsplit("/", 1)[1] for t in tags]
+        assert names == [
+            "00-bootstrap.js", "10-flight-charts.js",
+            "20-company-charts.js", "30-ticker-tools.js",
+            "40-sim-widgets.js", "50-grid-system.js",
+            "60-alerts-global.js", "70-carteira-page.js",
+            "80-settings-boot.js"]
+        # ONE shared cache-bust version across the family (bumped this
+        # round — the old 186 was the monolith's)
+        versions = {t.split("?v=")[1] for t in tags}
+        assert versions == {JS_BUNDLE_VERSION}
+        assert JS_BUNDLE_VERSION == "187"
+        # the monolith is retired: no tag, no file
+        assert 'src="/static/js/app.js' not in base
+        assert not (REPO / "webui" / "static" / "js" / "app.js").exists()
+
+    def test_every_module_is_standalone_syntax_valid(self):
+        """node --check per module — each split boundary is
+        statement-safe (a cut inside a function would fail exactly
+        here). The bundle concatenation is checked too (the whole
+        client is one valid program)."""
+        import shutil, subprocess, tempfile, os
+        node = shutil.which("node")
+        if not node:
+            pytest.skip("node not available")
+        for mod in JS_MODULES:
+            r = subprocess.run([node, "--check", str(mod)],
+                               capture_output=True, text=True, timeout=60)
+            assert r.returncode == 0, (mod.name, r.stderr[:300])
+        with tempfile.NamedTemporaryFile(
+                "w", suffix=".js", delete=False,
+                encoding="utf-8") as f:
+            f.write(WEBUI_JS)
+            path = f.name
+        try:
+            r = subprocess.run([node, "--check", path],
+                               capture_output=True, text=True, timeout=60)
+        finally:
+            os.unlink(path)
+        assert r.returncode == 0, r.stderr[:300]
+
+    def test_the_bundle_is_the_whole_client(self):
+        """The concatenation (the browser's own order) carries the
+        app's anchors — the boot call, the page initializers, the
+        chart lifecycle — the single-file content rides whole, and it
+        is EXACTLY what js_bundle serves (the read-side contract)."""
+        js = WEBUI_JS
+        for anchor in ("function initCarteiraPage()",
+                       "function renderValChart(",
+                       "function initSidePanel()",
+                       "initApp();"):
+            assert anchor in js, anchor
+        assert js == "".join(
+            p.read_text(encoding="utf-8") for p in JS_MODULES)
+
+    def test_the_modules_dir_carries_only_the_family(self):
+        """No stray files in the modules dir (the family is the whole
+        client — no half-edited leftovers), and every module ends with
+        a newline (the byte-exact concatenation contract)."""
+        mods_dir = REPO / "webui" / "static" / "js" / "modules"
+        on_disk = sorted(p.name for p in mods_dir.glob("*"))
+        assert on_disk == sorted(p.name for p in JS_MODULES)
+        for p in JS_MODULES:
+            src = p.read_text(encoding="utf-8")
+            assert src.strip(), p.name
+            assert src.endswith("\n"), p.name
 
 
 # ── the v1.28.4 docs maintenance ─────────────────────────────────────────────
@@ -366,7 +452,7 @@ def test_js_pill_alignment_and_pill_builder():
     """The renderer skips th-num on pill columns (cargo/tipo/ativo
     headers left-align with their pills) and the ticker pill builder
     exists with the safeColor + 8%-alpha background contract."""
-    src = (REPO / "webui" / "static" / "js" / "app.js").read_text(encoding="utf-8")
+    src = WEBUI_JS
     assert "var pillCols = {};" in src
     assert "ci > 0 && !pillCols[ci] && !ctrCols[ci]" in src
     assert "function tkPillHtml(ticker, cls)" in src
@@ -394,7 +480,7 @@ def test_css_vpill_shape_exists():
     assert ".v-pill-lg" in css
     base = (REPO / "webui" / "templates" / "base.html").read_text(encoding="utf-8")
     # [v2.2.1.2] the pins ride the CURRENT bumps (js v=163; css v=166)
-    assert "app.js?v=186" in base and "app.css?v=185" in base
+    assert "00-bootstrap.js?v=187" in base and "app.css?v=185" in base
     assert "v1.28.6" in base
 
 
@@ -405,6 +491,12 @@ def test_templates_render_pills():
     assert "header.isin_color" in visao and "v-pill" in visao
     identity = (REPO / "webui" / "templates" / "partials" / "identity_card.html").read_text(encoding="utf-8")
     assert "header.ticker_color" in identity and "v-pill-lg" in identity
+    # [v2.2.2.2] openai's LOW — the empty-legal-name edge: the trade
+    # name is the FALLBACK (never a leading "· " separator line), and
+    # the join rides ONLY when both exist and differ
+    assert "elif header.trade_name" in identity
+    assert "header.name and header.trade_name" in identity.replace(
+        "{% if header.name %}\n          {% if", "header.name and header.trade_name")
     ins = (REPO / "webui" / "templates" / "partials" / "tab_insiders.html").read_text(encoding="utf-8")
     assert "by_ativo" in ins and "Por Ativo" in ins
     # [v2.0.6] the data-lazy lazy-load hook is RETIRED (the hover-prefetch
@@ -421,8 +513,7 @@ def test_import_cell_escapes_the_value_at_the_sink():
     fields (broker, client name, account code) come from a third-party
     PDF, so no caller may pass pre-built HTML and no version of the
     function may interpolate the value raw."""
-    js = (REPO / "webui" / "static" / "js" / "app.js").read_text(
-        encoding="utf-8")
+    js = WEBUI_JS
     m = re.search(r"function importCell\((.*?)\}\n", js, re.S)
     assert m, "importCell() not found in app.js"
     body = m.group(0)
@@ -481,7 +572,7 @@ def test_settings_wire_selector_matches_controls_only():
     then the row DIV's undefined as the event bubbled) — the LAST write
     won, JSON.stringify dropped the undefined key and the PUT shipped
     {}. The selector now matches ONLY form controls."""
-    src = APP_JS.read_text(encoding="utf-8")
+    src = WEBUI_JS
     assert ("root.querySelectorAll('input[data-key], select[data-key], "
             "textarea[data-key]')") in src
     # the old selector must be gone from the wire() block
@@ -492,7 +583,7 @@ def test_carteira_views_map_includes_caixa_and_agenda():
     """[v2.0.10] The user's "Carteira and Agenda dont display anything":
     the v2.0.9 views map never listed cart-caixa/cart-agenda, so the
     click handler left them hidden (openai's 1.1)."""
-    src = APP_JS.read_text(encoding="utf-8")
+    src = WEBUI_JS
     assert "caixa: 'cart-caixa', agenda: 'cart-agenda'" in src
 
 
@@ -501,7 +592,7 @@ def test_lazy_loaders_carry_flight_tokens():
     generation + captured-context checks the Caixa/Agenda/Perf loaders
     already had — a stale response can no longer overwrite the current
     pane."""
-    src = APP_JS.read_text(encoding="utf-8")
+    src = WEBUI_JS
     # the three tokens exist
     for gen in ("st.txsGen", "st.provGen", "st.notasGen"):
         assert gen in src, gen
@@ -519,7 +610,7 @@ def test_valchart_range_declares_end():
     click handler and the mount-time default both call it): the leak
     class is dead by CONSTRUCTION — start/end are locals of the
     helper, and the handler reads them off the returned {start, end}."""
-    src = APP_JS.read_text(encoding="utf-8")
+    src = WEBUI_JS
     i = src.index("function _valRangeSlice(full, range) {")
     j = src.index("return { start: start, end: end };")
     block = src[i:j + 40]   # the whole helper, through its return
@@ -535,7 +626,7 @@ def test_settings_save_preserves_inflight_edits():
     """[v2.0.11] openai 1.8: a control edited WHILE a save is in flight
     keeps its dirty flag — the success path clears only the keys that
     still hold the SUBMITTED value."""
-    src = APP_JS.read_text(encoding="utf-8")
+    src = WEBUI_JS
     assert "if (state.values[k] !== patch[k]) newer[k] = state.values[k];" in src
     assert "if (state.values[k] === patch[k]) delete state.dirty[k];" in src
     assert "Object.assign({}, res.j.values, newer)" in src
@@ -545,7 +636,7 @@ def test_price_autofetch_guards_stale_responses():
     """[v2.0.11] openai 1.4: the autofetch sequence invalidates on every
     call (even the early returns), the response re-checks the captured
     (ticker, date), and the auto-fill only writes over an EMPTY field."""
-    src = APP_JS.read_text(encoding="utf-8")
+    src = WEBUI_JS
     # the seq bumps BEFORE the early returns
     assert "var seq = ++_priceFetchSeq;         // invalidate the in-flight one" in src
     # the response re-checks the captured context
@@ -560,7 +651,7 @@ def test_price_autofetch_guards_stale_responses():
 def test_force_sync_asks_before_the_full_redownload():
     """[v2.0.11] mistral #4: the FORCE twin confirms before re-syncing
     every source (the normal "Sincronizar tudo" stays unasked)."""
-    src = APP_JS.read_text(encoding="utf-8")
+    src = WEBUI_JS
     assert "if (forcedAll && !window.confirm(" in src
     assert "Forçar sincronização: baixar TODAS as fontes agora" in src
 
@@ -569,7 +660,7 @@ def test_recurrence_edit_button_and_modal_wiring():
     """[v2.0.11] mistral O2: the ✏️ button opens the SAME modal
     pre-filled (editRecurrence) and the save branches PUT /recurrences
     when editing — the hint's "edite na aba 📅 Agenda" is honest."""
-    src = APP_JS.read_text(encoding="utf-8")
+    src = WEBUI_JS
     assert "function editRecurrence(id) {" in src
     assert "'/recurrences/' + encodeURIComponent(st.editRec.id)" in src
     assert "data-re=\"" in src
@@ -583,7 +674,7 @@ def test_proventos_periodo_header_aligns():
     """[v2.0.11] the user's report: the Por ativo table's Período header
     was left-aligned over right-aligned (last-child) data — the th-num
     rides the header now."""
-    src = APP_JS.read_text(encoding="utf-8")
+    src = WEBUI_JS
     assert "'<th class=\"th-num\">Período</th></tr></thead><tbody>'" in src
 
 
@@ -591,7 +682,7 @@ def test_agenda_tipo_badges_ride_the_palette():
     """[v2.0.11] the user's ask: the Agenda's ticker + Tipo columns wear
     the schemes — tkPillHtml on the ticker, the provTypeBadge pastel on
     the Tipo (the palette rides the payload)."""
-    src = APP_JS.read_text(encoding="utf-8")
+    src = WEBUI_JS
     assert "function provTypeBadge(j, typeKey, typeLabel)" in src
     assert "provTypeBadge(j, r.type_key, r.type)" in src
     assert "tkPillHtml(r.ticker)" in src
@@ -605,7 +696,7 @@ def test_perf_chart_total_line_is_a_bright_blue():
     have in the legends (aportes aplicados)" — the pin now guards the
     NEW contract: the Ações line is gone, Patrimônio is GREEN, IBOV
     wears the blue, and no legend carries the aportes suffix."""
-    src = APP_JS.read_text(encoding="utf-8")
+    src = WEBUI_JS
     assert "'Ações (preço)'" not in src
     assert "(aportes aplicados)'" not in src
     assert "mk('Patrimônio total (com caixa)', j.curve.total, '#16a34a')" in src
@@ -626,7 +717,7 @@ def test_v213_client_fixes_present():
     dead code in the real flow (loadAlloc's own loading swap detached
     the canvases before renderAlloc ran) — its replacement is the
     v2.0.14 loader guard (see test_v214_client_fixes_present)."""
-    src = (REPO / "webui" / "static" / "js" / "app.js").read_text(encoding="utf-8")
+    src = WEBUI_JS
     # (1) the input handlers abort before the empty-query check — one
     # per picker (bt/cmp/scr)
     n_abort_on_input = src.count(
@@ -662,7 +753,7 @@ def test_v214_client_fixes_present():
     (the user's ask — the account-scoped actions live ONLY in the view
     bar); (6) the compact Red Flags pointer on the financeiro Visão
     Geral links the new subtab."""
-    src = (REPO / "webui" / "static" / "js" / "app.js").read_text(encoding="utf-8")
+    src = WEBUI_JS
     # (1) the loader guards — destroyChartsIn BEFORE each loading swap
     assert ("function loadAlloc() {\n"
             "    var box = $('cart-alloc');\n"
@@ -740,8 +831,7 @@ def test_v2015_client_fixes_present():
     override of the td:last-child nowrap rule (THE root cause of the
     single-line/right-aligned detail column); (5) the detail columns
     carry their tooltips (the old branch dropped them on ci > 0)."""
-    src = (REPO / "webui" / "static" / "js" / "app.js").read_text(
-        encoding="utf-8")
+    src = WEBUI_JS
     css = (REPO / "webui" / "static" / "css" / "app.css").read_text(
         encoding="utf-8")
     # (1) the valuation loader's panel-ID normalization
@@ -775,8 +865,7 @@ def test_v2016_client_fixes_present():
     so the link did a FULL page reload on every click); (2) the
     asset cache-bust pin (rides the CURRENT version — ?v=126 since
     v2.1.1)."""
-    src = (REPO / "webui" / "static" / "js" / "app.js").read_text(
-        encoding="utf-8")
+    src = WEBUI_JS
     base = (REPO / "webui" / "templates" / "base.html").read_text(
         encoding="utf-8")
     # (1) the link rides the interceptor's own selector
@@ -789,7 +878,7 @@ def test_v2016_client_fixes_present():
     assert "/financeiro/red-flags" in tpl   # the href stays a deep link
     # (2) the current asset-version pins ([v2.2.1.5] — js v=166;
     # css v=169)
-    assert "app.js?v=186" in base and "app.css?v=185" in base
+    assert "00-bootstrap.js?v=187" in base and "app.css?v=185" in base
 
 def test_v2020_client_contracts_present():
     """[v2.0.20] The round's client contracts: (1) the ⭐ table's
@@ -798,8 +887,7 @@ def test_v2020_client_contracts_present():
     Negócios); (3) the ranking ratio floor (--home-rank-h); (4) the
     IR signed cells + the class_years block; (5) the DY chip's font
     reads the band color; (6) the 💾 download glyph."""
-    src = (REPO / "webui" / "static" / "js" / "app.js").read_text(
-        encoding="utf-8")
+    src = WEBUI_JS
     css = (REPO / "webui" / "static" / "css" / "app.css").read_text(
         encoding="utf-8")
     company = (REPO / "webui" / "templates" / "pages" / "company.html"
@@ -834,8 +922,7 @@ def test_v210_client_contracts_present():
     ⚠️ Avisos section + the size selects); (3) the settings page's
     layout-type textarea; (4) the scoped 🔍 preview; (5) the IR carry
     strip; (6) the mensal 12-month charts."""
-    src = (REPO / "webui" / "static" / "js" / "app.js").read_text(
-        encoding="utf-8")
+    src = WEBUI_JS
     css = (REPO / "webui" / "static" / "css" / "app.css").read_text(
         encoding="utf-8")
     # (1) THE GRID — one renderer, the packer, the live reflow, the save
@@ -894,8 +981,7 @@ def test_v211_client_contracts_present():
     side-by-side pair + the history chart + the null yields); (7) the
     notes OUT of the grid; (8) the carry strip's muted zeros; (9) the
     responsive container queries."""
-    src = (REPO / "webui" / "static" / "js" / "app.js").read_text(
-        encoding="utf-8")
+    src = WEBUI_JS
     css = (REPO / "webui" / "static" / "css" / "app.css").read_text(
         encoding="utf-8")
     # (1) the height buckets
@@ -966,8 +1052,7 @@ def test_v212_client_contracts_present():
     1.2/1.5 — the width select initializes a fresh grid, the packer
     clones its input; (5) mistral L-O5 — the grid drag's own commit
     PUTs the legacy seed slices."""
-    src = (REPO / "webui" / "static" / "js" / "app.js").read_text(
-        encoding="utf-8")
+    src = WEBUI_JS
     css = (REPO / "webui" / "static" / "css" / "app.css").read_text(
         encoding="utf-8")
     # (1) the trio — [v2.1.4] the third chart follows the YEAR selector
@@ -1019,8 +1104,7 @@ def test_v218_client_contracts_present():
     checkbox on both repeat blocks; (5) the IR stale-response guard;
     (6) the WACC what-if's tax pre-fill; (7) the retired alert widgets'
     cleanup (no pay button, the stale-id prune in the ⚙️ box)."""
-    src = (REPO / "webui" / "static" / "js" / "app.js").read_text(
-        encoding="utf-8")
+    src = WEBUI_JS
     css = (REPO / "webui" / "static" / "css" / "app.css").read_text(
         encoding="utf-8")
     carteira = (REPO / "webui" / "templates" / "pages"
@@ -1105,7 +1189,7 @@ def test_nav_lock_aborts_in_flight_navigation():
     """The beforeRequest handler owns LAST-CLICK-WINS: a new navigation
     on either surface (#content or #tab-content) aborts the previous
     flight before it can land a stale swap + url push."""
-    js = APP_JS.read_text(encoding="utf-8")
+    js = WEBUI_JS
     assert "htmx:beforeRequest" in js
     # the guard scopes BOTH navigation surfaces (the htmx link + the
     # deep-nav htmx.ajax fetches ride the same lock)
@@ -1126,7 +1210,7 @@ def test_no_hover_prefetch_ships():
     from app.js, and NO template ships a data-lazy attribute (the
     storm's trigger). The doc comments may cite the name — no rendered
     attribute does."""
-    js = APP_JS.read_text(encoding="utf-8")
+    js = WEBUI_JS
     assert "function prefetchSubtab" not in js
     assert "addEventListener('mouseover', prefetchSubtab)" not in js
     assert "addEventListener('focusin', prefetchSubtab)" not in js
@@ -1153,7 +1237,7 @@ def test_pane_loading_include_everywhere():
         assert 'class="loading"' not in src, f"{rel} kept a bare placeholder"
         assert 'include "partials/_pane_loading.html"' in src, rel
     # the app.js half: the 1s ticker + the spin keyframes in css
-    js = APP_JS.read_text(encoding="utf-8")
+    js = WEBUI_JS
     assert "function paneTickerTick" in js
     assert "function initPaneTicker" in js
     assert "setInterval(paneTickerTick, 1000)" in js
@@ -1229,7 +1313,7 @@ def test_macro_kpi_grid_half_a_ticker_card():
     # the fixed 300px ticker floor RETIRED (the 3-unit span owns it)
     assert ".home-tk-card { height: 300px; }" not in css
     # the JS side: syncHomeGrids derives 2K columns from the 300px floor
-    js = APP_JS.read_text(encoding="utf-8")
+    js = WEBUI_JS
     assert "function syncHomeGrids" in js
     assert "--home-cols" in js
     assert "ResizeObserver" in js
@@ -1251,7 +1335,7 @@ def test_manage_modal_drag_and_drop():
     data-hm-list key + per-row data-hm-key, and the delegated
     dragstart/dragover/drop/dragend pair commits through the same
     saveLayout() flow as the ▲▼ arrows."""
-    js = APP_JS.read_text(encoding="utf-8")
+    js = WEBUI_JS
     assert "function dragHandle()" in js
     assert 'draggable="true"' in js
     assert 'data-hm-list="macro"' in js
@@ -1317,7 +1401,7 @@ def test_tablist_keyboard_and_sync(client):
     """The JS half: the roving ←/→/Home/End listener, the subtab-nav
     boot pass, and the aria-selected sync riding every ACTIVE toggle
     (syncMainTabs, syncCompanyTabs, _syncSubActive, applyMercadoState)."""
-    js = APP_JS.read_text(encoding="utf-8")
+    js = WEBUI_JS
     assert "function initTabLists" in js
     assert "'ArrowLeft'" in js and "'ArrowRight'" in js
     assert "'Home'" in js and "'End'" in js
@@ -1340,7 +1424,7 @@ def test_static_version_bumped():
     # [v2.2.1.13] js v=177 / css v=176 (the SIGNED-BASIS + HONEST
     # WIDGETS + COPY-BUTTON round)
     assert "app.css?v=185" in base
-    assert "app.js?v=186" in base
+    assert "00-bootstrap.js?v=187" in base
     assert "?v=102" not in base
 
 
@@ -1885,7 +1969,7 @@ def test_v220_the_renderer_tooltip_keeps_alignment():
     requires the cell's own lines/analysis shape, and the plain
     tooltip branch renders the alignment class + the title on ANY
     column."""
-    js = APP_JS.read_text(encoding="utf-8")
+    js = WEBUI_JS
     assert "cell.lines || cell.analysis" in js
     # the Array.isArray guards (F2-B/F2-C client halves)
     assert "Array.isArray(cell.lines)" in js
@@ -1899,7 +1983,7 @@ def test_v220_the_fees_subtab_surface():
     """The 💸 Taxas subtab: the pill, the pane, the loader/renderer
     pair (contract-first — valKpisHtml + valSectionsHtml + the empty
     envelopes), the URL slug and the lazy join."""
-    js = APP_JS.read_text(encoding="utf-8")
+    js = WEBUI_JS
     assert "'evolucao-taxas': 'perf'" in js
     assert "pill('taxas', '💸 Taxas'" in js
     assert 'id="cart-perf-taxas"' in js
@@ -1912,7 +1996,7 @@ def test_v220_the_fees_subtab_surface():
 def test_v220_the_user_level_caixa_surface():
     """The user-level 💰 Caixa: the tab, the pane, the target-box
     parameterization and the per-account Conta column."""
-    js = APP_JS.read_text(encoding="utf-8")
+    js = WEBUI_JS
     assert "{ key: 'caixa', label: '💰 Caixa'" in js
     assert 'id="cart-user-caixa"' in js
     assert "loadCaixa('cart-user-caixa')" in js
@@ -1926,7 +2010,7 @@ def test_v220_the_darf_two_step_confirm():
     names the codes + values + vencimento; unmarking stays one click
     (the toggle is its own undo, the mis-click risk is the false
     PAID)."""
-    js = APP_JS.read_text(encoding="utf-8")
+    js = WEBUI_JS
     assert 'data-ir-sum=' in js
     assert "window.confirm(" in js
     assert "Marcar este mês como PAGO no registro do app?" in js
@@ -1936,7 +2020,7 @@ def test_v220_the_company_live_quote():
     """The company page's header quote polls the live overlay every
     60s (the same /price read the tx form uses) — the 🟢 "Agora" label
     only while the quote row says live, the synced close otherwise."""
-    js = APP_JS.read_text(encoding="utf-8")
+    js = WEBUI_JS
     assert "function armCompanyLiveQuote(ticker)" in js
     assert "armCompanyLiveQuote(ticker);" in js
     assert "Último Fechamento" in js
@@ -1947,7 +2031,7 @@ def test_v220_the_yellow_zero_crossing_client_half():
     """The signLine segment callback reads BOTH endpoints — the
     crossing segment paints the signCross amber (the fluxo por
     investidor ask)."""
-    js = APP_JS.read_text(encoding="utf-8")
+    js = WEBUI_JS
     assert "_sc = d.signCross || '#eab308'" in js
     assert "ctx.p0.parsed" in js
 
@@ -1971,7 +2055,7 @@ def test_v220_the_cache_bust_bump():
     base = _BASE
     # [v2.2.1.3] css rides v=167
     assert 'app.css?v=185' in base
-    assert 'app.js?v=186' in base
+    assert '00-bootstrap.js?v=187' in base
 
 
 
@@ -2015,8 +2099,7 @@ class TestSidePanelShell:
         assert 'id="syslog-toggle"' not in base
 
     def test_the_panel_owns_its_boot_in_the_js(self):
-        with open("webui/static/js/app.js", encoding="utf-8") as _fh:
-            js = _fh.read()
+        js = WEBUI_JS
         assert "function initSidePanel()" in js
         assert "initSidePanel();" in js
         # the syslog feed degrades to poll (its activation hooks)
@@ -2073,8 +2156,7 @@ class TestPanelShellPins:
             css = _fh.read()
         # the v2.2.0.3 hide rule is GONE
         assert "#sp-manage-body .hm-toolbar { display: none; }" not in css
-        with open("webui/static/js/app.js", encoding="utf-8") as _fh:
-            js = _fh.read()
+        js = WEBUI_JS
         # the four data-hm-tool actions still render (the shared body)
         assert 'data-hm-tool="reset"' in js
         assert 'data-hm-tool="undo"' in js
@@ -2102,8 +2184,7 @@ class TestPanelShellPins:
         assert 'data-sync-view="diag"' in base
         assert 'id="sp-preflight-holder"' in base
         assert 'data-preflight-root' in base
-        with open("webui/static/js/app.js", encoding="utf-8") as _fh:
-            js = _fh.read()
+        js = WEBUI_JS
         assert "loadPreflight" in js
         assert "/api/webui/preflight/panel" in js
         # the sync page's own host is root-scoped too
@@ -2112,21 +2193,18 @@ class TestPanelShellPins:
         assert 'id="preflight-panel" data-preflight-root' in sync
 
     def test_the_rerun_is_root_scoped(self):
-        with open("webui/static/js/app.js", encoding="utf-8") as _fh:
-            js = _fh.read()
+        js = WEBUI_JS
         assert "rerun.closest('[data-preflight-root]')" in js
 
     def test_openai_f1_one_manager_one_boot(self):
-        with open("webui/static/js/app.js", encoding="utf-8") as _fh:
-            js = _fh.read()
+        js = WEBUI_JS
         assert "if (initHomeManage._booted) {" in js
         assert "initHomeManage._panelRender" in js
         # the old bypass guard is gone
         assert "initHomeManage._booted && !fromPanel" not in js
 
     def test_openai_f2_no_duplicate_ids_in_the_dual_body(self):
-        with open("webui/static/js/app.js", encoding="utf-8") as _fh:
-            js = _fh.read()
+        js = WEBUI_JS
         assert 'id="hm-kpi-input"' not in js
         assert 'id="hm-kpi-add"' not in js
         assert 'id="hm-watch-input"' not in js
@@ -2138,8 +2216,7 @@ class TestPanelShellPins:
         assert "_addBody.querySelector('.hm-watch-input')" in js
 
     def test_openai_f5_the_closed_panel_is_inert(self):
-        with open("webui/static/js/app.js", encoding="utf-8") as _fh:
-            js = _fh.read()
+        js = WEBUI_JS
         assert "setPanelInert" in js
         assert "panel.inert = true" in js
         assert "panel.inert = false" in js
@@ -2150,49 +2227,42 @@ class TestPanelShellPins:
         assert "closeBtn.focus()" in js
 
     def test_mistral_f4_the_esc_modal_guard(self):
-        with open("webui/static/js/app.js", encoding="utf-8") as _fh:
-            js = _fh.read()
+        js = WEBUI_JS
         assert "document.querySelector('dialog[open]')" in js
 
     def test_mistral_f3_the_sync_hint_excludes_the_note_row(self):
-        with open("webui/static/js/app.js", encoding="utf-8") as _fh:
-            js = _fh.read()
+        js = WEBUI_JS
         assert "'.sync-table tbody tr[data-source]:not(.sync-row-note)')" in js
 
     def test_openai_f6_the_settings_stale_sync(self):
-        with open("webui/static/js/app.js", encoding="utf-8") as _fh:
-            js = _fh.read()
+        js = WEBUI_JS
         assert "window.__settingsRev" in js
         assert "webui:settings-saved" in js
         assert "bootGlobalSection._refresh" in js
         assert "bootGlobalSection._rev !== (window.__settingsRev || 0)" in js
 
     def test_mistral_f2_the_panel_save_applies_the_shell_keys(self):
-        with open("webui/static/js/app.js", encoding="utf-8") as _fh:
-            js = _fh.read()
+        js = WEBUI_JS
         # the panel's savePatch carries the applied-reload block (the
         # page's own v2.0.9 block — searched INSIDE bootGlobalSection's
         # neighborhood: the panel's copy sits before the page's)
         assert "bootGlobalSection._rev = window.__settingsRev;" in js
 
     def test_openai_f7_the_lazy_boots_retry(self):
-        with open("webui/static/js/app.js", encoding="utf-8") as _fh:
-            js = _fh.read()
+        js = WEBUI_JS
         assert 'data-sp-retry="sync"' in js
         assert 'data-sp-retry="diag"' in js
         assert 'data-sp-retry="global"' in js
         assert 'data-hm-retry-panel' in js
 
     def test_openai_f10_the_sse_fallback_keeps_polling(self):
-        with open("webui/static/js/app.js", encoding="utf-8") as _fh:
-            js = _fh.read()
+        js = WEBUI_JS
         assert "typeof EventSource === 'undefined'" in js
         # the fallback STARTS the poll instead of returning
         assert "es = null;\n      startPolling();" in js
 
     def test_u6_the_default_range_bakes_at_mount(self):
-        with open("webui/static/js/app.js", encoding="utf-8") as _fh:
-            js = _fh.read()
+        js = WEBUI_JS
         assert "_valRangeSlice" in js
         assert "data-range-default" in js
         # the stale-DB tail fallback (never a lone bar)
@@ -2321,8 +2391,7 @@ class TestV2206StaticPins:
     theirs (source-text contracts — the regressions they prevent are
     the exact ones the rounds fixed)."""
 
-    JS = (Path(__file__).resolve().parents[2] / "webui" / "static" /
-          "js" / "app.js").read_text(encoding="utf-8")
+    JS = WEBUI_JS
     CSS = (Path(__file__).resolve().parents[2] / "webui" / "static" /
            "css" / "app.css").read_text(encoding="utf-8")
     BASE = (Path(__file__).resolve().parents[2] / "webui" / "templates" /
@@ -2488,8 +2557,7 @@ class TestV2206StaticPins:
 # ── the v2.2.0.7 UI pins ───────────────────────────────────────────────────
 
 class TestV2207UiPins:
-    JS = (REPO / "webui" / "static" / "js" / "app.js"
-          ).read_text(encoding="utf-8")
+    JS = WEBUI_JS
     CSS = (REPO / "webui" / "static" / "css" / "app.css"
           ).read_text(encoding="utf-8")
     BASE = (REPO / "webui" / "templates" / "base.html"
@@ -2603,8 +2671,7 @@ class TestV2207UiPins:
 # ── the PageGrids core: column math + the one-line label ────────────────
 
 class TestV2208GridCore:
-    JS = (REPO / "webui" / "static" / "js" / "app.js"
-          ).read_text(encoding="utf-8")
+    JS = WEBUI_JS
     CSS = (REPO / "webui" / "static" / "css" / "app.css"
            ).read_text(encoding="utf-8")
     BASE = (REPO / "webui" / "templates" / "base.html"
@@ -2708,8 +2775,7 @@ class TestV2208GridCore:
 # ── the panel: per-page sections + the Movimentação form ────────────────
 
 class TestV2208PanelSections:
-    JS = (REPO / "webui" / "static" / "js" / "app.js"
-          ).read_text(encoding="utf-8")
+    JS = WEBUI_JS
     BASE = (REPO / "webui" / "templates" / "base.html"
             ).read_text(encoding="utf-8")
     CARTEIRA = (REPO / "webui" / "templates" / "pages" / "carteira.html"
@@ -2756,8 +2822,7 @@ class TestV2208PanelSections:
 # ── the carteira KPIs: the Lucro coloring + the stable wall ids ─────────
 
 class TestV2208CarteiraKpis:
-    JS = (REPO / "webui" / "static" / "js" / "app.js"
-          ).read_text(encoding="utf-8")
+    JS = WEBUI_JS
 
     def test_the_lucro_kpi_coloring_client(self):
         """The user's ask on BOTH pages: Lucro não realizado/Lucro
@@ -2807,8 +2872,7 @@ class TestV2208CarteiraKpis:
 # ── G2/G3/G4: the PageGrids race fixes ──────────────────────────────────
 
 class TestV2209GridRaceFixes:
-    JS = (REPO / "webui" / "static" / "js" / "app.js"
-          ).read_text(encoding="utf-8")
+    JS = WEBUI_JS
 
     def test_setentries_carries_the_dirty_set(self):
         """G2 — the pre-load branch records WHICH cards the caller
@@ -2946,8 +3010,7 @@ class TestV2209GridRaceFixes:
 # ── setSection: the fellBack guard + the refresh hooks ──────────────────
 
 class TestV2209SetSection:
-    JS = (REPO / "webui" / "static" / "js" / "app.js"
-          ).read_text(encoding="utf-8")
+    JS = WEBUI_JS
 
     def test_the_page_scoped_fallback_never_persists(self):
         """A saved 🔧 landing on the Carteira falls back to 🔄 — the
@@ -3005,8 +3068,7 @@ class TestV2209SetSection:
 # ── [v2.2.0.12] the alerts/sim panel sections + the badge door ────────────
 
 class TestV22012PanelSections:
-    JS = (REPO / "webui" / "static" / "js" / "app.js"
-          ).read_text(encoding="utf-8")
+    JS = WEBUI_JS
     BASE = (REPO / "webui" / "templates" / "base.html").read_text(
         encoding="utf-8")
     CSS = (REPO / "webui" / "static" / "css" / "app.css"
@@ -3149,8 +3211,7 @@ class TestV22012PanelSections:
 # ── the sidebar scoping twins + the retired 🔧 header ────────────────────
 
 class TestV2209SidebarScoping:
-    JS = (REPO / "webui" / "static" / "js" / "app.js"
-          ).read_text(encoding="utf-8")
+    JS = WEBUI_JS
     BASE = (REPO / "webui" / "templates" / "base.html"
             ).read_text(encoding="utf-8")
     DASH = (REPO / "webui" / "templates" / "pages" / "dashboard.html"
@@ -3192,8 +3253,7 @@ class TestV2209SidebarScoping:
 # ── the carteira: the tx panel section + the KPI row retirement ──────────
 
 class TestV2209CarteiraTxPanel:
-    JS = (REPO / "webui" / "static" / "js" / "app.js"
-          ).read_text(encoding="utf-8")
+    JS = WEBUI_JS
     BASE = (REPO / "webui" / "templates" / "base.html"
             ).read_text(encoding="utf-8")
     CARTEIRA = (REPO / "webui" / "templates" / "pages" / "carteira.html"
@@ -3323,8 +3383,7 @@ class TestV22010UserRoundPins:
     ticker-listing/busca pins live in test_ticker.py; the macro
     20y/CDI-daily/focus pins live in test_macro.py)."""
 
-    JS = (REPO / "webui" / "static" / "js" / "app.js"
-          ).read_text(encoding="utf-8")
+    JS = WEBUI_JS
     CSS = (REPO / "webui" / "static" / "css" / "app.css"
            ).read_text(encoding="utf-8")
     BASE = (REPO / "webui" / "templates" / "base.html"
@@ -3429,8 +3488,7 @@ class TestV22010UserRoundPins:
 # ── [v2.2.0.13] the user round + the review fences ────────────────────────
 
 class TestV22013UserRound:
-    JS = (REPO / "webui" / "static" / "js" / "app.js"
-          ).read_text(encoding="utf-8")
+    JS = WEBUI_JS
     CSS = (REPO / "webui" / "static" / "css" / "app.css"
            ).read_text(encoding="utf-8")
     BASE = (REPO / "webui" / "templates" / "base.html"
@@ -3579,8 +3637,7 @@ class TestTheV2215Round:
     audit pair, and the sim cadence's single-timer arbitration)."""
 
     def setup_method(self):
-        self.JS = (REPO / "webui" / "static" / "js" / "app.js").read_text(
-            encoding="utf-8")
+        self.JS = WEBUI_JS
         self.CSS = (REPO / "webui" / "static" / "css" / "app.css").read_text(
             encoding="utf-8")
         self.FIN = (REPO / "webui" / "templates" / "partials" /
@@ -3748,8 +3805,7 @@ class TestTheV2216Round:
     (the exact strings the round shipped)."""
 
     def setup_method(self):
-        self.JS = (REPO / "webui" / "static" / "js" / "app.js").read_text(
-            encoding="utf-8")
+        self.JS = WEBUI_JS
         self.CSS = (REPO / "webui" / "static" / "css" / "app.css").read_text(
             encoding="utf-8")
         self.BASE = (REPO / "webui" / "templates" /
@@ -3911,8 +3967,7 @@ class TestTheV2218Round:
     """[v2.2.1.8] THE ALERTS UNIFICATION + THE MARKET TAB ROUND."""
 
     def setup_method(self):
-        self.JS = (REPO / "webui" / "static" / "js" / "app.js").read_text(
-            encoding="utf-8")
+        self.JS = WEBUI_JS
         self.CSS = (REPO / "webui" / "static" / "css" / "app.css").read_text(
             encoding="utf-8")
         self.BASE = (REPO / "webui" / "templates" /
@@ -3970,23 +4025,22 @@ class TestTheV2218Round:
 class TestTheV2218DocsRound:
     """[v2.2.1.8] THE DOCS ROUND — the review-prompt page + the ROADMAP
     redo (the user's asks: the prompt page for other LLMs, and every
-    roadmap item with Where/What changes/Result + blank lines)."""
+    roadmap item with Where/What changes/Result + blank lines).
 
-    def test_the_review_prompts_page_exists(self):
-        """The page the user asked for: a ready-to-paste prompt for
-        reviewing v2.2.1.6 + v2.2.1.7 (the two commits of the round),
-        the reusable template, and the pipeline/perf variant."""
+    [v2.2.2.2] the REVIEW_PROMPTS.md pins retired: the file was removed
+    by the v2.2.2.1 round (its content folded into the rounds' own
+    commit messages) but these pins survived the deletion and failed
+    collection-side on every run since — a stale-test fix, not a
+    behavior change."""
+
+    def test_the_review_prompts_page_is_retired_cleanly(self):
+        """The file is GONE and nothing references it (docs or code) —
+        the honest post-deletion state."""
         p = (REPO / "docs" / "webui" / "REVIEW_PROMPTS.md")
-        assert p.exists()
-        src = p.read_text(encoding="utf-8")
-        assert "f65a50d5" in src and "fe8827d0" in src
-        assert "v2.2.1.6" in src and "v2.2.1.7" in src
-        # the output contract the reviewers answer
-        assert "BLOCKER/HIGH/MED/LOW/NIT" in src
-        assert "safe to keep running in production" in src
-        # the reusable template + the pipeline variant
-        assert "COMMIT-SHA" in src
-        assert "180 seconds" in src
+        assert not p.exists()
+        for doc in (REPO / "docs" / "webui").glob("*.md"):
+            assert "REVIEW_PROMPTS.md" not in doc.read_text(
+                encoding="utf-8"), doc.name
 
     def test_the_roadmap_every_item_carries_the_triad(self):
         """The redo's contract: every open item answers Where · What
@@ -4026,8 +4080,7 @@ class TestTheV22110Round:
     THE TERM CHARTS' CLIENT HALF — the round's source pins."""
 
     def setup_method(self):
-        self.JS = (REPO / "webui" / "static" / "js" / "app.js").read_text(
-            encoding="utf-8")
+        self.JS = WEBUI_JS
         self.CSS = (REPO / "webui" / "static" / "css" / "app.css").read_text(
             encoding="utf-8")
         self.FINPY = (REPO / "webui" / "services" /
@@ -4145,8 +4198,7 @@ class TestTheV22111Round:
     pins."""
 
     def setup_method(self):
-        self.JS = (REPO / "webui" / "static" / "js" / "app.js").read_text(
-            encoding="utf-8")
+        self.JS = WEBUI_JS
         self.BASE = (REPO / "webui" / "templates" /
                      "base.html").read_text(encoding="utf-8")
 
@@ -4179,7 +4231,7 @@ class TestTheV22111Round:
         """The user's ask — the ⚠️ Alertas de preço tab rides every
         page's ⚙️ sidebar: the base template carries NO carteira gate
         on it and the JS version bumped (the module's own cache-bust)."""
-        assert 'app.js?v=186' in self.BASE
+        assert '00-bootstrap.js?v=187' in self.BASE
         # the trio's top-level home + the panel bridge
         assert "function _alertsById(id) {" in self.JS
         assert "window.__cartAlertsRender = renderAlertsSection;" \
@@ -4201,8 +4253,7 @@ class TestTheV22112Round:
 
     @classmethod
     def setup_class(cls):
-        cls.JS = (REPO / "webui" / "static" / "js" / "app.js"
-                  ).read_text(encoding="utf-8")
+        cls.JS = WEBUI_JS
         cls.BASE = (REPO / "webui" / "templates" / "base.html"
                     ).read_text(encoding="utf-8")
         cls.CSS = (REPO / "webui" / "static" / "css" / "app.css"
@@ -4337,7 +4388,7 @@ class TestTheV22112Round:
         assert "window.__cartRefreshState = null;" in self.JS
 
     def test_the_versions_bumped(self):
-        assert "app.js?v=186" in self.BASE
+        assert "00-bootstrap.js?v=187" in self.BASE
         assert "app.css?v=185" in self.BASE
 
     def test_the_boot_normalizes_the_persisted_scope_first(self):
@@ -4396,8 +4447,7 @@ class TestTheV22112Round:
 
 class TestTheV22115Round:
     def setup_method(self):
-        self.JS = (REPO / "webui" / "static" / "js" / "app.js").read_text(
-            encoding="utf-8")
+        self.JS = WEBUI_JS
         self.CSS = (REPO / "webui" / "static" / "css" / "app.css").read_text(
             encoding="utf-8")
         self.BASE = (REPO / "webui" / "templates" / "base.html").read_text(
@@ -4534,8 +4584,7 @@ class TestTheV22116Round:
     layout cleaner) and the query-engine round's universe contracts."""
 
     def setup_method(self):
-        self.JS = (REPO / "webui" / "static" / "js" / "app.js").read_text(
-            encoding="utf-8")
+        self.JS = WEBUI_JS
         self.CSS = (REPO / "webui" / "static" / "css" / "app.css").read_text(
             encoding="utf-8")
         self.BASE = (REPO / "webui" / "templates" / "base.html").read_text(
@@ -4633,7 +4682,7 @@ class TestTheV22116Round:
         assert 'f"COALESCE({c}, char(1))" for c in grp_cols' not in self.TK
 
     def test_the_versions_bumped_216(self):
-        assert "app.js?v=186" in self.BASE
+        assert "00-bootstrap.js?v=187" in self.BASE
         assert "app.css?v=185" in self.BASE
 
 
@@ -4643,8 +4692,7 @@ class TestTheV2216UserUiRound:
     4-col stats grid (the eight reads); the icons on the trio."""
 
     def setup_method(self):
-        self.JS = (REPO / "webui" / "static" / "js" / "app.js").read_text(
-            encoding="utf-8")
+        self.JS = WEBUI_JS
         self.CSS = (REPO / "webui" / "static" / "css" / "app.css").read_text(
             encoding="utf-8")
 
@@ -4677,8 +4725,7 @@ class TestTheV2220Round:
     'Todas as contas' in the resumo's select at all)."""
 
     def setup_method(self):
-        self.JS = (REPO / "webui" / "static" / "js" / "app.js").read_text(
-            encoding="utf-8")
+        self.JS = WEBUI_JS
 
     # the extraction — brace-matched source of ONE top-level function
     def _fn(self, name):
@@ -4845,6 +4892,32 @@ class TestTheV2220Round:
         assert "u1" not in out["star"]          # no 👤 user scopes
         # zero ⭐ — the select hides entirely
         assert out["zero"] == ""
+
+    def test_the_heat_renders_years_even_with_an_empty_selector(self):
+        """[v2.2.2.2] openai's .1 review — the ZERO-STAR/NON-EMPTY-YEARS
+        case, pinned as a complete rendering path: the select HIDES at
+        zero ⭐ but the renderer PROCEEDS — the years table always
+        rides (the consolidated read answers; the selector never gates
+        it)."""
+        i = self.JS.index("function homeHeatRenderBody")
+        seg = self.JS[i:i + 2000]
+        # the selector is built FIRST…
+        assert "var h = _hsScopeSelect('home-heat-acc'" in seg
+        # …and the ONLY bail before the years table is the YEARS-payload
+        # guard (its own empty-state) — there is no early return keyed
+        # on the SELECTOR between the two (zero ⭐ → h === '', the
+        # table still renders)
+        sel_i = seg.index("var h = _hsScopeSelect")
+        years_i = seg.index("h += '<div class=")
+        between = seg[sel_i:years_i]
+        self_or_none = [ln for ln in between.splitlines()
+                        if ln.strip().startswith("if (") and
+                        "return" in ln]
+        assert not self_or_none, self_or_none
+        assert "if (!hm.years || !hm.years.length) {" in between
+        # the years path CONCATENATES onto h (selector or none) — the
+        # table always rides
+        assert "hm.years.forEach(function(y)" in seg
 
     def test_the_heat_widget_wires_the_star_only_select(self):
         """[v2.2.2.1] U-B — the WIRING pin: homeHeatRenderBody (and its

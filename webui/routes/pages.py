@@ -587,6 +587,10 @@ _CARTEIRA_VIEW_SLUGS: dict[str, str] = {
     "eventos": "events",
     "evolucao": "perf",
     "alocacao": "alloc",
+    # [v2.2.2.2] the 🕵️ Insiders view (the user's SHUL4 ask) — the
+    # carteira's own insider-cluster read (URL segment ↔ the JS
+    # CART_VIEW_IDS entry; the two maps never drift).
+    "insiders": "insiders",
     # [v2.1.15] the 📅 Diário deep link — a SUBTAB of Evolução
     # (evolucao/diario opens the perf view with st.perfTab armed).
     # [v2.1.15.4] the 🔴 LIVE family — the Diário subtab grew into

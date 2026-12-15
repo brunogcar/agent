@@ -336,18 +336,32 @@ def create_app() -> FastAPI:
     # (docs/webui/SPINOFF.md), this whole block DROPS — everything else
     # the WebUI needs from the agent world flows through webui/ports.py
     # (the seam) or the ported data_sources/skills trees.
-    try:
-        from core.gateway_backend.routes import tasks, chat, health, metrics, traces, reports, websocket
-        app.include_router(tasks.router, tags=["Tasks"])
-        app.include_router(chat.router, tags=["Chat"])
-        app.include_router(health.router, tags=["Health"])
-        app.include_router(metrics.router, tags=["Metrics"])
-        app.include_router(traces.router, tags=["Traces"])
-        app.include_router(reports.router, tags=["Reports"])
-        app.include_router(websocket.router, tags=["WebSocket"])
-        print("[webui] Gateway routes mounted (/chat, /task, /ws, /health)", file=sys.stderr)
-    except Exception as e:
-        print(f"[webui] Gateway routes NOT mounted: {e}", file=sys.stderr)
+    #
+    # [v2.2.2.2] THE --standalone SMOKE MODE (SPINOFF.md §6 Phase 1's
+    # bootstrap-trial proof, shipped early): WEBUI_STANDALONE=1 skips
+    # the mount the same way the cut drops it — proving IN THE AGENT
+    # REPO, on every run, that the cut line is clean (no other code
+    # path depends on the gateway being present). The launcher's
+    # --standalone flag sets the env; the default behavior is
+    # unchanged.
+    if os.environ.get("WEBUI_STANDALONE") == "1":
+        print("[webui] standalone smoke mode: gateway routes NOT "
+              "mounted (the §4.1 cut line, dropped exactly as the "
+              "spin-off drops it — SPINOFF.md §6 Phase 1)",
+              file=sys.stderr)
+    else:
+        try:
+            from core.gateway_backend.routes import tasks, chat, health, metrics, traces, reports, websocket
+            app.include_router(tasks.router, tags=["Tasks"])
+            app.include_router(chat.router, tags=["Chat"])
+            app.include_router(health.router, tags=["Health"])
+            app.include_router(metrics.router, tags=["Metrics"])
+            app.include_router(traces.router, tags=["Traces"])
+            app.include_router(reports.router, tags=["Reports"])
+            app.include_router(websocket.router, tags=["WebSocket"])
+            print("[webui] Gateway routes mounted (/chat, /task, /ws, /health)", file=sys.stderr)
+        except Exception as e:
+            print(f"[webui] Gateway routes NOT mounted: {e}", file=sys.stderr)
 
     # ── Root redirect to /webui ─────────────────────────────────────────────
     from fastapi.responses import RedirectResponse

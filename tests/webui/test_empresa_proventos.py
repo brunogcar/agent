@@ -21,7 +21,8 @@ import os
 import pytest
 import sqlite3
 
-from tests.webui.conftest import APP_JS, PETR, _bridge, _seed_b3_events, fake_ddm
+from tests.webui.conftest import PETR, _bridge, _seed_b3_events, fake_ddm
+from tests.webui.js_bundle import WEBUI_JS
 
 
 def _ev_key(ticker: str) -> tuple[str, str]:
@@ -202,7 +203,7 @@ def test_proventos_six_decimals():
     assert _fmt_rate(0.994671) == "R$ 0,994671"
     assert format_brl(1.13) == "R$ 1,130000"
     assert format_brl(0.994671) == "R$ 0,994671"
-    js = APP_JS.read_text(encoding="utf-8")
+    js = WEBUI_JS
     assert "minimumFractionDigits: 6, maximumFractionDigits: 6" in js
 
 
@@ -233,7 +234,7 @@ def test_proventos_payload_carries_colors():
     assert ps._tipo_chip(None) is None
     # the client renders the payload-driven shapes
     from tests.webui.conftest import REPO
-    js = APP_JS.read_text(encoding="utf-8")
+    js = WEBUI_JS
     assert "cell.dpa" in js and "cell.prov" in js
     assert "provRateCell" in js and "ev-badge" in js
     # [v1.28.10] the generic table chip cell + the Yield Ex chip

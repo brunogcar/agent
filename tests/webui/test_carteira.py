@@ -2289,6 +2289,9 @@ class TestCarteiraViewUrls:
     _SLUGS = {"posicoes": "positions", "transacoes": "txs", "caixa": "caixa",
               "proventos": "proventos", "agenda": "agenda",
               "eventos": "events", "evolucao": "perf", "alocacao": "alloc",
+              # [v2.2.2.2] the 🕵️ Insiders view's own URL segment (the
+              # carteira tab's own insider-cluster read).
+              "insiders": "insiders",
               # [v2.1.15] the 📅 Diário deep link — a SUBTAB of Evolução
               # (the view rides the segment; the subtab arms st.perfTab).
               # [v2.1.15.4] the 🔴 LIVE family — the Diário subtab grew
@@ -2336,7 +2339,7 @@ class TestCarteiraViewUrls:
         data-goto=account:{id} + data-view={slug} — readLevel()/readView()
         consume the pair on boot."""
         for slug in ("transacoes", "caixa", "proventos", "agenda",
-                     "eventos", "evolucao", "alocacao"):
+                     "eventos", "evolucao", "alocacao", "insiders"):
             r = client.get(f"/webui/carteira/conta/acc1/{slug}")
             assert r.status_code == 200, slug
             body = r.text
@@ -3834,3 +3837,73 @@ class TestV2218UnionIsolation:
         # the failing scope owns its own error item (ok:false), never
         # a silent healthy answer
         assert out[f"account:{a_b}"]["ok"] is False
+
+
+# ═══ [v2.2.2.2] THE 🕵️ INSIDERS VIEW (the user's SHUL4 ask) ═════════════
+class TestV2222InsidersView:
+    """The carteira's own insider read: the pill + the pane + the lazy
+    loader wire the view; the renderer rides the chronological table
+    (both sides, the ticker pill, the per-row insiders link)."""
+
+    def test_the_view_wiring(self):
+        from tests.webui.js_bundle import WEBUI_JS
+        # the pill (the viewbar) + the pane + the lazy loader
+        assert 'data-view="insiders"' in WEBUI_JS
+        assert '🕵️ Insiders</button>' in WEBUI_JS
+        assert 'id="cart-insiders"' in WEBUI_JS
+        assert "if (v === 'insiders') loadInsiders();" in WEBUI_JS
+        assert "function loadInsiders()" in WEBUI_JS
+        assert "function renderInsiders(j)" in WEBUI_JS
+        # the loader rides the portfolio endpoint with the scope
+        assert "'/insiders?scope=' + encodeURIComponent(wantScope)" in WEBUI_JS
+        # the view id rides the slug maps (both ends of the URL
+        # contract — the mirror test above holds them together)
+        from tests.webui.js_bundle import WEBUI_JS as _js
+        assert "insiders: 'insiders'" in _js
+
+    def test_the_renderer_shape(self):
+        from tests.webui.js_bundle import WEBUI_JS
+        # chronological timeline table: Ticker · Lado · Semana ·
+        # Registros · Volume; the side badges + the per-row link
+        assert "Clusters de insider" in WEBUI_JS
+        assert "cronológico" in WEBUI_JS
+        assert "prov-badge prov-badge-' + (buy ? 'compras' : 'vendas')" in WEBUI_JS
+        assert "'/insiders'" in WEBUI_JS
+        assert "tkPillHtml(r.ticker)" in WEBUI_JS
+        # the honest partial disclosure
+        assert "leitura parcial" in WEBUI_JS
+
+
+class TestV2222InsidersRoute:
+    """[v2.2.2.2] /api/webui/portfolio/insiders — the carteira's 🕵️
+    Insiders endpoint: the scope rides the service, an invalid scope
+    400s, a service failure 500s honestly."""
+
+    def test_the_endpoint_serves_the_scope(self, client, monkeypatch):
+        from webui.services.insiders import InsiderService
+        monkeypatch.setattr(
+            InsiderService, "portfolio_clusters",
+            lambda self, scope: {
+                "status": "ok", "scope": scope, "rows": [],
+                "held": ["PETR4"], "empty": "Nenhum cluster…"})
+        r = client.get(
+            "/api/webui/portfolio/insiders?scope=account:0123456789")
+        assert r.status_code == 200
+        j = r.json()
+        assert j["scope"] == "account:0123456789"
+        assert j["held"] == ["PETR4"]
+
+    def test_invalid_scope_400s(self, client):
+        r = client.get("/api/webui/portfolio/insiders?scope=nonsense")
+        assert r.status_code == 400
+        assert "Escopo inválido" in r.json()["_error"]
+
+    def test_service_failure_500s_honestly(self, client, monkeypatch):
+        from webui.services.insiders import InsiderService
+        monkeypatch.setattr(
+            InsiderService, "portfolio_clusters",
+            lambda self, scope: {"status": "error",
+                                 "_error": "boom"})
+        r = client.get("/api/webui/portfolio/insiders?scope=all")
+        assert r.status_code == 500
+        assert r.json()["_error"] == "boom"

@@ -11,6 +11,15 @@ from pathlib import Path
 from data_sources.cvm.vlmo.catalog import SCHEMA_SQL
 
 
+def _idx_reset():
+    """[v2.2.2.2] the ensure state machine's reset (was the one-flag
+    _IDX_TRIED flip): 0/1/2 + the attempt counter."""
+    from data_sources.cvm.vlmo import query_engine as qe
+    qe._IDX_STATE = 0
+    qe._IDX_ATTEMPTS = 0
+
+
+
 @pytest.fixture
 def vlmo_db(tmp_path, monkeypatch):
     """Create a synthetic VLMO database with test data."""
@@ -181,7 +190,7 @@ class TestTheV2221PerfContract:
         monkeypatch.setattr("data_sources.cvm._db.vlmo_db_path", lambda: db)
         # reset the once-per-process flag — the first reader of THIS
         # db pays the (idempotent) ensure
-        qe._IDX_TRIED = False
+        _idx_reset()
         try:
             r = qe.query(company=self.PETR, limit=10)
             assert r["status"] == "ok"
@@ -189,9 +198,9 @@ class TestTheV2221PerfContract:
             assert "idx_vlmo_mov_cnpjn" in names
             assert "idx_vlmo_doc_cnpjn" in docs
             # the flag latched — the second call is a plain read
-            assert qe._IDX_TRIED is True
+            assert qe._IDX_STATE == 1
         finally:
-            qe._IDX_TRIED = False
+            _idx_reset()
 
     def test_the_ensure_never_creates_a_missing_db(self, tmp_path, monkeypatch):
         """not_synced stays the honest answer: a missing vlmo.db is
@@ -201,14 +210,14 @@ class TestTheV2221PerfContract:
         from data_sources.cvm.vlmo import query_engine as qe
         gone = tmp_path / "nonexistent.db"
         monkeypatch.setattr("data_sources.cvm._db.vlmo_db_path", lambda: gone)
-        qe._IDX_TRIED = False
+        _idx_reset()
         try:
             qe._ensure_query_indexes()
             assert not gone.exists()
             r = qe.query(company=self.PETR, limit=10)
             assert r["status"] == "not_synced"
         finally:
-            qe._IDX_TRIED = False
+            _idx_reset()
 
     def test_purchases_window_filters_compras_and_dedupes(
             self, tmp_path, monkeypatch):
@@ -242,7 +251,7 @@ class TestTheV2221PerfContract:
         conn.commit()
         conn.close()
         monkeypatch.setattr("data_sources.cvm._db.vlmo_db_path", lambda: db)
-        qe._IDX_TRIED = False
+        _idx_reset()
         try:
             r = qe.purchases_window(self.PETR, "2026-09-16")
             assert r["status"] == "ok"
@@ -257,7 +266,7 @@ class TestTheV2221PerfContract:
                        for m in movs)
             assert sum(m["Volume"] for m in movs) == 600.0
         finally:
-            qe._IDX_TRIED = False
+            _idx_reset()
 
     def test_the_delivery_join_keeps_min_through_the_correlated_rewrite(
             self, tmp_path, monkeypatch):
@@ -298,7 +307,7 @@ class TestTheV2221PerfContract:
         conn.commit()
         conn.close()
         monkeypatch.setattr("data_sources.cvm._db.vlmo_db_path", lambda: db)
-        qe._IDX_TRIED = False
+        _idx_reset()
         try:
             r = qe.query(company=self.PETR, limit=10)
             assert r["status"] == "ok"
@@ -309,7 +318,7 @@ class TestTheV2221PerfContract:
             # the >30-days-early doc drops to the honest None (clamp)
             assert movs["2026-08-30"]["Data_Entrega"] is None
         finally:
-            qe._IDX_TRIED = False
+            _idx_reset()
 
     def test_the_real_scale_read_answers_inside_the_ci_bound(
             self, tmp_path, monkeypatch):
@@ -337,7 +346,7 @@ class TestTheV2221PerfContract:
         conn.commit()
         conn.close()
         monkeypatch.setattr("data_sources.cvm._db.vlmo_db_path", lambda: db)
-        qe._IDX_TRIED = False
+        _idx_reset()
         try:
             t0 = time.monotonic()
             r1 = qe.purchases_window(self.PETR, "2026-01-01")
@@ -350,4 +359,195 @@ class TestTheV2221PerfContract:
             assert (t1 - t0) < 2.0, f"purchases_window: {t1 - t0:.2f}s"
             assert (t2 - t1) < 4.0, f"query_history: {t2 - t1:.2f}s"
         finally:
-            qe._IDX_TRIED = False
+            _idx_reset()
+
+
+class TestTheV2222IdxLatchFix:
+    """[v2.2.2.2] openai's MEDIUM — the v2.2.2.1 latch bug, fixed
+    behaviorally: _IDX_TRIED latched True BEFORE the attempt, so a
+    transient SQLITE_BUSY/locked (a concurrent sync holding the write
+    lock at the first read) suppressed the index build for the whole
+    process life. The state machine now: only SUCCESS latches (after
+    both CREATE INDEX statements AND the commit), a transient failure
+    stays retryable on the next read, and the attempt count bounds the
+    retries (a permanently-broken db stops paying the write on every
+    read — the next process tries again)."""
+
+    def test_transient_busy_then_success(self, tmp_path, monkeypatch):
+        """The exact openai scenario: the FIRST ensure attempt dies
+        with 'database is locked' — the SECOND read retries, succeeds,
+        and only then latches."""
+        from data_sources.cvm.vlmo import query_engine as qe
+        db = tmp_path / "vlmo.db"
+        conn = sqlite3.connect(str(db))
+        conn.executescript(SCHEMA_SQL)
+        conn.close()
+        monkeypatch.setattr(
+            "data_sources.cvm._db.vlmo_db_path", lambda: db)
+
+        calls = {"n": 0}
+        real_connect = qe.connect_vlmo
+
+        def _busy_then_ok(read_only=True):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise sqlite3.OperationalError("database is locked")
+            return real_connect(read_only=read_only)
+
+        monkeypatch.setattr(qe, "connect_vlmo", _busy_then_ok)
+        _idx_reset()
+        try:
+            qe._ensure_query_indexes()
+            # the transient failure did NOT latch — the state still
+            # allows a retry (the v2.2.2.1 bug latched right here)
+            assert qe._IDX_STATE == 0
+            assert calls["n"] == 1
+            # the NEXT read retries the ensure — and succeeds
+            qe._ensure_query_indexes()
+            assert qe._IDX_STATE == 1
+            assert calls["n"] == 2
+            # ensured latches: the third call pays no further attempt
+            qe._ensure_query_indexes()
+            assert calls["n"] == 2
+        finally:
+            _idx_reset()
+
+    def test_give_up_is_bounded_not_eternal(self, tmp_path, monkeypatch):
+        """A permanently-broken db (read-only filesystem) stops paying
+        the write attempt after _IDX_MAX_ATTEMPTS reads — the queries
+        keep answering on the old plan, never raise, and the NEXT
+        process tries again."""
+        from data_sources.cvm.vlmo import query_engine as qe
+        db = tmp_path / "vlmo.db"
+        conn = sqlite3.connect(str(db))
+        conn.executescript(SCHEMA_SQL)
+        conn.close()
+        monkeypatch.setattr(
+            "data_sources.cvm._db.vlmo_db_path", lambda: db)
+
+        calls = {"n": 0}
+
+        def _always_busy(read_only=True):
+            calls["n"] += 1
+            raise sqlite3.OperationalError("database is locked")
+
+        monkeypatch.setattr(qe, "connect_vlmo", _always_busy)
+        _idx_reset()
+        try:
+            # the first MAX-1 attempts stay retryable (state 0)
+            for _i in range(qe._IDX_MAX_ATTEMPTS - 1):
+                qe._ensure_query_indexes()
+                assert qe._IDX_STATE == 0, (
+                    "a failure must never latch the ensured state")
+            # the attempt budget's LAST trip gives up
+            qe._ensure_query_indexes()
+            assert qe._IDX_STATE == 2
+            assert calls["n"] == qe._IDX_MAX_ATTEMPTS
+            # gave-up latches too: no further attempts ever
+            qe._ensure_query_indexes()
+            assert calls["n"] == qe._IDX_MAX_ATTEMPTS
+        finally:
+            _idx_reset()
+
+    def test_success_latches_only_after_the_commit(self, tmp_path,
+                                                   monkeypatch):
+        """A failure BETWEEN the two CREATE statements (the second one
+        raises — the commit never runs) must NOT latch: only the
+        state-after-commit is 'ensured' (openai's 'latch success after
+        both indexes and the commit complete')."""
+        from data_sources.cvm.vlmo import query_engine as qe
+        db = tmp_path / "vlmo.db"
+        conn = sqlite3.connect(str(db))
+        conn.executescript(SCHEMA_SQL)
+        conn.close()
+        monkeypatch.setattr(
+            "data_sources.cvm._db.vlmo_db_path", lambda: db)
+
+        real_connect = qe.connect_vlmo
+
+        class _SecondExecFails:
+            """A connection whose SECOND execute raises (after the
+            first CREATE INDEX ran — inside the try, before commit)."""
+
+            def __init__(self, real):
+                self._real = real
+                self._n = 0
+
+            def execute(self, *a):
+                self._n += 1
+                if self._n == 2:
+                    raise sqlite3.OperationalError(
+                        "database is locked mid-batch")
+                return self._real.execute(*a)
+
+            def commit(self):
+                raise AssertionError(
+                    "commit must never run when the batch failed")
+
+            def close(self):
+                self._real.close()
+
+            def __getattr__(self, name):
+                return getattr(self._real, name)
+
+        monkeypatch.setattr(
+            qe, "connect_vlmo",
+            lambda read_only=True: _SecondExecFails(
+                real_connect(read_only=read_only)))
+        _idx_reset()
+        try:
+            qe._ensure_query_indexes()
+            assert qe._IDX_STATE == 0, (
+                "a mid-batch failure latched the ensured state — only "
+                "the completed commit may latch")
+        finally:
+            _idx_reset()
+
+
+class TestV2222SalesWindow:
+    """[v2.2.2.2] the vendas twin of purchases_window: the same windowed
+    read shape (prefix superset, dedupe anti-join, no delivery join) —
+    one home (_movements_window), two sides."""
+
+    PETR = "33000167000101"          # the fixture's own CNPJ
+
+    def test_sales_window_filters_vendas_and_dedupes(
+            self, tmp_path, monkeypatch):
+        db = tmp_path / "vlmo.db"
+        conn = sqlite3.connect(str(db))
+        conn.executescript(SCHEMA_SQL)
+        rows = [
+            # vendas: the plain + à vista variants (the prefix
+            # superset) — both count
+            (self.PETR, "2026-10-01", "Venda", 100.0, "2026-10-02", 1),
+            (self.PETR, "2026-10-05", "Venda à vista", 200.0,
+             "2026-10-06", 1),
+            # the REAPRESENTAÇÃO: v1 of a venda drops, v2 stays
+            (self.PETR, "2026-10-08", "Venda", 300.0, "2026-10-09", 1),
+            (self.PETR, "2026-10-08", "Venda", 300.0, "2026-10-09", 2),
+            # a compra inside the window — never rides the venda read
+            (self.PETR, "2026-10-10", "Compra", 999.0, "2026-10-11", 1),
+            # a venda OUTSIDE the window — filtered by the since bound
+            (self.PETR, "2026-01-02", "Venda", 50.0, "2026-01-03", 1),
+        ]
+        conn.executemany(
+            "INSERT INTO vlmo_movements (CNPJ_Companhia, "
+            "Data_Movimentacao, Tipo_Movimentacao, Volume, "
+            "Data_Referencia, Versao) VALUES (?,?,?,?,?,?)", rows)
+        conn.commit()
+        conn.close()
+        monkeypatch.setattr("data_sources.cvm._db.vlmo_db_path", lambda: db)
+        _idx_reset()
+        try:
+            from data_sources.cvm.vlmo.query_engine import sales_window
+            r = sales_window(self.PETR, "2026-09-16")
+            assert r["status"] == "ok"
+            movs = r["movements"]
+            assert len(movs) == 3
+            assert {m["Data_Movimentacao"] for m in movs} == {
+                "2026-10-01", "2026-10-05", "2026-10-08"}
+            assert all(m["Tipo_Movimentacao"].startswith("Venda")
+                       for m in movs)
+            assert sum(m["Volume"] for m in movs) == 600.0
+        finally:
+            _idx_reset()

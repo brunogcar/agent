@@ -11,6 +11,7 @@ Run:  python -m pytest tests/webui/test_mercado.py -v"""
 
 from __future__ import annotations
 
+from tests.webui.js_bundle import WEBUI_JS
 from webui.services.focus import FocusService
 from webui.services.poupanca import PoupancaService, _cdi_12m, _pp
 import pytest
@@ -20,7 +21,6 @@ import webui.services.inflation as imod
 import webui.services.juros as jmod
 import webui.services.poupanca as pmod
 
-from tests.webui.conftest import APP_JS
 
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -864,7 +864,7 @@ def test_fluxo_signline_segment_callback_installed():
     segment.borderColor from the signLine flag — green while the
     segment's END point is >= 0, red below — and strips the flag
     itself (it is not a Chart.js option)."""
-    js = APP_JS.read_text(encoding="utf-8")
+    js = WEBUI_JS
     assert "d.signLine" in js
     assert "segment = { borderColor" in js or "segment={borderColor" in js \
         or "d.segment" in js
@@ -2292,7 +2292,7 @@ def test_signline_yellow_crossing_client_half():
     """The client half: the signLine segment callback now reads BOTH
     endpoints — a crossing segment paints amber (signCross) instead
     of its end-point's green/red."""
-    js = APP_JS.read_text(encoding="utf-8")
+    js = WEBUI_JS
     assert "signCross" in js
     assert "d.signCross" in js
 

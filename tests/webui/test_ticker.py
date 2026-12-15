@@ -13,6 +13,7 @@ Run:  python -m pytest tests/webui/test_ticker.py -v"""
 
 from __future__ import annotations
 
+from tests.webui.js_bundle import WEBUI_JS
 import time
 
 import pytest
@@ -30,8 +31,7 @@ from tests.webui.conftest import REPO
 # ── the NEW 🏷️ Ticker tab ────────────────────────────────────────────────
 
 class TestV2209TickerTab:
-    JS = (REPO / "webui" / "static" / "js" / "app.js"
-          ).read_text(encoding="utf-8")
+    JS = WEBUI_JS
 
     def test_nav_carries_the_ticker_entry(self):
         """nav.py: the TABS entry (🏷️, nav.ticker) right after Mercado
@@ -422,8 +422,7 @@ class TestV22010TickerListingPins:
     bordered listing + the busca vocab palette/ISIN (was the
     TestV22010UserRoundPins split)."""
 
-    JS = (REPO / "webui" / "static" / "js" / "app.js"
-          ).read_text(encoding="utf-8")
+    JS = WEBUI_JS
     CSS = (REPO / "webui" / "static" / "css" / "app.css"
            ).read_text(encoding="utf-8")
 

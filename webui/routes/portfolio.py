@@ -1061,3 +1061,26 @@ def refresh_ticker(ticker: Ticker):
     """Re-fetch the CVM name/sector for one ticker (background thread)."""
     res = _svc.refresh_ticker_meta(ticker)
     return res if res.get("ok") else _bad(res, status_code=res.get("status", 400))
+
+
+# [v2.2.2.2] THE 💼 CARTEIRA'S 🕵️ INSIDERS TAB (the user's ask: the
+# insiders actions — the weekly clusters — for the companies the
+# carteira holds; "besides clusters for now lets do just clusters").
+# Both sides (compra ∥ venda), chronological, the honest REGISTROS
+# label; the service walks the scope's held tickers through the
+# windowed VLMO reads (the expression-indexed twins — no full-history
+# hang ever again).
+@router.get("/insiders")
+def get_insiders(scope: str = "all"):
+    """Insider weekly clusters (compra ∥ venda) for the scope's held
+    tickers — the last 90 days, chronological."""
+    if not _SCOPE_RE.match(scope or ""):
+        return JSONResponse(
+            {"_error": "Escopo inválido — use all, user:<id> ou "
+                       "account:<id>."}, status_code=400)
+    from webui.services.insiders import InsiderService
+    out = InsiderService().portfolio_clusters(scope)
+    if out.get("status") == "error":
+        return JSONResponse({"_error": out.get("_error")},
+                            status_code=500)
+    return JSONResponse(out)

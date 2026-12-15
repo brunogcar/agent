@@ -2808,6 +2808,15 @@ td[title], .kpi-card[title] { cursor: help; }
    type_key), not -atm — the mismatch left the Atualização Monetária
    badge with NO background since v1.28.6. Both selectors, same colors. */
 .prov-badge-at_monetaria { background: #BFB3DA; color: #44357a; }
+/* [v2.2.2.2] THE INSIDER CLUSTER SIDES — the carteira's 🕵️ Insiders
+   table + the Painel's renamed 🏢 Registro de cluster card: compra
+   wears the app's positive green tint, venda the negative red — the
+   sign language every signed read in the app already speaks. */
+.prov-badge-compras { background: #D6EFD8; color: #1d6b2d; }  /* Cluster de compra — green tint */
+.prov-badge-vendas  { background: #F5D8D5; color: #8c2f26; }  /* Cluster de venda — red tint */
+/* [v2.2.2.2] the insiders rows' ticker cell alignment (the pill sits
+   beside a link — the row keeps its baseline). */
+.cart-table .cart-tk { white-space: nowrap; }
 .prov-badge-rest  { background: #FFD96B; color: #7a5d00; }  /* Restituição de Capital — gold */
 .prov-badge-outros{ background: #CCD5E1; color: #475569; }
 /* The pastels are light backgrounds — they read identically in dark

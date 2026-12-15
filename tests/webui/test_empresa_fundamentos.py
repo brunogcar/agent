@@ -23,6 +23,7 @@ import sqlite3
 import webui.services.historical as hmod
 
 from tests.webui.conftest import REPO, TEST, _bridge
+from tests.webui.js_bundle import WEBUI_JS
 
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -522,8 +523,7 @@ def test_red_flags_subtabs_registered_and_routed():
     assert "/valuation/red-flags" in val_tpl
 
     # the client loads the financeiro pane through the generic endpoint
-    app_js = (REPO / "webui" / "static" / "js" / "app.js").read_text(
-        encoding="utf-8")
+    app_js = WEBUI_JS
     assert "/sections/financials:red_flags" in app_js
 
 

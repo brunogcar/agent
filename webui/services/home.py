@@ -821,7 +821,7 @@ _ALERT_CATALOG: list[tuple[str, str]] = [
     ("macro", "📊 Indicadores macro"),
     ("cash", "📅 Caixa — próximos 30 dias"),
     ("market", "🌐 Alertas de mercado"),
-    ("insider_cluster", "🏢 Registros de compra (insiders)"),
+    ("insider_cluster", "🏢 Registro de cluster (insiders)"),
     ("div_stopped", "⚠️ Proventos que pararam"),
     # [v2.2.1.16] THE DPA-CUT RULE (the roadmap's painel item): the
     # held payer whose latest DPA landed ≥30% below its trailing
@@ -3987,33 +3987,43 @@ class HomeService:
 
     @staticmethod
     def _insider_cluster_card() -> dict[str, Any]:
-        """🏢 Registros de compra (insiders) — the openai+mistral+deepseek
-        cluster-buy alert: for each HELD ticker, the last
-        _INSIDER_WINDOW_DAYS days of compra-records from the VLMO DB,
-        clustered by week — a "≥N registros de compra na mesma semana"
-        flag (the honest label: REGISTROS DE COMPRA — the VLMO table
-        carries no stable person identifier, so counts are of RECORDS,
-        not of people)."""
+        """🏢 Registro de cluster (insiders) — [v2.2.2.2] THE RENAMED
+        BOTH-SIDES CARD (the user's SHUL4 ask: "update painel - widget
+        🏢 Registros de compra (insiders) to support both, ofc rename to
+        Registro de cluster (insiders) — also make it display the info
+        cronologicly — also apply ticker color theme and make it link
+        to the companies insiders page instead of carteira").
+
+        For each HELD ticker, the last _INSIDER_WINDOW_DAYS days of
+        compra AND venda records from the VLMO DB, clustered by week —
+        the items ride CHRONOLOGICALLY (week asc → ticker → side),
+        each row wears the TICKER PILL (the ending's hue — the app's
+        color theme) and links to that company's Insiders page. The
+        honest label stays REGISTROS (the VLMO table carries no stable
+        person identifier, so counts are of RECORDS, not of people)."""
         card: dict[str, Any] = {
             "key": "insider_cluster",
-            "title": "🏢 Registros de compra (insiders)",
-            "subtitle": "Compras de administradores nos papéis mantidos",
+            "title": "🏢 Registro de cluster (insiders)",
+            "subtitle": "Compras e vendas de administradores nos papéis "
+                        "mantidos",
             "href": "/webui/carteira",
-            "empty": "Nenhum registro de compra de insider nos últimos "
-                     f"{HomeService._INSIDER_WINDOW_DAYS} dias nos "
-                     "papéis mantidos.",
-            "tooltip": "Para cada papel MANTIDO, os REGISTROS DE COMPRA "
-                       "de administradores declarados na VLMO (CVM) nos "
-                       f"últimos {HomeService._INSIDER_WINDOW_DAYS} "
-                       "dias, agrupados por semana: "
+            "empty": "Nenhum cluster de insider (compra ou venda) nos "
+                     f"últimos {HomeService._INSIDER_WINDOW_DAYS} dias "
+                     "nos papéis mantidos.",
+            "tooltip": "Para cada papel MANTIDO, os REGISTROS de COMPRA "
+                       "E DE VENDA de administradores declarados na "
+                       "VLMO (CVM) nos últimos "
+                       f"{HomeService._INSIDER_WINDOW_DAYS} dias, "
+                       "agrupados por semana: "
                        f"≥{HomeService._INSIDER_CLUSTER_MIN} registros "
-                       "na mesma semana acendem aqui. O rótulo é "
-                       "REGISTROS, não insiders — a tabela VLMO não "
-                       "identifica a pessoa, então a contagem é de "
-                       "registros declarados.",
+                       "de um lado na mesma semana acendem aqui. O "
+                       "rótulo é REGISTROS, não insiders — a tabela "
+                       "VLMO não identifica a pessoa, então a "
+                       "contagem é de registros declarados.",
             "items": [],
         }
-        from data_sources.cvm.vlmo.query_engine import purchases_window
+        from data_sources.cvm.vlmo.query_engine import (
+            purchases_window, sales_window)
         # [v2.2.2.1] THE DEDICATED WINDOWED READ (the card's own hang —
         # see query_engine.purchases_window's docstring): the old
         # ``query(company, limit=200)`` per held ticker walked the FULL
@@ -4050,51 +4060,67 @@ class HomeService:
         # disclosure note — the card says which tickers it could NOT
         # cover, never a clean "Nenhum registro" over partial data.
         vlmo_failed: list[str] = []
+        # [v2.2.2.2] BOTH SIDES, one walk: the readers pair up per side
+        # (the windowed twins — the same expression-indexed shape, so
+        # neither side ever re-opens the full-history hang the .1 round
+        # closed). The items ride the ticker-pill row shape (the
+        # renderer's it.ticker branch: the ending's hue + the side
+        # badge + the per-item href) and sort CHRONOLOGICALLY (week
+        # asc → ticker → side — the user's "display the info
+        # cronologicly").
+        readers = (("compra", purchases_window, "compras"),
+                   ("venda", sales_window, "vendas"))
         for tk in sorted(HomeService._held_tickers()):
-            try:
-                res = purchases_window(tk, window_start)
-            except Exception:
-                vlmo_failed.append(tk)
-                continue
-            if not isinstance(res, dict) or res.get("status") != "ok":
-                continue
-            # week-key → [count, volume, first_date]
-            weeks: dict[str, dict[str, Any]] = {}
-            for m in res.get("movements") or []:
-                # the windowed read already filtered to compras inside
-                # the window — the defensive guards stay (the honest
-                # card never trusts a fence it doesn't own).
-                tipo = str(m.get("Tipo_Movimentacao") or "").strip()
-                if not tipo.lower().startswith("compra"):
-                    continue
-                mov = str(m.get("Data_Movimentacao") or "")[:10]
-                if not mov or mov < window_start:
-                    continue
+            for side, reader, badge in readers:
                 try:
-                    d = date.fromisoformat(mov)
-                except ValueError:
+                    res = reader(tk, window_start)
+                except Exception:
+                    vlmo_failed.append(tk)
                     continue
-                wk = (d - timedelta(days=d.weekday())).isoformat()
-                w = weeks.setdefault(wk, {"count": 0, "vol": 0.0,
-                                          "first": mov})
-                w["count"] += 1
-                try:
-                    w["vol"] += float(m.get("Volume") or 0.0)
-                except (TypeError, ValueError):
-                    pass
-            for wk, w in weeks.items():
-                if w["count"] < HomeService._INSIDER_CLUSTER_MIN:
+                if not isinstance(res, dict) or res.get("status") != "ok":
                     continue
-                items.append({
-                    "flag": "🏢",
-                    "code": tk,
-                    "value_br": (f"{w['count']} registros · "
-                                 + fmt_brl(w["vol"])),
-                    "due_br": f"semana de {_fmt_date(wk)}",
-                    "sort": (-w["count"], tk, wk),
-                })
+                # week-key → [count, volume]
+                weeks: dict[str, dict[str, Any]] = {}
+                want = "compra" if side == "compra" else "venda"
+                for m in res.get("movements") or []:
+                    # the windowed read already filtered to the side
+                    # inside the window — the defensive guards stay
+                    # (the honest card never trusts a fence it doesn't
+                    # own).
+                    tipo = str(m.get("Tipo_Movimentacao") or "").strip()
+                    if not tipo.lower().startswith(want):
+                        continue
+                    mov = str(m.get("Data_Movimentacao") or "")[:10]
+                    if not mov or mov < window_start:
+                        continue
+                    try:
+                        d = date.fromisoformat(mov)
+                    except ValueError:
+                        continue
+                    wk = (d - timedelta(days=d.weekday())).isoformat()
+                    w = weeks.setdefault(wk, {"count": 0, "vol": 0.0})
+                    w["count"] += 1
+                    try:
+                        w["vol"] += float(m.get("Volume") or 0.0)
+                    except (TypeError, ValueError):
+                        pass
+                for wk, w in weeks.items():
+                    if w["count"] < HomeService._INSIDER_CLUSTER_MIN:
+                        continue
+                    items.append({
+                        "ticker": tk,
+                        "type_key": badge,
+                        "type_label": side,
+                        "value_br": (f"{w['count']} registros · "
+                                     + fmt_brl(w["vol"])),
+                        "due_br": f"semana de {_fmt_date(wk)}",
+                        "href": f"/webui/company/{tk}/insiders",
+                        "sort": (wk, tk, side),
+                    })
+        # CHRONOLOGICAL — week asc, then ticker, then side (the
+        # timeline read; the old sort was -count, the user's report)
         items.sort(key=lambda x: x["sort"])
-        del items[12:]
+        del items[16:]
         card["items"] = items
         # [v2.2.1.14] openai — the VLMO partial disclosure rides the
         # card's own extra line (under the rows when they exist,

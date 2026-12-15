@@ -1,0 +1,73 @@
+# webui/pyproject.toml — [v2.2.2.2] THE STANDALONE PACKAGING SEED
+#
+# SPINOFF.md §6 Phase 1 (the standalone bootstrap trial) begins with
+# "webui/pyproject.toml + a requirements-webui.txt subset" — this file
+# is that seed, shipped early in the agent repo. It is INERT here: the
+# agent repo does not build or install from it (no tooling changed);
+# it exists so the packaging contract is designed, reviewed, and pinned
+# BEFORE the cut, not discovered during it.
+#
+# What it pins:
+#   - the name/entry the standalone ships (webui package, run.py entry —
+#     the old webui.py launcher minus the agent hints per §4.1);
+#   - the dependency subset == requirements-webui.txt (the measured set
+#     the closure audit froze — NOT the agent's full stack);
+#   - the Python floor (3.10 — the codebase's PEP 604 unions);
+#   - the test-side extra (pytest for tests/webui).
+#
+# At the cut (Phase 3) this file moves to the standalone repo ROOT and
+# gains the packaging backends (wheel build) + CI. Until then nothing
+# in the agent repo consumes it.
+
+[project]
+name = "agent-webui"
+description = "The Brazilian Financial Data WebUI (the agent repo's webui package, seed of the standalone)"
+requires-python = ">=3.10"
+version = "2.2.2.2"
+
+dependencies = [
+    # the measured moving-tree set (docs/webui/spinoff-closure-v2.2.2.2.json)
+    "fastapi",
+    "uvicorn",
+    "jinja2",
+    "starlette",
+    "markupsafe",
+    "requests",
+    "httpx",
+    "pdfplumber",
+    "pypdf",
+    "openpyxl",
+    # the §4.7 compat chain's needs
+    "python-dotenv",
+    "pydantic>=2.0",
+    # platform shim
+    'tzdata; sys_platform == "win32"',
+]
+
+[project.optional-dependencies]
+test = [
+    "pytest",
+    "pytest-mock",
+    "pytest-timeout",
+]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+# the package moves WHOLESALE with its static assets + templates:
+# everything the app serves at runtime ships IN the artifact (the
+# Phase 1 acceptance gate re-verifies this from outside the checkout).
+include-package-data = true
+
+[tool.setuptools.packages.find]
+include = ["webui*"]
+
+[tool.setuptools.package-data]
+webui = [
+    "templates/**/*",
+    "static/**/*",
+    "locales/*.json",
+    "themes/*.json",
+]

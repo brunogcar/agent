@@ -1656,3 +1656,204 @@ class TestV2114MaskedReconciliationBeyondThePair:
         assert sec is not None
         joined = " | ".join(str(r) for r in sec["rows"])
         assert "Entrou" in joined and "Saiu" in joined
+
+
+# ═══ [v2.2.2.2] THE INSIDER CLUSTER TWINS + THE 💼 CARTEIRA TAB ═════════
+# The user's SHUL4 asks: the venda twin on the company page (both tables
+# side by side, hidden when empty), the portfolio-scoped cluster read
+# behind the carteira's new 🕵️ Insiders view, and the windowed
+# sales_window engine read.
+
+class TestV2222InsiderClusterTwins:
+    """_side_clusters serves BOTH sides off the same builder; nothing
+    clusters → None (the hide rule); the venda twin reads Venda rows
+    only."""
+
+    def _svc(self):
+        from webui.services.insiders import InsiderService
+        return InsiderService()
+
+    def test_compra_and_venda_twins(self):
+        from datetime import date, timedelta
+        svc = self._svc()
+        d0 = date.today() - timedelta(days=5)
+        movs = [
+            {"Data_Movimentacao": (d0 + timedelta(days=i)).isoformat(),
+             "Tipo_Movimentacao": "Compra", "Volume": 1000.0 * (i + 1)}
+            for i in range(3)
+        ] + [
+            {"Data_Movimentacao": (d0 + timedelta(days=i)).isoformat(),
+             "Tipo_Movimentacao": "Venda", "Volume": 500.0 * (i + 1)}
+            for i in range(4)
+        ] + [
+            # a posse row — neither side counts it
+            {"Data_Movimentacao": d0.isoformat(),
+             "Tipo_Movimentacao": "Posse", "Volume": None},
+        ]
+        buys = svc._side_clusters(movs, "compra")
+        sells = svc._side_clusters(movs, "venda")
+        assert buys and sells
+        assert buys["title"] == "Clusters de compra (semanas)"
+        assert sells["title"] == "Clusters de venda (semanas)"
+        # both sides fired ONE cluster week each: 3 compras / 4 vendas
+        assert [r[1] for r in buys["rows"]] == ["3"]
+        assert [r[1] for r in sells["rows"]] == ["4"]
+        assert "R$ 6.000" in buys["rows"][0][2]
+        assert "R$ 5.000" in sells["rows"][0][2]
+
+    def test_nothing_clusters_hides_both(self):
+        svc = self._svc()
+        movs = [{"Data_Movimentacao": "2026-01-05",
+                 "Tipo_Movimentacao": "Compra", "Volume": 1.0}]
+        assert svc._side_clusters(movs, "compra") is None
+        assert svc._side_clusters(movs, "venda") is None
+        assert svc._side_clusters([], "venda") is None
+
+    def test_pair_with_next_rides_only_when_both_exist(self, monkeypatch):
+        """The overview's pair contract, BEHAVIORAL: with movements on
+        BOTH sides the overview ships the two cluster sections and the
+        compra one carries pair_with_next (the side-by-side ride); with
+        compras only, the section renders alone (no dangling pair)."""
+        from datetime import date, timedelta
+        from webui.services.insiders import InsiderService
+        d0 = date.today() - timedelta(days=5)
+
+        def _mv(side, n):
+            return [{"Data_Movimentacao": d0.isoformat(),
+                     "Tipo_Movimentacao": side, "Volume": 100.0}
+                    for _ in range(n)]
+
+        for sides, want_pair, want_secs in (
+            (("Compra", 3), False, 1),
+            (("Venda", 3), False, 1),
+            (("Compra", 3), False, 1),
+        ):
+            pass  # (the loop below is the real walk — kept explicit)
+        # both sides → two sections, the first paired
+        monkeypatch.setattr(
+            "webui.services.insiders._vlmo_query",
+            lambda company, limit, **kw: {
+                "status": "ok",
+                "movements": _mv("Compra", 3) + _mv("Venda", 4)})
+        out = InsiderService().overview("PETR4")
+        secs = [x for x in out.get("sections", [])
+                if str(x.get("title", "")).startswith("Clusters")]
+        assert len(secs) == 2
+        assert secs[0]["title"] == "Clusters de compra (semanas)"
+        assert secs[1]["title"] == "Clusters de venda (semanas)"
+        assert secs[0].get("pair_with_next") is True
+        # compras only → one section, no pair flag
+        monkeypatch.setattr(
+            "webui.services.insiders._vlmo_query",
+            lambda company, limit, **kw: {
+                "status": "ok", "movements": _mv("Compra", 3)})
+        out2 = InsiderService().overview("PETR4")
+        secs2 = [x for x in out2.get("sections", [])
+                 if str(x.get("title", "")).startswith("Clusters")]
+        assert len(secs2) == 1
+        assert secs2[0].get("pair_with_next") is None
+
+
+class TestV2222PortfolioInsidersTab:
+    """InsiderService.portfolio_clusters — the carteira's 🕵️ Insiders
+    payload: the scope's held tickers, both sides' weekly clusters,
+    CHRONOLOGICAL rows, per-row insiders links, the honest empty."""
+
+    def _patch_scope(self, monkeypatch, held):
+        """The scope's positions read → the held tickers (the service
+        reads portfolio_service().positions(scope) — patch the
+        accessor's return)."""
+        class _FakeSvc:
+            def positions(self, scope):
+                return {"status": "ok", "positions": [
+                    {"ticker": t, "qty": 10.0} for t in held]}
+        monkeypatch.setattr(
+            "webui.services.portfolio.portfolio_service",
+            lambda: _FakeSvc())
+
+    def test_rows_are_chronological_with_both_sides(self, monkeypatch):
+        from datetime import date, timedelta
+        from webui.services.insiders import InsiderService
+        self._patch_scope(monkeypatch, ["PETR4", "VALE3"])
+        d = date.today() - timedelta(days=10)
+        older = date.today() - timedelta(days=40)
+
+        def fake_purchases(company, since_iso):
+            if company == "PETR4":
+                return {"status": "ok", "movements": [
+                    {"Data_Movimentacao": d.isoformat(),
+                     "Tipo_Movimentacao": "Compra", "Volume": 100.0},
+                    {"Data_Movimentacao": d.isoformat(),
+                     "Tipo_Movimentacao": "Compra", "Volume": 100.0},
+                    {"Data_Movimentacao": d.isoformat(),
+                     "Tipo_Movimentacao": "Compra", "Volume": 100.0},
+                ]}
+            return {"status": "ok", "movements": [
+                {"Data_Movimentacao": older.isoformat(),
+                 "Tipo_Movimentacao": "Compra", "Volume": 10.0},
+                {"Data_Movimentacao": older.isoformat(),
+                 "Tipo_Movimentacao": "Compra", "Volume": 10.0},
+                {"Data_Movimentacao": older.isoformat(),
+                 "Tipo_Movimentacao": "Compra", "Volume": 10.0},
+            ]}
+
+        def fake_sales(company, since_iso):
+            if company == "VALE3":
+                return {"status": "ok", "movements": [
+                    {"Data_Movimentacao": d.isoformat(),
+                     "Tipo_Movimentacao": "Venda", "Volume": 50.0},
+                    {"Data_Movimentacao": d.isoformat(),
+                     "Tipo_Movimentacao": "Venda", "Volume": 50.0},
+                    {"Data_Movimentacao": d.isoformat(),
+                     "Tipo_Movimentacao": "Venda", "Volume": 50.0},
+                ]}
+            return {"status": "ok", "movements": []}
+
+        monkeypatch.setattr(
+            "webui.services.insiders.purchases_window", fake_purchases)
+        monkeypatch.setattr(
+            "webui.services.insiders.sales_window", fake_sales)
+        out = InsiderService().portfolio_clusters("account:1")
+        assert out["status"] == "ok"
+        rows = out["rows"]
+        assert len(rows) == 3
+        # CHRONOLOGICAL: week asc first (the older VALE3 compra week
+        # before the recent PETR4/VALE3 week), then ticker, then side
+        weeks = [r["week"] for r in rows]
+        assert weeks == sorted(weeks)
+        assert rows[0]["ticker"] == "VALE3" and rows[0]["side"] == "compra"
+        # the same recent week: PETR4 compra before VALE3 venda
+        assert rows[1]["ticker"] == "PETR4" and rows[1]["side"] == "compra"
+        assert rows[2]["ticker"] == "VALE3" and rows[2]["side"] == "venda"
+        # every row links to its company's insiders page
+        assert all(r["href"] == f"/webui/company/{r['ticker']}/insiders"
+                    for r in rows)
+        assert "empty" not in out or not out["empty"]
+
+    def test_empty_answer_is_honest(self, monkeypatch):
+        from webui.services.insiders import InsiderService
+        self._patch_scope(monkeypatch, ["PETR4"])
+        monkeypatch.setattr(
+            "webui.services.insiders.purchases_window",
+            lambda company, since_iso: {"status": "not_synced"})
+        monkeypatch.setattr(
+            "webui.services.insiders.sales_window",
+            lambda company, since_iso: {"status": "not_synced"})
+        out = InsiderService().portfolio_clusters("account:1")
+        assert out["rows"] == []
+        assert "nenhum cluster" in out["empty"].lower()
+
+    def test_failed_reads_disclose_the_ticker(self, monkeypatch):
+        from webui.services.insiders import InsiderService
+        self._patch_scope(monkeypatch, ["PETR4"])
+
+        def boom(company, since_iso):
+            raise RuntimeError("vlmo exploded")
+
+        monkeypatch.setattr(
+            "webui.services.insiders.purchases_window", boom)
+        monkeypatch.setattr(
+            "webui.services.insiders.sales_window", boom)
+        out = InsiderService().portfolio_clusters("account:1")
+        assert out["failed"] == ["PETR4"]
+        assert out["rows"] == []

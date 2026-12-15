@@ -1710,9 +1710,26 @@ options opening tabs" round):
   <script id="nav-catalog" type="application/json">{{ nav_catalog() | tojson }}</script>
 
   {# ── App JS — at end of body so DOM exists when it runs ── #}
-  <!-- [v2.2.1.11] the global alerts sidebar module + the honest badge
-       counts + the term fences + the load-clock cleanup + the
-       Brasília month shade — one more bump. -->
-  <script src="/static/js/app.js?v=186"></script>
+  {# [v2.2.2.2] THE APP.JS SPLIT — Phase 1.5's first installment
+     (docs/webui/SPINOFF.md §13): the one 31,039-line file is now NINE
+     ordered plain <script> modules (no bundler, no SPA — the standing
+     constraint). The ORDER below is the ORDER — the modules share the
+     global lexical scope exactly as the single file did (top-level
+     const/let/hoisted functions are visible to everything loaded
+     after them), and the concatenation of the files below, in this
+     order, IS the old app.js byte-for-byte (the round's split test
+     re-proves it: tests read the bundle the same way the browser
+     loads it — base.html's script order). The next installments split
+     the two remaining giants (20-company-charts 6.7k · 70-carteira-page
+     9.4k — initCarteiraPage is the single biggest construct). ── #}
+  <script src="/static/js/modules/00-bootstrap.js?v=187"></script>
+  <script src="/static/js/modules/10-flight-charts.js?v=187"></script>
+  <script src="/static/js/modules/20-company-charts.js?v=187"></script>
+  <script src="/static/js/modules/30-ticker-tools.js?v=187"></script>
+  <script src="/static/js/modules/40-sim-widgets.js?v=187"></script>
+  <script src="/static/js/modules/50-grid-system.js?v=187"></script>
+  <script src="/static/js/modules/60-alerts-global.js?v=187"></script>
+  <script src="/static/js/modules/70-carteira-page.js?v=187"></script>
+  <script src="/static/js/modules/80-settings-boot.js?v=187"></script>
 </body>
 </html>

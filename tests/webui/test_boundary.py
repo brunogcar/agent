@@ -42,8 +42,11 @@ from __future__ import annotations
 import ast
 import os
 from functools import lru_cache
+from pathlib import Path
 
 import pytest
+
+REPO = Path(__file__).resolve().parents[2]
 
 # ── the frozen inventory (mirrors docs/webui/SPINOFF.md) ───────────────────
 # module -> the webui files that import it (module dots, no .py).
@@ -864,3 +867,101 @@ def test_no_agent_tree_imports_webui():
     assert not offenders, (
         "The agent trees depend on webui (one-way rule broken — "
         "SPINOFF.md principle 1):\n  " + "\n  ".join(offenders))
+
+
+# ═══ [v2.2.2.2] THE PHASE-0.5 CLOSURE AUDIT — the frozen manifest ═════════
+# SPINOFF.md §13's freeze instrument: scripts/spinoff_closure_audit.py
+# walks the moving trees + the launcher + the §4.7 compat chain and
+# emits docs/webui/spinoff-closure-v2.2.2.2.json. The frozen numbers
+# below are the Phase 0.5 snapshot — a change here means the moving
+# surface moved: DECIDE it (update the manifest + SPINOFF.md §13 with
+# the reasoning, or revert the edge).
+
+import json as _json
+import subprocess as _subprocess
+import sys as _sys
+
+_FROZEN_CLOSURE = {
+    "modules": 585,
+    # the agent-only edges the compat-package decisions must answer
+    # (§4.7's five rows + the audit's two NEW finds: registry.py the
+    # root tool-registry, and the skills/investsite fetcher's
+    # tools.browser_ops chain)
+    "agent_only": {
+        "core.atomic_write", "core.br_validator", "core.config",
+        # the config_backend.* family is core.config's own import
+        # surface (the audit walks the compat chain too — §4.7's
+        # decision rows get the full sub-list, not a summary)
+        "core.config_backend.env_loader",
+        "core.config_backend.execution",
+        "core.config_backend.limits",
+        "core.config_backend.memory",
+        "core.config_backend.models",
+        "core.config_backend.paths",
+        "core.config_backend.providers",
+        "core.config_backend.security",
+        "core.config_backend.services",
+        "core.config_backend.validators",
+        "core.db_wal", "core.gateway_backend.routes",
+        "core.observability.tracer_engine", "core.tracer", "registry",
+        "tools.browser_ops.factory", "tools.browser_ops.loop",
+        "tools.browser_ops.state", "tools.report_ops",
+        "tools.report_ops.formats",
+    },
+    # requirements-webui.txt's source of truth (top-level only)
+    "third_party": {
+        "dotenv", "fastapi", "httpx", "markupsafe", "openpyxl",
+        "pdfplumber", "pydantic", "pypdf", "requests", "starlette",
+        "uvicorn",
+    },
+}
+
+
+class TestTheV2222ClosureAudit:
+    """The audit script runs clean and the frozen manifest matches the
+    moving surface as it stands (the numbers change → the surface
+    moved → DECIDE, then re-freeze)."""
+
+    def _run(self) -> dict:
+        import shutil
+        script = REPO / "scripts" / "spinoff_closure_audit.py"
+        assert script.exists(), "the Phase 0.5 instrument must ship"
+        r = _subprocess.run(
+            [_sys.executable, str(script), "--json", _NULL],
+            capture_output=True, text=True, timeout=300,
+            cwd=str(REPO))
+        assert r.returncode == 0, r.stderr[-600:]
+        return _json.loads(Path(_NULL).read_text(encoding="utf-8"))
+
+    def test_the_frozen_manifest_matches_the_surface(self, tmp_path):
+        globals()["_NULL"] = str(tmp_path / "closure.json")
+        try:
+            blob = self._run()
+        finally:
+            globals().pop("_NULL", None)
+        summ = blob["summary"]
+        assert summ["modules"] == _FROZEN_CLOSURE["modules"]
+        # the distinct-edge set is pinned EXACTLY (the compat-package
+        # decisions stand on it)
+        assert set(summ["agent_only_modules"]) == \
+            _FROZEN_CLOSURE["agent_only"]
+        third = {m.split(".")[0] for m in summ["third_party"]}
+        assert third == _FROZEN_CLOSURE["third_party"], (
+            "the moving trees' third-party set moved — requirements-"
+            "webui.txt AND SPINOFF.md §13 must move with it")
+        # no parse errors, and the launcher IS walked (the first audit
+        # run silently skipped it — webui.py vs the webui package)
+        assert "webui.py" in blob["modules"]
+        assert "uvicorn" in blob["modules"]["webui.py"]["third_party"]
+
+    def test_the_committed_manifest_snapshot_is_current(self):
+        """docs/webui/spinoff-closure-v2.2.2.2.json is the FROZEN
+        snapshot the doc cites — it must exist and carry the same
+        summary the live walk produces (regenerate + re-freeze after
+        any deliberate surface change)."""
+        snap = (REPO / "docs" / "webui"
+                / "spinoff-closure-v2.2.2.2.json")
+        assert snap.exists()
+        blob = _json.loads(snap.read_text(encoding="utf-8"))
+        assert blob["summary"]["modules"] == _FROZEN_CLOSURE["modules"]
+        assert blob["version"] == "v2.2.2.2"

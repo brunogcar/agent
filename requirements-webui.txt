@@ -1,0 +1,56 @@
+# ════════════════════════════════════════════════════════════════════════
+# requirements-webui.txt — [v2.2.2.2] The WebUI-only dependency subset
+# ════════════════════════════════════════════════════════════════════════
+# SPINOFF.md §6 Phase 1's packaging-trial subset — shipped early
+# (v2.2.2.2, the real spinoff-prep round). The set is NOT hand-waved:
+# every line maps to a MEASURED import in the moving trees
+# (webui/ + skills/ + data_sources/ + the launcher + the §4.7 compat
+# chain), frozen by scripts/spinoff_closure_audit.py at
+# docs/webui/spinoff-closure-v2.2.2.2.json — regenerate + re-freeze
+# after any deliberate surface change (tests/webui/test_boundary.py::
+# TestTheV2222ClosureAudit is the gate).
+#
+# The DELIBERATE OMISSIONS (the plan's older list corrected by the
+# audit — the standalone needs NONE of these):
+#   langgraph / langchain-core / chromadb / tiktoken / mcp / fastmcp —
+#     the agent's LLM/MCP stack; the WebUI talks to engines directly.
+#   pandas / numpy — the plan's §6 list carried them, but the MEASURED
+#     moving trees import NEITHER (pandas/numpy ride the agent's
+#     sandbox allow-list, not the webui/skills/data_sources code).
+#   beautifulsoup4 / pyyaml / playwright — scraping + workflow stack;
+#     not imported by the moving trees.
+#   fpdf2 / python-pptx / docx — the agent's report writers.
+#
+# The deliberate INCLUSIONS that look like agent deps (they answer the
+# §4.7 compat chain — the compat packages carry them):
+#   python-dotenv — core.config (the compat package) loads .env with it.
+#   pydantic — core.br_validator (moves AS-IS per §4.7) is stdlib +
+#     pydantic; the config models ride it too.
+#   tzdata — zoneinfo (America/Sao_Paulo) needs it on Windows; Linux
+#     serves it from the system.
+# ════════════════════════════════════════════════════════════════════════
+
+# ── The web stack (the app itself) ─────────────────────────────────────────
+fastapi                      # the app framework — webui/app.py + routes/
+uvicorn                      # the server — webui.py (the launcher)
+jinja2                       # templates — webui/templating.py (via
+                             #   fastapi.templating.Jinja2Templates)
+starlette                    # direct: starlette.concurrency (fastapi dep
+                             #   anyway — pinned because imported by name)
+markupsafe                   # Markup escaping — webui/templating.py
+
+# ── HTTP clients (the data_sources sync engines + the live quotes) ─────────
+requests                     # the CVM/B3/DDM sync engines' HTTP
+httpx                        # the live quotes chain + async paths
+
+# ── Document readers (the nota-import + sheet-import families) ──────────────
+pdfplumber                   # the primary PDF reader — nota_import
+pypdf                        # the lazy PDF fallback — nota_import
+openpyxl                     # the sheet import/export — sheet_import
+
+# ── The §4.7 compat chain's own needs ──────────────────────────────────────
+python-dotenv                # .env loading — the core.config compat package
+pydantic>=2.0                # validation — core.br_validator (moves as-is)
+
+# ── Platform shims ─────────────────────────────────────────────────────────
+tzdata; sys_platform == "win32"   # zoneinfo's Windows backing store

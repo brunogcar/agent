@@ -610,8 +610,22 @@ def validate_section(sec: Any, path: str = "section") -> list[str]:
         if not isinstance(sec.get("classification"), str):
             issues.append(f"{path}.classification: needs a str")
         nums = sec.get("nums")
-        if nums is not None and not isinstance(nums, list):
-            issues.append(f"{path}.nums: needs a list[str]")
+        if nums is not None:
+            # [v2.2.2.2] openai's LOW — the declared shape is
+            # nums: [str, …] (the error message itself says list[str])
+            # but the check only pinned the LIST half: an object
+            # element sailed through and the renderer's
+            # .join(' · ') printed "[object Object]" — a hole in the
+            # validator, not a payload defect. None stays valid (the
+            # card's own empty state).
+            if not isinstance(nums, list):
+                issues.append(f"{path}.nums: needs a list[str]")
+            else:
+                for ni, item in enumerate(nums):
+                    if not isinstance(item, str):
+                        issues.append(
+                            f"{path}.nums[{ni}]: needs a str "
+                            f"(got {type(item).__name__})")
         unknown = set(sec) - _CONS_KEYS
         if unknown:
             issues.append(f"{path}: unknown keys {sorted(unknown)}")

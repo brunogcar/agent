@@ -33,6 +33,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
+from tests.webui.js_bundle import WEBUI_JS
 
 
 def _read(rel: str) -> str:
@@ -138,7 +139,7 @@ class TestTheTickerExtraFamily(unittest.TestCase):
     def setUp(self):
         self.SVC = _read("webui/services/tickers.py")
         self.TPL = _read("webui/templates/pages/ticker.html")
-        self.JS = _read("webui/static/js/app.js")
+        self.JS = WEBUI_JS
 
     def test_the_extra_section_payload(self):
         """extra_section — one subtab per bucket, the five counts ride
@@ -166,7 +167,7 @@ class TestTheSimWidgetPerAccount(unittest.TestCase):
     cleared")."""
 
     def setUp(self):
-        self.JS = _read("webui/static/js/app.js")
+        self.JS = WEBUI_JS
         self.HOME = _read("webui/services/home.py")
         self.CSS = _read("webui/static/css/app.css")
 
@@ -353,7 +354,7 @@ class TestTheExtraRealDataPass(unittest.TestCase):
         self.EXTRA = _read("webui/services/extra.py")
         self.TK = _read("webui/services/tickers.py")
         self.PAGES = _read("webui/routes/pages.py")
-        self.JS = _read("webui/static/js/app.js")
+        self.JS = WEBUI_JS
         self.VIEWS = _read("webui/services/portfolio_views.py")
 
     def test_the_full_snapshot_sync(self):
@@ -547,7 +548,7 @@ class TestTheGoalGradMilestone(unittest.TestCase):
     journey spot (50/t of the fill's width), never a fixed 60%."""
 
     def test_the_milestone_position(self):
-        js = _read("webui/static/js/app.js")
+        js = WEBUI_JS
         self.assertIn("Math.round(50 / t)", js)
 
 
@@ -733,7 +734,7 @@ class TestTheV2212Round(unittest.TestCase):
         self.EXTRA = _read("webui/services/extra.py")
         self.TK = _read("webui/services/tickers.py")
         self.VIEWS = _read("webui/services/portfolio_views.py")
-        self.JS = _read("webui/static/js/app.js")
+        self.JS = WEBUI_JS
         self.SYNC = _read("data_sources/b3/api/sync_engine.py")
         self.DQ = _read("data_sources/b3/cotahist/derivatives_query.py")
         self.VOCAB = _read("skills/_colors/vocab.py")
@@ -1044,7 +1045,7 @@ class TestTheV2213Round(unittest.TestCase):
         self.NAV = _read("webui/nav.py")
         self.REG = _read("webui/adapters/registry.py")
         self.TPL = _read("webui/templates/partials/tab_extra.html")
-        self.JS = _read("webui/static/js/app.js")
+        self.JS = WEBUI_JS
         self.CSS = _read("webui/static/css/app.css")
 
     # ── the sim widget's dead-select fix (the user's bug) ────────────
@@ -1447,8 +1448,7 @@ class TestTheV22110Round(unittest.TestCase):
             encoding="utf-8")
         self.TK = Path("webui/services/tickers.py").read_text(
             encoding="utf-8")
-        self.JS = Path("webui/static/js/app.js").read_text(
-            encoding="utf-8")
+        self.JS = WEBUI_JS
 
     @staticmethod
     def _build_termo_root(tmp: Path) -> None:
@@ -2352,7 +2352,7 @@ class TestTheV22112Round(unittest.TestCase):
     def setUp(self):
         self.EXTRA = _read("webui/services/extra.py")
         self.TK = _read("webui/services/tickers.py")
-        self.JS = _read("webui/static/js/app.js")
+        self.JS = WEBUI_JS
         self.BASE = _read("webui/templates/base.html")
 
     @staticmethod
@@ -3366,7 +3366,7 @@ class TestTheV2218Round(unittest.TestCase):
     def setUp(self):
         self.EXTRA = _read("webui/services/extra.py")
         self.CONTRACT = _read("webui/adapters/contract.py")
-        self.JS = _read("webui/static/js/app.js")
+        self.JS = WEBUI_JS
         self.CSS = _read("webui/static/css/app.css")
 
     def test_block_trading_is_the_current_tickers_own_lots(self):

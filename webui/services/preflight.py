@@ -53,6 +53,8 @@ _WORST = {_OK: 0, _WARN: 1, _FAIL: 2}
 
 # Vendor assets the shell loads on every page (base.html) — a broken
 # install (missing file) means a blank page, so this is a hard fail.
+# [v2.2.2.2] app.js is NINE ordered modules now (the app.js split —
+# docs/webui/SPINOFF.md §13): the whole family must exist.
 _VENDOR_ASSETS = (
     "vendor/htmx.min.js",
     "vendor/alpine.min.js",
@@ -60,7 +62,15 @@ _VENDOR_ASSETS = (
     "vendor/hammer.min.js",
     "vendor/chartjs-plugin-zoom.min.js",
     "css/app.css",
-    "js/app.js",
+    "js/modules/00-bootstrap.js",
+    "js/modules/10-flight-charts.js",
+    "js/modules/20-company-charts.js",
+    "js/modules/30-ticker-tools.js",
+    "js/modules/40-sim-widgets.js",
+    "js/modules/50-grid-system.js",
+    "js/modules/60-alerts-global.js",
+    "js/modules/70-carteira-page.js",
+    "js/modules/80-settings-boot.js",
 )
 
 _MIN_PY = (3, 10)          # codebase uses PEP 604 unions (int | None)

@@ -23,12 +23,13 @@ Run:  python -m pytest tests/webui/test_colors_registry.py -v
 """
 from __future__ import annotations
 
+from tests.webui.js_bundle import WEBUI_JS
+from tests.webui.js_bundle import REPO
 import json
 import re
 
 import pytest
 
-from tests.webui.conftest import APP_JS  # noqa: F401
 
 
 # ── 1. The vocab registry (skills/_colors/vocab.py) ─────────────────────────
@@ -116,7 +117,7 @@ def test_vocab_ativo_scheme():
 
 def _js_dict(name: str) -> dict:
     """Extract a JSON-parseable dict literal from app.js by name."""
-    src = APP_JS.read_text(encoding="utf-8")
+    src = WEBUI_JS
     m = re.search(r"var\s+" + name + r"\s*=\s*(\{[^;]+?\})\s*;", src, re.S)
     assert m, f"{name} not found in app.js"
     return json.loads(m.group(1))
@@ -144,7 +145,7 @@ def test_bdr_ending_range_31_39():
     assert ticker_suffix_color("XPBR31") == "#ea580c"
     assert ticker_suffix_color("A1MD34") == "#ea580c"
     assert ticker_suffix_color("ROXO34") == "#ea580c"
-    js = APP_JS.read_text(encoding="utf-8")
+    js = WEBUI_JS
     assert "n >= 31 && n <= 39" in js
 
 
@@ -343,7 +344,7 @@ def test_app_js_renders_range_chips():
     """Anti-drift: app.js carries the row.chips rendering (the
     fundamentalist rows' cells) + the mediana chip fill — the client
     end of the skills/_colors payload."""
-    js = APP_JS.read_text(encoding="utf-8")
+    js = WEBUI_JS
     assert "row.chips && row.chips[i] && row.chips[i].bg" in js
     assert "m.chip && m.chip.bg" in js
     assert "dpa-chip" in js
@@ -355,12 +356,12 @@ def test_app_js_colors_direction_glyphs():
 color since v2.0.20 — the amber moved out) —
     exact-glyph cells only (the Focus Comp. columns), inside valNumHtml
     so every table/two_column/ratio_grid value path gets it."""
-    js = APP_JS.read_text(encoding="utf-8")
+    js = WEBUI_JS
     assert "if (t === '▲') return '<span class=\"val-pos\">▲</span>'" in js
     assert "if (t === '▼') return '<span class=\"val-neg\">▼</span>'" in js
     assert "if (t === '=') return '<span class=\"val-zero\">=</span>'" in js
-    css = APP_JS.parent.joinpath("..", "css", "app.css").resolve(). \
-        read_text(encoding="utf-8")
+    css = (REPO / "webui" / "static" / "css" / "app.css").read_text(
+        encoding="utf-8")
     assert ".val-pos { color: var(--color-success)" in css
     assert ".val-neg { color: var(--color-danger)" in css
     # [v2.0.20] a zero reads the DEFAULT text color (the user's ask —
@@ -894,7 +895,7 @@ def test_app_js_renders_the_color_box_header():
     column dicts — the COLOR-BOX header (the Ações Evolução bands): a
     one-hex or multi-hex `box` (a gradient strip), the range in the
     tooltip, and its own .th-arrow span so the sort never clobbers it."""
-    js = APP_JS.read_text(encoding="utf-8")
+    js = WEBUI_JS
     assert "th-color-box" in js
     assert "linear-gradient(90deg," in js
     # the sort arrow rides its own span (the legacy textContent rewrite
@@ -1156,7 +1157,7 @@ def test_the_js_family_mirror_matches_python():
     symbol wears ONE color on the Busca pane AND the Receipts subtab."""
     from skills._colors.vocab import (FAMILY_TICKER_COLORS,
                                       FUT_MONTH_SHADES)
-    js = APP_JS.read_text(encoding="utf-8")
+    js = WEBUI_JS
     # the four JS-mirrored families (the termo entry rides the T letter
     # rule — TK_SUFFIX_COLORS — not the family map)
     mirrored = ("receipts", "rights", "warrants", "block_trading")

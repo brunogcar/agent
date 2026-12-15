@@ -77,6 +77,10 @@ from webui.adapters.contract import (
 # ── the skill's data layer (single source of truth — same queries the
 #    static dashboard runs; no SQL duplication in the WebUI) ─────────────────
 from data_sources.cvm.vlmo.query_engine import query as _vlmo_query
+# [v2.2.2.2] the windowed twins (the carteira tab's own reads) —
+# top-level so the tests can seam them (the _vlmo_query convention).
+from data_sources.cvm.vlmo.query_engine import (
+    purchases_window, sales_window)
 from webui.ports import fmt_brl, fmt_int
 
 # [v1.28.6] The vocabulary color schemes moved to their ONE home —
@@ -627,13 +631,28 @@ class InsiderService:
         # movements than that in the 90 days (the weekly counts were
         # silently capped); a dedicated 400-row read walks the whole
         # window the section claims to cover.
+        # [v2.2.2.2] THE VENDAS TWIN (the user's SHUL4 ask: "besides
+        # Clusters de compra (semanas) add same to Cluster de vendas,
+        # both tables side by side if there is info, if not hide like
+        # you already do"): one generalized builder serves both sides;
+        # BOTH present → the pair rides ONE .val-pair-grid
+        # (pair_with_next — the proventos head pair's own pattern); a
+        # lone side renders alone; nothing clusters → neither section
+        # renders (the hide rule the compra section already owned).
         try:
             hist_all = _safe(_vlmo_query, company=tk, limit=400)
             _mv_all = (hist_all.get("movements")
                        if hist_all.get("status") == "ok" else None)
-            clusters = self._buy_clusters(_mv_all or movements)
-            if clusters:
-                sections.append(clusters)
+            buys = self._side_clusters(_mv_all or movements, "compra")
+            sells = self._side_clusters(_mv_all or movements, "venda")
+            if buys and sells:
+                buys["pair_with_next"] = True
+                sections.append(buys)
+                sections.append(sells)
+            elif buys:
+                sections.append(buys)
+            elif sells:
+                sections.append(sells)
         except Exception:
             pass
         return {"ticker": tk, "status": "ok", "kpis": kpis,
@@ -644,18 +663,23 @@ class InsiderService:
     _CLUSTER_WINDOW_DAYS = 90
     _CLUSTER_MIN = 3
 
-    def _buy_clusters(self, movements: list[dict]) -> dict[str, Any] | None:
-        """[v2.1.13] The week-bucketed compra-record clusters — a table
-        (Semana | Registros | Volume Total) over the last
-        _CLUSTER_WINDOW_DAYS days, the weeks with ≥ _CLUSTER_MIN
-        compra-records flagged. None when nothing clusters in the
-        window (the section simply does not render)."""
+    def _side_clusters(self, movements: list[dict],
+                       side: str) -> dict[str, Any] | None:
+        """[v2.2.2.2] The week-bucketed RECORDS clusters — one builder,
+        both sides ("compra" | "venda"): a table (Semana | Registros |
+        Volume Total) over the last _CLUSTER_WINDOW_DAYS days, the weeks
+        with ≥ _CLUSTER_MIN records of that side flagged. None when
+        nothing clusters in the window (the section simply does not
+        render — the hide rule). Was _buy_clusters (v2.1.13); the
+        vendas twin rides the same shape, the same honest REGISTROS
+        label."""
         from datetime import date as _date, timedelta as _td
+        want = _is_buy if side == "compra" else _is_sell
         cutoff = (_date.today()
                   - _td(days=self._CLUSTER_WINDOW_DAYS)).isoformat()
         weeks: dict[str, dict[str, Any]] = {}
         for m in movements or []:
-            if not _is_buy(m.get("Tipo_Movimentacao")):
+            if not want(m.get("Tipo_Movimentacao")):
                 continue
             d = str(m.get("Data_Movimentacao") or "")[:10]
             if not d or d < cutoff:
@@ -676,14 +700,15 @@ class InsiderService:
         rows = sorted(weeks.items())
         cols: list[Any] = [
             {"text": "Semana",
-             "tooltip": "Semana civil (segunda-feira) dos registros de compra."},
+             "tooltip": f"Semana civil (segunda-feira) dos registros "
+                        f"de {side}."},
             {"text": "Registros",
-             "tooltip": "Quantos REGISTROS de compra foram declarados na "
-                        "semana (registros, não pessoas — a VLMO não "
-                        "identifica o declarante)."},
+             "tooltip": f"Quantos REGISTROS de {side} foram declarados "
+                        "na semana (registros, não pessoas — a VLMO "
+                        "não identifica o declarante)."},
             {"text": "Volume Total",
-             "tooltip": "Soma dos volumes declarados dos registros de "
-                        "compra da semana (R$)."},
+             "tooltip": f"Soma dos volumes declarados dos registros "
+                        f"de {side} da semana (R$)."},
         ]
         table_rows: list[list[Any]] = []
         for wk, w in rows:
@@ -696,13 +721,13 @@ class InsiderService:
                 str(w["n"]),
                 fmt_brl(w["vol"]),
             ])
-        clustered = [w for _k, w in rows if w["n"] >= self._CLUSTER_MIN]
+        side_uc = "compra" if side == "compra" else "venda"
         return table_section(
-            "Clusters de compra (semanas)",
+            f"Clusters de {side_uc} (semanas)",
             cols,
             table_rows,
             description=(
-                f"Os registros de compra dos últimos "
+                f"Os registros de {side_uc} dos últimos "
                 f"{self._CLUSTER_WINDOW_DAYS} dias agrupados por semana "
                 f"civil — {self._CLUSTER_MIN} ou mais registros na mesma "
                 "semana acendem ⚠️ (a leitura é de REGISTROS declarados à "
@@ -1286,3 +1311,113 @@ class InsiderService:
 
         return {"ticker": tk, "status": "ok", "kpis": kpis,
                 "sections": sections}
+
+    # ── [v2.2.2.2] the 💼 Carteira's 🕵️ Insiders tab (the user's ask:
+    #    "add relative info about insiders actions related to the
+    #    companies each carteira holds — besides clusters for now lets
+    #    do just clusters eventually we can expand to add Últimas
+    #    Movimentações as well") — the portfolio-scoped cluster read:
+    #    for every HELD ticker, both sides' weekly clusters, one
+    #    CHRONOLOGICAL list (week asc → ticker → side), the honest
+    #    REGISTROS label throughout. ──────────────────────────────────
+
+    def portfolio_clusters(self, scope: str) -> dict[str, Any]:
+        """The carteira tab's payload: cluster rows for the held
+        tickers of the scope, chronological. Shape (the tab's own
+        renderer consumes it directly — NOT the generic section
+        contract; the payload is one flat table feed):
+
+        {"status": "ok", "scope": scope, "window_days": 90,
+         "rows": [{ticker, side, week_br, count, vol_br, href}],
+         "empty": str (when no cluster fires),
+         "failed": [tickers the VLMO read raised for]}
+        """
+        from datetime import date as _date, timedelta as _td
+        try:
+            from webui.ports import brazil_now as _brazil_now
+            _bnow = _brazil_now()
+        except Exception:
+            _bnow = None
+        today = (_bnow.date() if _bnow is not None else _date.today())
+        cutoff = (today
+                  - _td(days=self._CLUSTER_WINDOW_DAYS)).isoformat()
+
+        # the scope's held tickers (long, > 0) — the positions read's
+        # own scope walk (the same source every carteira view rides)
+        held: list[str] = []
+        try:
+            from webui.services.portfolio import portfolio_service
+            pos = portfolio_service().positions(scope)
+            for p in (pos or {}).get("positions") or []:
+                try:
+                    qty = float(p.get("qty") or 0.0)
+                except (TypeError, ValueError):
+                    continue
+                if qty > 1e-9 and p.get("ticker"):
+                    held.append(str(p["ticker"]))
+        except Exception as e:
+            _log_err("portfolio_clusters held read", e)
+            return {"status": "error",
+                    "_error": "Não foi possível ler as posições do "
+                              f"escopo ({scope})."}
+        held = sorted(set(held))
+
+        rows: list[dict[str, Any]] = []
+        failed: list[str] = []
+        readers = (("compra", purchases_window),
+                   ("venda", sales_window))
+        for tk in held:
+            for side, reader in readers:
+                try:
+                    res = reader(tk, cutoff)
+                except Exception:
+                    failed.append(tk)
+                    continue
+                if not isinstance(res, dict) or res.get("status") != "ok":
+                    continue
+                weeks: dict[str, dict[str, Any]] = {}
+                for m in res.get("movements") or []:
+                    d = str(m.get("Data_Movimentacao") or "")[:10]
+                    if not d or d < cutoff:
+                        continue
+                    try:
+                        dd = _date.fromisoformat(d)
+                    except ValueError:
+                        continue
+                    wk = (dd - _td(days=dd.weekday())).isoformat()
+                    w = weeks.setdefault(wk, {"n": 0, "vol": 0.0})
+                    w["n"] += 1
+                    try:
+                        w["vol"] += float(m.get("Volume") or 0.0)
+                    except (TypeError, ValueError):
+                        pass
+                for wk, w in sorted(weeks.items()):
+                    if w["n"] < self._CLUSTER_MIN:
+                        continue  # below the bar → not a cluster
+                    rows.append({
+                        "ticker": tk,
+                        "side": side,
+                        "week": wk,
+                        "week_br": _fmt_date(wk),
+                        "count": w["n"],
+                        "vol_br": fmt_brl(w["vol"]),
+                        "href": f"/webui/company/{tk}/insiders",
+                    })
+        # CHRONOLOGICAL (the user's ask): week asc, then ticker, then
+        # side — the timeline read, newest last.
+        rows.sort(key=lambda r: (r["week"], r["ticker"], r["side"]))
+        out: dict[str, Any] = {
+            "status": "ok", "scope": scope,
+            "window_days": self._CLUSTER_WINDOW_DAYS,
+            "rows": rows,
+            "held": held,
+        }
+        if failed:
+            out["failed"] = sorted(set(failed))
+        if not rows:
+            out["empty"] = (
+                "Nenhum cluster de insider (≥ "
+                f"{self._CLUSTER_MIN} registros na mesma semana) nos "
+                f"últimos {self._CLUSTER_WINDOW_DAYS} dias nos papéis "
+                "mantidos por este escopo.")
+        return out

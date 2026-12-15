@@ -14,6 +14,7 @@ from __future__ import annotations
 import pytest
 
 from tests.webui.conftest import _seed, _tx
+from tests.webui.js_bundle import WEBUI_JS
 
 
 # ══════════════════════════════════════════════════════════════════════════
@@ -132,6 +133,16 @@ def test_contract_proventos_card_sections_are_named():
     assert validate_section(bad2)
     # a still-unknown type keeps flagging (the vocabulary is not open-ended)
     assert validate_section({"type": "nova_coisa", "title": "?"})
+    # [v2.2.2.2] openai's LOW — the ELEMENTS are part of the contract:
+    # a non-str nums entry (the renderer's .join(' · ') would print
+    # "[object Object]") reports with its index; nums: None stays valid
+    bad3 = {"type": "consistencia", "title": "C",
+            "classification": "estável",
+            "nums": ["ok", {"not": "a str"}, 7]}
+    issues3 = validate_section(bad3)
+    assert any("nums[1]: needs a str (got dict)" in i for i in issues3)
+    assert any("nums[2]: needs a str (got int)" in i for i in issues3)
+    assert validate_section({**cons, "nums": None}) == []
 
 
 def test_dispatch_path_validates_a_typo():
@@ -499,8 +510,7 @@ def test_contract_v220_link_forms():
 
     # the client half: the renderer anchors relative paths
     from pathlib import Path as _P
-    js = (_P(__file__).resolve().parents[2] / "webui" / "static" /
-          "js" / "app.js").read_text(encoding="utf-8")
+    js = WEBUI_JS
     # app.js anchors "/path" but never "//host" — the char class
     # [^/] rejects the protocol-relative form
     want = "/^" + chr(92) + "/[^/]/.test(cell.link)"
@@ -674,3 +684,47 @@ class TestV2203ReviewFixes:
         assert card["items"]
         assert "SEM data de referência" in card["items"][0]["due_br"]
         assert card["items"][0]["flag"] == "⚠️"
+
+
+# ═══ [v2.2.2.2] THE --standalone SMOKE MODE (Phase 1's early proof) ═══════
+class TestTheV2222StandaloneSmokeMode:
+    """SPINOFF.md §6 Phase 1's bootstrap-trial proof, shipped early:
+    WEBUI_STANDALONE=1 boots the app WITHOUT the agent gateway mount —
+    the §4.1 cut line dropped exactly as the spin-off drops it. The
+    default behavior is untouched (the mount stays)."""
+
+    def test_stalone_env_skips_the_gateway_mount(self, monkeypatch):
+        from fastapi.testclient import TestClient
+        from webui.app import create_app
+        monkeypatch.setenv("WEBUI_STANDALONE", "1")
+        app = create_app()
+        paths = {r.path for r in app.routes}
+        for gone in ("/chat", "/task", "/ws"):
+            assert gone not in paths, (
+                f"{gone} mounted in standalone smoke mode — the cut "
+                "line does not drop cleanly")
+        # the WebUI itself answers (the app is whole without the mount)
+        client = TestClient(app, base_url="http://127.0.0.1:8000")
+        assert client.get("/webui").status_code in (200, 307, 302)
+
+    def test_default_env_keeps_the_gateway_mount(self):
+        from fastapi.testclient import TestClient
+        from webui.app import create_app
+        app = create_app()
+        paths = {r.path for r in app.routes}
+        assert "/chat" in paths, (
+            "the default boot lost the gateway mount — the in-repo "
+            "feature must keep working until the cut")
+
+    def test_the_launcher_flag_sets_the_env_channel(self):
+        """webui.py --standalone → WEBUI_STANDALONE=1 (the env channel
+        the factory-mode app reads — the --no-sync pattern)."""
+        from pathlib import Path as _P
+        src = (_P(__file__).resolve().parents[2] / "webui.py").read_text(
+            encoding="utf-8")
+        assert '"--standalone"' in src
+        assert 'os.environ["WEBUI_STANDALONE"] = "1"' in src
+        # the app half consumes the channel
+        app_src = (_P(__file__).resolve().parents[2] / "webui" / "app.py"
+                   ).read_text(encoding="utf-8")
+        assert 'os.environ.get("WEBUI_STANDALONE") == "1"' in app_src

@@ -39,8 +39,23 @@ market cap, shares). The registration tables live in the Visão Geral tab.
            grow the header the round promised to keep flat): "Full name ·
            nome de pregão" — ONE ellipsis line, the trade name in its
            muted 13px tone as the line's own tail. The block stays TWO
-           lines, the header stays the same height, the info stays. #}
-        <div class="name">{{ header.name }}{% if header.trade_name and header.trade_name != header.name %} <span class="tn">· {{ header.trade_name }}</span>{% endif %}</div>
+           lines, the header stays the same height, the info stays.
+           [v2.2.2.2] openai's follow-up LOW — THE EMPTY-NAME CASE: an
+           empty legal name with a trade name used to render a line
+           beginning with the bare separator "· trade" — the trade name
+           is the FALLBACK now (only both-present-and-different pairs
+           get the "· " join). #}
+        {% if header.name %}
+          {% if header.trade_name and header.trade_name != header.name %}
+          <div class="name">{{ header.name }} <span class="tn">· {{ header.trade_name }}</span></div>
+          {% else %}
+          <div class="name">{{ header.name }}</div>
+          {% endif %}
+        {% elif header.trade_name %}
+          <div class="name">{{ header.trade_name }}</div>
+        {% else %}
+          <div class="name"></div>
+        {% endif %}
       </div>
     </div>
   </div>

@@ -1483,7 +1483,7 @@ def test_v210_grid_seed_migrates_the_legacy_lists(tmp_path, monkeypatch):
         {"key": "cash", "title": "📅 Caixa — próximos 30 dias"},
         {"key": "market", "title": "🌐 Alertas de mercado"},
         {"key": "insider_cluster",
-         "title": "🏢 Registros de compra (insiders)"},
+         "title": "🏢 Registro de cluster (insiders)"},
         {"key": "div_stopped", "title": "⚠️ Proventos que pararam"},
         # [v2.2.1.16] the roadmap pair — the DPA-cut rule + the
         # results radar (the ⚠️ family's own new cards)
@@ -2142,9 +2142,12 @@ class TestV2113MarketAlertsCard:
 
 
 class TestV2113InsiderClusterCard:
-    """🏢 Registros de compra (insiders) — the VLMO compra-records of the
-    HELD tickers clustered by week (the honest label: REGISTROS, never
-    insiders — the VLMO table carries no stable person identifier)."""
+    """[v2.2.2.2] 🏢 Registro de cluster (insiders) — the VLMO records
+    (BOTH sides — compra ∥ venda) of the HELD tickers clustered by
+    week, displayed CHRONOLOGICALLY, each row on the ticker pill +
+    linked to the company's Insiders page (the honest label stays
+    REGISTROS, never insiders — the VLMO table carries no stable person
+    identifier)."""
 
     def test_no_book_reads_empty(self, tmp_path, monkeypatch):
         from tests.webui.conftest import _isolated_settings
@@ -2216,9 +2219,15 @@ class TestV2113InsiderClusterCard:
         card = _h.HomeService._insider_cluster_card()
         assert card["items"], "the 3-record weekly cluster should fire"
         row = card["items"][0]
-        assert row["code"] == "PETR4"
+        # [v2.2.2.2] the RENAMED card's row shape: the ticker-pill
+        # branch (ticker + side badge + the per-item insiders link)
+        assert row["ticker"] == "PETR4"
+        assert row["type_label"] == "compra"
+        assert row["type_key"] == "compras"
+        assert row["href"] == "/webui/company/PETR4/insiders"
         assert "3 registros" in row["value_br"]
         assert "semana de" in row["due_br"]
+        assert card["title"] == "🏢 Registro de cluster (insiders)"
 
     def test_two_records_do_not_fire(self, tmp_path, monkeypatch):
         """The bar is ≥3 in the SAME week — two is noise."""
@@ -4045,3 +4054,68 @@ class TestV2218RadarMetricParse:
         # ticker's row stands
         assert [it["code"] for it in card["items"]] == ["PETR4"]
         assert "degraded" not in card
+
+
+class TestV2222InsiderClusterCardBothSides:
+    """[v2.2.2.2] the RENAMED card's new contract: vendas fire too,
+    the display is CHRONOLOGICAL (week asc — not the old -count
+    order), and both sides' rows carry the per-item insiders link."""
+
+    def test_venda_cluster_fires_and_orders_chronologically(
+            self, tmp_path, monkeypatch):
+        from datetime import date, timedelta
+        from tests.webui.conftest import _isolated_settings
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+        import webui.services.home as _h
+        monkeypatch.setattr(
+            _h, "HomeService", type(
+                "HS", (homemod.HomeService,), {
+                    "_held_tickers": staticmethod(lambda: {"PETR4"})}))
+        from datetime import datetime as _dt
+        _frozen = _dt.fromisoformat("2026-12-08T16:30:00")
+        monkeypatch.setattr("webui.ports.brazil_now",
+                            lambda: _frozen, raising=True)
+        _today = date(2026, 12, 8)
+        last_mon = _today - timedelta(days=_today.weekday() + 7)
+        prev_mon = last_mon - timedelta(days=7)
+
+        def _rows(week0, n, side):
+            return [
+                {"Data_Movimentacao": (week0 + timedelta(days=i % 4)
+                                       ).isoformat(),
+                 "Tipo_Movimentacao": side, "Volume": 10.0}
+                for i in range(n)]
+
+        # compras: one cluster LAST week; vendas: one cluster LAST week
+        # + a SMALLER one the week BEFORE — chronological order puts
+        # the older venda week FIRST (the old card sorted -count: the
+        # 4-record week would win).
+        monkeypatch.setattr(
+            "data_sources.cvm.vlmo.query_engine.purchases_window",
+            lambda company, since_iso, **kw: {
+                "status": "ok", "company": company,
+                "movements": _rows(last_mon, 3, "Compra à vista")})
+        monkeypatch.setattr(
+            "data_sources.cvm.vlmo.query_engine.sales_window",
+            lambda company, since_iso, **kw: {
+                "status": "ok", "company": company,
+                "movements": _rows(prev_mon, 4, "Venda")
+                + _rows(last_mon, 3, "Venda à vista")})
+        card = _h.HomeService._insider_cluster_card()
+        assert card["title"] == "🏢 Registro de cluster (insiders)"
+        items = card["items"]
+        assert len(items) == 3
+        # CHRONOLOGICAL: the older venda week (prev_mon) rides FIRST
+        # (the old card's order was -count — the 4-record venda week
+        # would have won); inside the SAME week the sort is ticker,
+        # then side ("compra" < "venda").
+        assert items[0]["type_label"] == "venda"   # prev week (4 recs)
+        assert items[1]["type_label"] == "compra"  # last week
+        assert items[2]["type_label"] == "venda"   # last week
+        assert items[0]["href"] == "/webui/company/PETR4/insiders"
+        assert items[0]["ticker"] == "PETR4"
+        # the sort key is the ISO week first (the honest chronological
+        # contract — the old card's key was -count, the user's report)
+        assert items[0]["sort"][0] < items[1]["sort"][0] <= items[2]["sort"][0]
+        assert items[1]["sort"][:2] == items[2]["sort"][:2]
+        assert items[1]["sort"][2] < items[2]["sort"][2]  # compra < venda

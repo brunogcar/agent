@@ -14,6 +14,7 @@ test_v2112_round.py::TestAdjustedCostPerLot.
 Run:  python -m pytest tests/webui/test_carteira_proventos.py -v"""
 
 from __future__ import annotations
+from tests.webui.js_bundle import WEBUI_JS
 
 from datetime import date, timedelta
 import pytest
@@ -1405,8 +1406,7 @@ class TestV2115Projection12mStatus:
 # ── the proventos refactor: Visão geral + the URLs ───────────────────────
 
 class TestV2208ProventosVisao:
-    JS = (REPO / "webui" / "static" / "js" / "app.js"
-          ).read_text(encoding="utf-8")
+    JS = WEBUI_JS
     ROUTES = (REPO / "webui" / "routes" / "pages.py"
               ).read_text(encoding="utf-8")
 
@@ -1503,8 +1503,7 @@ class TestV2208IncomeGoalPayload:
 # ── the proventos Visão geral: goal row, legends, palette, save honesty ──
 
 class TestV2209ProventosVisao:
-    JS = (REPO / "webui" / "static" / "js" / "app.js"
-          ).read_text(encoding="utf-8")
+    JS = WEBUI_JS
     CSS = (REPO / "webui" / "static" / "css" / "app.css"
            ).read_text(encoding="utf-8")
 

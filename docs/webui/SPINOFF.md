@@ -987,3 +987,191 @@ test owns that invariant now.
   churn the no-break contract forbids. Recorded here as the FIRST
   Phase-1 candidate with its measured size.
 - No `webui/ports.py` repoint, no packaging trial — unchanged.
+
+
+## 13 · The v2.2.2.2 spinoff-prep round (Phase 0.5 + Phase 1's seed + Phase 1.5's first installment)
+
+The user's directive ("we can organize the files, functions to be more
+effective" — still NOT cutting, still not breaking the agent repo)
+gets its first PREP-phase round: Phase 0.5 (the closure audit),
+Phase 1's packaging seed, and Phase 1.5's first JS installment all
+ship EARLY, inside the moving surface, with `main` green throughout.
+The round also carries the user's SHUL4 asks and the v2.2.2.1 review
+fixes (§13.4). The rule from §11.3 holds: nothing moves, nothing
+renames, nothing breaks.
+
+### 13.1 Phase 0.5 — the closure audit (the measured freeze)
+
+`scripts/spinoff_closure_audit.py` walks the COMPLETE import closure of
+the moving trees — `webui/` + `skills/` + `data_sources/` + the
+launcher (`webui.py`, becomes `run.py` at the cut) + the §4.7 compat
+chain — read-only, zero behavior change, and freezes it into the
+manifest `docs/webui/spinoff-closure-v2.2.2.2.json`. THE numbers:
+
+- **585 modules** walked, **1,798 internal edges** (inside the moving
+  set — the standalone's own import graph).
+- **95 agent-only edges over 23 distinct modules** (the compat
+  question §4.7 must answer): the `core.config` + `core.config_backend.*`
+  family (12 modules), `core.br_validator` (41 importers — the widest
+  edge in the closure), `core.tracer` (8), `tools.report_ops.formats`
+  (20), plus the audit's two NEW finds beyond §4.7's table — the root
+  `registry.py` (2 importers) and the investsite fetcher's
+  `tools.browser_ops.factory/loop/state` chain.
+- **The third-party set** (top-level): dotenv, fastapi, httpx,
+  markupsafe, openpyxl, pdfplumber, pydantic, pypdf, requests,
+  starlette, uvicorn — eleven packages, and NOT ONE more
+  (requirements-webui.txt's source of truth is THIS set, measured —
+  not §6's older hand-waved list).
+- **60 dynamic string imports flagged, not trusted** — the
+  `sync_engine` / `query_engine` / `status_reporter` string-constant
+  imports the static walk can still miss: flagged in the manifest, so
+  the cut's Phase-2 checklist re-verifies them by import, not by AST.
+- **0 parse errors.**
+
+The gate: `tests/webui/test_boundary.py::TestTheV2222ClosureAudit`
+re-runs the walk on every suite pass and pins the frozen summary —
+modules, the exact agent-only edge set, the third-party set. The
+numbers change → the surface moved → DECIDE, then re-freeze (this doc
+and the manifest move together, same as §4's inventory discipline:
+the manifest is the gate, the script only prints).
+
+### 13.2 Phase 1's seed (shipped early, INERT by design)
+
+- **`webui/pyproject.toml`** — the standalone packaging seed: pins the
+  name (`agent-webui`), the entry (`run.py` at the cut), the Python
+  floor (3.10 — the codebase's PEP 604 unions), the dependency subset
+  == requirements-webui.txt, the `test` extra (pytest, pytest-mock,
+  pytest-timeout), and `include-package-data` for templates/static —
+  everything the app serves at runtime ships IN the artifact. The
+  agent repo does NOT build or install from it (no tooling changed);
+  it exists so the packaging contract is DESIGNED, reviewed, and
+  pinned BEFORE the cut, not discovered during it. At Phase 3 it moves
+  to the standalone repo root and gains the wheel build + CI.
+- **`requirements-webui.txt`** — the MEASURED subset, every line maps
+  to a manifest import. The DELIBERATE OMISSIONS (the plan's §6 list,
+  corrected by the audit): the agent's LLM/MCP stack (langgraph,
+  langchain-core, chromadb, tiktoken, mcp, fastmcp) — the WebUI talks
+  to engines directly; pandas/numpy — the MEASURED moving trees import
+  NEITHER (they ride the agent's sandbox allow-list, not webui code);
+  the scraping/workflow stack (beautifulsoup4, pyyaml, playwright).
+- **`webui.py --standalone`** — the smoke mode, Phase 1's
+  bootstrap-trial proof shipped early: `WEBUI_STANDALONE=1` (the env
+  channel, same pattern as `--no-sync` — factory mode + `--reload`
+  run in a child process) makes `webui/app.py` skip the agent gateway
+  mount — the §4.1 cut line, dropped exactly as the spin-off drops it,
+  with loopback + no-sync defaults. Every `--standalone` boot in the
+  agent repo is now a standing proof that the cut line is clean: no
+  other code path depends on the gateway being present. The default
+  mount is untouched.
+
+### 13.3 Phase 1.5's first installment — THE APP.JS SPLIT
+
+The one 31k-line `webui/static/js/app.js` is NINE ordered plain
+`<script>` tags now (`webui/static/js/modules/00-bootstrap.js` …
+`80-settings-boot.js` — bootstrap 734 · flight-charts 3,291 ·
+company-charts 6,690 · ticker-tools 3,877 · sim-widgets 1,534 ·
+grid-system 2,459 · alerts-global 283 · carteira-page 9,480 ·
+settings-boot 2,793). NO bundler, no SPA, no import/export — the
+standing constraint: plain ordered scripts share the global lexical
+scope exactly as the single file did, and the concatenation of the
+nine files in base.html's order IS the old app.js **byte-for-byte**
+(the split's construction guarantee).
+
+The tests read the bundle the same way the browser loads it:
+`tests/webui/js_bundle.py` derives the module list from base.html's
+OWN script tags, in order — the old direct `app.js` reads were a
+second copy of the truth the split would have silently broken.
+Cache-bump v=186→187; preflight's vendor-asset gate now fails on any
+missing module (a broken install means a blank page). The two
+remaining giants are the NEXT installments: `20-company-charts.js`
+(6,690) and `70-carteira-page.js` (9,480 — `initCarteiraPage` the
+single biggest construct in the codebase).
+
+Why the split matters to the SPIN-OFF: the standalone's JS must be
+reviewable in modules before Phase 3's copy — one 31k-line file is
+unreviewable; nine ordered files with names are a map.
+
+### 13.4 The round's riders (the user asks + the v2.2.2.1 reviews)
+
+- **SHUL4 — Clusters de venda**: the insiders page's compra clusters
+  gain their venda twin, side-by-side, the hide-when-empty rule
+  shared (`_side_clusters` — one builder, both sides, the window is
+  the clusters' own).
+- **SHUL4 — the Painel widget renamed** 🏢 **Registro de cluster
+  (insiders)**: compra ∥ venda both sides, chronological, ticker
+  theme, linked to the insiders page.
+- **SHUL4 — 💼 Carteira's 🕵️ Insiders tab**: the portfolio-scoped
+  cluster read (`portfolio_clusters` — the weekly clusters for the
+  companies the carteira holds, "besides clusters for now lets do
+  just clusters").
+- **openai MEDIUM — the VLMO `_IDX_TRIED` latch**: the flag latched
+  BEFORE the attempt, so a transient SQLITE_BUSY (a concurrent sync
+  holding the write lock on the first read) suppressed the index
+  build for the whole process life. Now a state machine: 0 = not
+  attempted (retries the next read — no sleep, the natural backoff is
+  the arrival of the next request), 1 = ENSURED (latched only AFTER
+  both CREATE INDEX statements AND the commit), 2 = gave up (after 3
+  attempts — read-only filesystem or a broken db stops paying the
+  write attempt; the next PROCESS tries again).
+- **openai LOWs**: the contract's `nums` list validates its ELEMENTS
+  now (an object element used to sail through and render
+  "[object Object]"); the identity card's empty-name case (an empty
+  legal name with a trade name rendered a line beginning with the
+  bare "·" separator — the trade name is the fallback now).
+- **ROADMAP.md**: the review-round registers reorganized into
+  per-version headers (the section is a readable index again).
+
+### 13.5 What this round deliberately did NOT do (the §11.3 discipline held)
+
+- No file moves, no renames, no new boundary-inventory entries — the
+  audit script + the modules/ split are ADDITIONS inside the moving
+  surface, not moves of it.
+- No wheel build, no CI, no `ports.py` repoint — the pyproject seed
+  is inert by design (§13.2).
+- The remaining giant JS splits (20-company-charts, 70-carteira-page)
+  stay for the next installments — mid-round churn is exactly what
+  the no-break contract forbids.
+- The §4.7 compat packages are DECIDED in §13.1's numbers but not
+  WRITTEN yet — that's Phase 1 proper (the packages land with the
+  cut, not before it).
+
+### 13.6 The external consultation (the user's ask — recorded, adjudicated)
+
+The user asked for a second opinion on the spinoff-prep approach from
+another LLM (consulted with the frozen facts, not the repo). Its
+verdict on the core: the "prep early inside the moving surface,
+inert by design, gate-tested" principle is sound; the measured gates
+(not hand-waved) are the strong part; the byte-for-byte JS split is
+"good stepping stone, NOT a dead end" (compatible with a later ES
+module migration precisely because equivalence is test-guaranteed).
+Its cut-PR answer doubles as the Phase 3 acceptance gate, by value:
+**the standalone's OWN closure walk must reproduce the frozen
+manifest** — the 95 agent-only edges gone, the 11-package third-party
+set exact, zero new dependencies, the 60 dynamic imports resolved.
+
+Adjudication of its suggestions (§10's rule — recorded, not litigated):
+
+- **ACCEPTED (future checklist, not this round's code)**: version
+  PINNING for the extracted subset (requirements-webui.txt rides
+  unpinned with the agent today — at the cut, pin what the wheel
+  build tests against); the audit should carry the environment/
+  config surface (env vars + config files the WebUI reads that the
+  agent does not — Phase 0.5's next regeneration); the standalone
+  needs a functional-equivalence run against the same test data as
+  the agent repo (the gates pin the GRAPH, not the behavior — the
+  suite itself is the equivalence instrument, so the standalone's CI
+  runs it).
+- **REJECTED (conflicts with the no-break discipline)**: the early
+  port of `core.br_validator` (its 41 importers make it the widest
+  compat edge, but an early port means a duplicate or a move —
+  exactly what §11.3 forbids; the compat package lands with the cut,
+  and the 41 importers' calls are already pinned by tests either
+  way). Same for the abstract `DataStore` interface NOW: §9b's plan
+  already keeps the per-family .db files behind the query engines'
+  own boundaries — a new abstraction layer pre-cut is churn without
+  a gate; the interface, if needed, is born in the standalone.
+- **ALREADY OWNED**: the dynamic imports' handling (§13.1: flagged
+  in the manifest for Phase 2's by-import re-verification — the
+  consult's ask is the manifest's existing field); build-time tools
+  (the moving trees carry their own assets — there IS no asset
+  pipeline; preflight's vendor gate is the build check).

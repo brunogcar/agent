@@ -115,7 +115,9 @@ sys.path.insert(0, str(REPO))
 # no agent fields).
 os.environ.setdefault("PLANNER_MODEL", "webui-test-local-model")
 
-APP_JS = REPO / "webui" / "static" / "js" / "app.js"
+# [v2.2.2.2] APP_JS retired with the app.js split — the test-side
+# read contract is tests/webui/js_bundle.py (base.html's script order
+# IS the bundle; test files import WEBUI_JS from it).
 
 # ── the bridge kit ───────────────────────────────────────────────────────────
 # The CNPJ constants the bridge-seeding fixtures share (the concept

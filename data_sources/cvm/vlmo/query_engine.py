@@ -36,6 +36,8 @@ from data_sources.cvm._db import cnpj_digits
 from data_sources.cvm._bridge import _resolve_via_bridge, _auto_sync_bridge
 from data_sources.cvm._db import connect_vlmo
 
+import threading
+
 # [v2.2.2.1] The ONE CNPJ normalization expression — the exact textual
 # shape the catalog's expression indexes carry (any drift between the
 # two silently costs the whole perf contract, so there is ONE home
@@ -43,10 +45,25 @@ from data_sources.cvm._db import connect_vlmo
 # the round's tests pin the two together).
 _CNPJ_NORM = "REPLACE(REPLACE(REPLACE(CNPJ_Companhia, '.', ''), '/', ''), '-', '')"
 
-# the once-per-process ensure flag (a failed attempt never retries —
-# a read-only filesystem or a busy db keeps answering on the old
-# plan; the next process tries again).
-_IDX_TRIED = False
+# [v2.2.2.1] The once-per-process ensure state — [v2.2.2.2] openai's
+# MEDIUM fix: the flag latched BEFORE the attempt, so a TRANSIENT
+# SQLITE_BUSY/locked (a concurrent sync holding the write lock on the
+# first read) suppressed the index build for the whole process life —
+# every later read kept the slow plan even after the lock cleared.
+# The state machine now distinguishes:
+#   0 = not yet attempted (retry on the next read)
+#   1 = ENSURED (only latched AFTER both CREATE INDEX statements AND
+#       the commit complete)
+#   2 = gave up (after _IDX_MAX_ATTEMPTS failed attempts — a read-only
+#       filesystem or a permanently-broken db stops paying the write
+#       attempt on every read; the next PROCESS tries again)
+# A transient failure retries on the NEXT read (no sleep — the natural
+# backoff is the arrival of the next request, bounded by the attempt
+# count), so the request itself never waits on the lock.
+_IDX_STATE = 0
+_IDX_ATTEMPTS = 0
+_IDX_MAX_ATTEMPTS = 3
+_IDX_LOCK = threading.Lock()
 
 
 def _ensure_query_indexes() -> None:
@@ -58,40 +75,46 @@ def _ensure_query_indexes() -> None:
     re-syncs on their own schedule, so the first insider read after
     the upgrade pays the one-time build here (~seconds at real scale;
     afterwards every query is an index seek). One writable connection,
-    ONCE per process; never creates the db (the not_synced contract
-    stays FileNotFoundError); never raises (any failure — a read-only
-    filesystem, a busy db, a locked WAL — just leaves the old plan
-    answering, and the flag means the next reader doesn't retry the
-    write mid-request).
+    at most _IDX_MAX_ATTEMPTS times per process; never creates the db
+    (the not_synced contract stays FileNotFoundError); never raises
+    (any failure — a read-only filesystem, a busy db, a locked WAL —
+    just leaves the old plan answering, and a TRANSIENT failure stays
+    retryable on the next read).
     """
-    global _IDX_TRIED
-    if _IDX_TRIED:
-        return
-    _IDX_TRIED = True
+    global _IDX_STATE, _IDX_ATTEMPTS
     import sqlite3
-    try:
-        # the LOCAL import re-reads the module attribute at call time —
-        # a monkeypatched vlmo_db_path (the test kit's own seam) lands
-        # here too, not the module-import copy taken at boot.
-        from data_sources.cvm._db import vlmo_db_path
-        if not vlmo_db_path().exists():
-            return            # not_synced stays the honest answer
-        conn = connect_vlmo(read_only=False)
+    with _IDX_LOCK:
+        if _IDX_STATE != 0:
+            return
         try:
-            conn.execute(
-                f"CREATE INDEX IF NOT EXISTS idx_vlmo_mov_cnpjn ON "
-                f"vlmo_movements({_CNPJ_NORM}, Data_Referencia, Versao)")
-            conn.execute(
-                f"CREATE INDEX IF NOT EXISTS idx_vlmo_doc_cnpjn ON "
-                f"vlmo_documents({_CNPJ_NORM}, Data_Referencia, Versao, "
-                f"Data_Entrega)")
-            conn.commit()
-        finally:
-            conn.close()
-    except (sqlite3.Error, OSError):
-        # a busy/locked/read-only db — the queries still answer on the
-        # old plan (slow, honest, never a crash)
-        pass
+            # the LOCAL import re-reads the module attribute at call time —
+            # a monkeypatched vlmo_db_path (the test kit's own seam) lands
+            # here too, not the module-import copy taken at boot.
+            from data_sources.cvm._db import vlmo_db_path
+            if not vlmo_db_path().exists():
+                _IDX_STATE = 2   # not_synced stays the honest answer —
+                return            # and there is nothing to index yet
+            conn = connect_vlmo(read_only=False)
+            try:
+                conn.execute(
+                    f"CREATE INDEX IF NOT EXISTS idx_vlmo_mov_cnpjn ON "
+                    f"vlmo_movements({_CNPJ_NORM}, Data_Referencia, Versao)")
+                conn.execute(
+                    f"CREATE INDEX IF NOT EXISTS idx_vlmo_doc_cnpjn ON "
+                    f"vlmo_documents({_CNPJ_NORM}, Data_Referencia, Versao, "
+                    f"Data_Entrega)")
+                conn.commit()
+                _IDX_STATE = 1    # ONLY success latches the ensured state
+            finally:
+                conn.close()
+        except (sqlite3.Error, OSError):
+            # a busy/locked/read-only db — the queries still answer on
+            # the old plan (slow, honest, never a crash). A TRANSIENT
+            # busy/locked stays RETRYABLE on the next read (openai's
+            # fix: only the attempt count bounds it, never a latch).
+            _IDX_ATTEMPTS += 1
+            if _IDX_ATTEMPTS >= _IDX_MAX_ATTEMPTS:
+                _IDX_STATE = 2
 
 
 def query(
@@ -186,6 +209,29 @@ def purchases_window(company: str, since_iso: str) -> dict:
         return {"status": "error",
                 "error": "company and since_iso are required"}
 
+    return _movements_window(company, since_iso, "Compra")
+
+
+def sales_window(company: str, since_iso: str) -> dict:
+    """[v2.2.2.2] The VENDAS twin of purchases_window — the same
+    dedicated windowed shape (dedupe anti-join, no delivery join,
+    three columns) for the Tipo_Movimentacao LIKE 'Venda%' records
+    (the prefix superset: venda, venda a vista, venda a descoberto…).
+    The Painel's renamed 🏢 Registro de cluster card + the Carteira's
+    new 🕵️ Insiders tab read both sides and display them
+    chronologically side by side."""
+    if not company or not since_iso:
+        return {"status": "error",
+                "error": "company and since_iso are required"}
+
+    return _movements_window(company, since_iso, "Venda")
+
+
+def _movements_window(company: str, since_iso: str,
+                      tipo_prefix: str) -> dict:
+    """[v2.2.2.2] The one windowed-read body behind purchases_window /
+    sales_window (the twins differ ONLY in the Tipo_Movimentacao
+    prefix — one home, zero forked SQL)."""
     _ensure_query_indexes()
     try:
         conn = connect_vlmo(read_only=True)
@@ -201,7 +247,7 @@ def purchases_window(company: str, since_iso: str) -> dict:
            FROM vlmo_movements m
            WHERE {_CNPJ_NORM.replace('CNPJ_Companhia', 'm.CNPJ_Companhia')} = ?
              AND m.Data_Movimentacao >= ?
-             AND m.Tipo_Movimentacao LIKE 'Compra%'
+             AND m.Tipo_Movimentacao LIKE ?
              AND NOT EXISTS (
                     SELECT 1 FROM vlmo_movements m2
                     WHERE {_CNPJ_NORM.replace('CNPJ_Companhia', 'm2.CNPJ_Companhia')}
@@ -210,7 +256,7 @@ def purchases_window(company: str, since_iso: str) -> dict:
                       AND CAST(m2.Versao AS INTEGER) > CAST(m.Versao AS INTEGER)
                  )
            ORDER BY m.Data_Movimentacao DESC""",
-            (cnpj, since_iso),
+            (cnpj, since_iso, f"{tipo_prefix}%"),
         ).fetchall()
         return {"status": "ok", "company": company, "cnpj": cnpj,
                 "count": len(rows),

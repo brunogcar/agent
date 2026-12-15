@@ -22,6 +22,10 @@ Usage:
     python webui.py --port 7860          # custom port
     python webui.py --reload             # dev mode (auto-restart on file change)
     python webui.py --no-sync            # skip the startup freshness CHECK
+    python webui.py --standalone         # [v2.2.2.2] spin-off smoke mode —
+                                         # boots WITHOUT the agent gateway
+                                         # mount (SPINOFF.md §6 Phase 1's
+                                         # bootstrap-trial proof)
 
 Security note [v1.5]: the app is loopback-only by default. To bind a
 non-loopback host (--host 0.0.0.0) you must ALSO set WEBUI_ALLOW_LAN=1 —
@@ -81,7 +85,25 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=8000, help="Port (default: 8000)")
     parser.add_argument("--reload", action="store_true", help="Dev mode: auto-restart on file change")
     parser.add_argument("--no-sync", action="store_true", help="Skip startup freshness check / auto-sync")
+    parser.add_argument("--standalone", action="store_true",
+                        help="[v2.2.2.2] Spin-off smoke mode (SPINOFF.md "
+                             "§6 Phase 1): boot WITHOUT the agent gateway "
+                             "mount — the §4.1 cut line dropped exactly as "
+                             "the spin-off drops it (loopback, no-sync).")
     args = parser.parse_args()
+
+    # ── [v2.2.2.2] The standalone smoke flag → the env channel the
+    # factory-mode app actually sees (same pattern as --no-sync: with
+    # --reload the app runs in a child process — an env var is the one
+    # channel that survives both). webui/app.py skips the gateway
+    # mount when it reads WEBUI_STANDALONE=1; the default mount is
+    # untouched. ──
+    if args.standalone:
+        os.environ["WEBUI_STANDALONE"] = "1"
+        if not args.no_sync:
+            # the smoke run wants a fast, quiet boot (no freshness
+            # walk) unless the operator explicitly asked for it
+            os.environ["WEBUI_NO_SYNC"] = "1"
 
     try:
         import uvicorn
