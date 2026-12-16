@@ -1356,3 +1356,69 @@ column vocabulary with the 🏢 card (Ticker · Lado · Registros · Semana
 · Volume); the proventos-mix 🍩 pair rides ONE doughnut builder + ONE
 color vocabulary (the palette was born twice in the same file); the
 fired ⚠️ alert rows click into the ticker's OWN company page.
+
+## 16 · The v2.2.2.6 round (the fit/centering + the Brasília bound + the BraFin target)
+
+**THE TARGET HAS A NAME (the user's heads-up).** The spin-off's
+destination is **https://github.com/brunogcar/BraFin**, placed at
+`D:\github\brafin` on the user's machine — Phase 1 starts the round
+after this one, with further instructions to come. Everything below
+this line was cut-aware by construction; from the next round on it is
+BraFin-aware by name.
+
+**The week vocabulary, ONE home (the cross-surface smell the review
+named, fixed at the field level).** The painel 🏢 card's payload
+shipped `week_br` holding the COMPACT dd/mm/aa while the carteira 🕵️
+table's payload shipped `week_br` holding the FULL dd/mm/aaaa plus a
+`week_c` twin — one field name, two meanings, the exact class of
+drift a cut multiplies. Both surfaces speak the ONE vocabulary now:
+`week_c` is the compact display read everywhere, `week_br` is the
+full tooltip date everywhere, and the renderer reads
+`week_c || week_br || '—'` (the old payloads still answer). The
+Phase-2 walker's checklist gains the rule: a field name means ONE
+thing on every surface it rides.
+
+**The view-loader family travels WITH its view (the boot bug the
+round found under the alignment ask).** `renderAccountPage()` listed
+every deep-linked view's lazy loader — except insiders, the v2.2.2.2
+view that never joined the list: a direct `/carteira/conta/{id}/
+insiders` landing rendered an EMPTY pane until the user clicked the
+pill by hand (live-verified: zero insiders API calls on the deep
+link). The Phase-2 lesson is structural: when a view joins the
+carteira, its loader joins BOTH paths (`switchView` AND the boot
+render) — a moving tree that only wires one path ships a dead view.
+
+**The two reviews' real findings, adjudicated in the code (the round
+carried them all):** the VLMO future bound is the BRASÍLIA calendar
+day now (`date('now','-3 hours')` — no DST since 2019 — fixing BOTH
+directions the reviews found: the 00h00–02h59 BRT exclusion of
+legitimate today rows AND the 21h00–23h59 admission of next-day rows,
+with the anti-join riding the same date universe so a future-dated
+superseding version suppresses nothing); the digest's partial-only
+cluster group rides whenever clusters exist OR the walk missed
+anything (a fully-unavailable walk discloses, never silently skips);
+the DDM merge's com bridge never collapses two DISTINCT same-com
+declarations (differing ex or differing pay survives — B3-vs-DDM keeps
+its v2.2.2.5 convention bridge); the compact pill rides every alert
+row (a 6-char ticker never clips its 52px track); the "Data pag."
+tail owns a 44px minimum + the header labels carry their own titles;
+js_bundle pins the 543-name count and recognizes `async function`.
+
+**The BraFin CI acceptance criteria (recorded now, landed in the
+first BraFin round).** The fresh-clone test contract: (1) the three
+environment-dependent failures (valuation `price_source` · extra
+`not_synced` · `data_ex`-resolve — all failing on missing local DBs,
+pre-existing since v2.2.2.3) become explicit `skipif`s, so a clean
+clone runs GREEN; (2) the VLMO fixed-date fixtures (2026-06…10,
+green only on a clock past 2026-10 — this sandbox's convention,
+documented in the test module's docstring) regenerate relative to
+the clock. Both are Phase-2 cut steps; neither belongs in a fix round
+that must stay diff-minimal.
+
+**The local tree's parity deletions (not in the zip).** The working
+tree still carried `docs/webui/spinoff-closure.json` and
+`scripts/spinoff_closure_audit.py` — both long-gone from the user's
+HEAD (the v2.2.2.4 retirement + the v2.2.2.5 orphan removal): the
+zip mechanism can only ADD files, so their deletions never propagated
+back to the working copy. Both are removed locally this round so the
+next diff starts from the user's true HEAD.

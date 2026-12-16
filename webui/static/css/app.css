@@ -1272,10 +1272,18 @@ tr.ir-subnote-row > td { padding: 0 !important; border-bottom: 1px solid var(--c
 .home-alert-item.home-alert-cluster .alert-n {
   font-family: var(--font-mono); font-size: 12.5px;
   font-variant-numeric: tabular-nums; white-space: nowrap;
-  text-align: right;
+  /* [v2.2.2.6] the user's ask: the Reg. data reads CENTERED under its
+     label (the count sat flush-right in the 34px track — the 2-digit
+     reads floated away from the "Reg." label above them) */
+  text-align: center;
 }
 .home-alert-item.home-alert-cluster .alert-wk {
-  font-size: 11.5px; color: var(--color-text-sec); white-space: nowrap;
+  /* [v2.2.2.6] the user's ask ("reduce the size of font for data in
+     Semana — its just a bit short to make it fit well in 2 column
+     widget"): the dd/mm/aa (year back) needs the smaller read —
+     8 chars at 10.5px ≈ 45px sits inside the 52px track with room
+     for the 6px gaps either side at the 2-column card width */
+  font-size: 10.5px; color: var(--color-text-sec); white-space: nowrap;
 }
 .home-alert-item.home-alert-cluster .alert-vol {
   font-family: var(--font-mono);
@@ -1296,15 +1304,31 @@ tr.ir-subnote-row > td { padding: 0 !important; border-bottom: 1px solid var(--c
    text right-aligns into it and the ellipsis guards the absurd. */
 /* [v2.2.2.5] THE TRUE ALIGNMENT — the base has-ex shape (the
    non-tabbed twin) rides the same FIXED tracks the tabbed pair and
-   the header own: 52 (pill) · 44 (badge) · 72 (DPA chip) · 66
-   (dd/mm/aaaa at 11px) · the 1fr tail — one template, every surface. */
+   the header own: 52 (pill) · 44 (badge) · 72 (DPA chip) · 58
+   (dd/mm/aaaa at 10.5px) · the tail.
+   [v2.2.2.6] TWO USER ASKS ON THIS SHAPE: (a) the Data ex/Data pag
+   data reads the SMALLER font (10.5px — the user's ask), so the ex
+   track tightens 66→58px and the freed width lands on the tail;
+   (b) the tail owns a 44px MINIMUM now (the review's P3: at the
+   2-column width the fixed tracks + gaps could eat the whole card
+   and the last track collapsed to 0 — the "Data pag." label and its
+   date ellipsized away entirely; minmax(44px, 1fr) keeps the label
+   readable-ellipsized, never vanished, and the header's own title
+   tooltip carries the full text on hover). */
 .home-alert-item.home-alert-has-ex {
-  grid-template-columns: 52px 44px 72px 66px minmax(0, 1fr);
+  grid-template-columns: 52px 44px 72px 58px minmax(44px, 1fr);
 }
 .home-alert-item .alert-ex {
-  font-size: 11.5px; color: var(--color-text-sec); text-align: right;
+  /* [v2.2.2.6] the smaller data font (the user's ask — "reduce the
+     size of font for data in Data ex and Data pag") */
+  font-size: 10.5px; color: var(--color-text-sec); text-align: right;
   white-space: nowrap;
   overflow: hidden; text-overflow: ellipsis; min-width: 0;
+}
+.home-alert-item.home-alert-has-ex .alert-due {
+  /* [v2.2.2.6] the "Data pag." cell's own smaller read (the has-ex
+     shape alone — the DARF/agenda cards keep their own due sizes) */
+  font-size: 10.5px;
 }
 .home-alert-item .alert-due {
   overflow: hidden; text-overflow: ellipsis; min-width: 0;
@@ -1321,6 +1345,16 @@ tr.ir-subnote-row > td { padding: 0 !important; border-bottom: 1px solid var(--c
 .home-alert-item .alert-type,
 .home-alert-item .alert-val {
   overflow: hidden; text-overflow: ellipsis; min-width: 0;
+}
+/* [v2.2.2.6] THE COMPACT PILL ON EVERY ALERT ROW (the review's P2: a
+   6-char ticker (ENATU3-class) at the .v-pill's default 11px + 8px
+   side padding needs ~58px and clipped inside the 52px ticker track —
+   the tabbed rows' own compact twin (1px/6px padding, 10.5px) rides
+   EVERY alert-card row now: 6 chars ≈ 50px, fits the track, the
+   suffix hue + pill shape intact) */
+.home-alert-item .alert-tk .v-pill {
+  padding: 1px 5px;
+  font-size: 10.5px;
 }
 /* [v2.2.2.3] U3b/U4/U5 — [v2.2.2.4] F7 — THE COLUMN HEADERS row
    (the cards that carry a cols array): a light label line above the
@@ -1362,11 +1396,25 @@ tr.ir-subnote-row > td { padding: 0 !important; border-bottom: 1px solid var(--c
   gap: 6px;
   column-gap: 6px;
 }
+/* [v2.2.2.6] the Reg. LABEL rides centered over the count data
+    (the user's ask — the label + the data read one centered column) */
+.home-alert-cols.home-alert-cols-cluster span:nth-child(3) {
+  text-align: center;
+}
 /* the 📅/💰 proventos rows' OWN five tracks — Ticker · Tipo · DPA ·
    Data ex · Data pag. — the fixed tracks + the 1fr tail (one
-   template, every row + the header) */
+   template, every row + the header)
+   [v2.2.2.6] the DPA label + chip read CENTERED over the 72px track
+   (the user's ask: "make DPA header centered") and the tail owns the
+   44px minimum (the never-vanish contract above) */
 .home-alert-cols.home-alert-cols-ex {
-  grid-template-columns: 52px 44px 72px 66px minmax(0, 1fr);
+  grid-template-columns: 52px 44px 72px 58px minmax(44px, 1fr);
+}
+.home-alert-cols.home-alert-cols-ex span:nth-child(3) {
+  text-align: center;
+}
+.home-alert-item.home-alert-has-ex .alert-val {
+  text-align: center;
 }
 /* the tabbed prov cards' rows wear the 6px column-gap + the
    space-3 horizontal padding (.home-alert-tabbed .home-alert-item's
@@ -1540,7 +1588,10 @@ tr.ir-subnote-row > td { padding: 0 !important; border-bottom: 1px solid var(--c
    fixed tracks; the dates never wrap (a date never splits across
    lines — the ellipsis is the narrow-card fallback). */
 .home-alert-tabbed .home-alert-item.home-alert-has-ex {
-  grid-template-columns: 52px 44px 72px 66px minmax(0, 1fr);
+  /* [v2.2.2.6] the same 58px ex track + the 44px-minimum tail the
+     base shape owns (one template, every surface — the review's
+     never-vanish contract) */
+  grid-template-columns: 52px 44px 72px 58px minmax(44px, 1fr);
   column-gap: 6px;
 }
 .home-alert-tabbed .home-alert-item.home-alert-has-ex .alert-tk,

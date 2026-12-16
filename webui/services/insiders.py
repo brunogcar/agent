@@ -127,7 +127,17 @@ def _side_vol_cell(v: Any, side: str) -> Any:
     the comprado column wears green and the vendido column red ONLY
     when the value is > 0 — R$ 0,00 reads the plain font (a month
     with no buys/sells is not a green/red zero). The net columns keep
-    _signed_vol_cell (their color rides the sign)."""
+    _signed_vol_cell (their color rides the sign).
+    [v2.2.2.6] THE NEGATIVE TWIN (the user's mensal ask: "vol comprado
+    is value is negative, font red / vol vendido if value is negative
+    font green — its the oposite of the regular rule for this case
+    makes sense, keep current rules as well"): a NEGATIVE volume
+    inverts the side colors — vol comprado negativo reads RED (an
+    anomalous buy), vol vendido negativo reads GREEN (an anomalous
+    sell), the positive rules above stay untouched, and 0 stays
+    plain. One home: the rule travels with the zero rule to every
+    surface the helper feeds (the Mensal table's vol columns, the
+    por-cargo/movimentações reads, the carteira 🕵️ volume column)."""
     try:
         n = float(v)
     except (TypeError, ValueError):
@@ -135,6 +145,9 @@ def _side_vol_cell(v: Any, side: str) -> Any:
     if n > 0:
         return {"text": fmt_brl(n),
                 "cls": "val-pos" if side == "compra" else "val-neg"}
+    if n < 0:
+        return {"text": fmt_brl(n),
+                "cls": "val-neg" if side == "compra" else "val-pos"}
     return fmt_brl(n)
 
 

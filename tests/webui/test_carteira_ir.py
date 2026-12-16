@@ -432,14 +432,23 @@ def test_year_summary_exempt_running_total(svc):
 
 
 def test_darf_attention_flags(svc):
-    """🚨 for a past-due DARF, ⏰ for one inside 10 days, None while far."""
+    """🚨 for a past-due DARF, ⏰ for one inside 10 days, None while far.
+    [v2.2.2.6] THE CALENDAR ANCHOR (found live at the UTC midnight
+    rollover): the old `today − 45d` picker only landed two months
+    back on days 1–15 — from the 16th on it fell into the PREVIOUS
+    month, whose DARF vencimento (the last business day of the
+    CURRENT month) was still in the future and the overdue flag
+    never fired (the suite ran green on Dec 15 and failed on Dec 16
+    with zero code changes). The anchor now rides the month's OWN
+    first day minus 45 — always two months back, the vencimento
+    always before today, day-of-month independent."""
     from datetime import date as _d, timedelta as _td
     uid, acc = _ir_seed(svc)
     aid = acc()
     # a >20k swing month forces a DARF; pick months whose vencimento
-    # (last business day of the NEXT month) straddles today.
+    # (last business day of the NEXT month) is always in the past.
     today = _d.today()
-    overdue = (today - _td(days=45)).strftime("%Y-%m")
+    overdue = (today.replace(day=1) - _td(days=45)).strftime("%Y-%m")
     _ir_tx(svc, aid, quantity=2000, price=10.0, date=f"{overdue}-01")
     _ir_tx(svc, aid, ticker="PETR4", type="sell", quantity=2000,
            price=15.0, date=f"{overdue}-15")     # 30k → DARF, vencida
@@ -447,7 +456,7 @@ def test_darf_attention_flags(svc):
     rows = out["users"][0]["months"]
     flagged = [m for m in rows if m["darf_attention"]]
     assert flagged, rows
-    # a ~45-day-old month's DARF vence ~15 days ago → overdue
+    # a two-months-back DARF's vencimento is always past → overdue
     assert all(m["darf_attention"] == "overdue" for m in flagged)
 
 

@@ -220,10 +220,10 @@ def test_css_and_asset_versions():
     # SIM-FIX + TERMO/AFTER-HOURS + INDICATOR-GROUPS round.
     # [v2.2.1.8] v=169 (JS) · v=172 (CSS) — the TAB-BAR-RETIRE +
     # CART-PILL-UNIFY + SCOPED-RISCO round.
-    # [v2.2.2.4] v=189 (JS) · v=187 (CSS) — the DATE-SEMANTICS +
+    # [v2.2.2.6] v=192 (JS) · v=190 (CSS) — the FIT/CENTER + BRASÍLIA-BOUND round.
     # COLUMN-SPLIT + NEWEST-FIRST + SPINOFF-CLOSURE round.
-    assert "00-bootstrap.js?v=191" in _BASE
-    assert "app.css?v=189" in _BASE
+    assert "00-bootstrap.js?v=192" in _BASE
+    assert "app.css?v=190" in _BASE
     assert "v1.28.4" in _BASE
 
 
@@ -256,7 +256,7 @@ class TestTheV2222AppJsSplit:
         # round — the old 186 was the monolith's)
         versions = {t.split("?v=")[1] for t in tags}
         assert versions == {JS_BUNDLE_VERSION}
-        assert JS_BUNDLE_VERSION == "191"
+        assert JS_BUNDLE_VERSION == "192"
         # the monolith is retired: no tag, no file
         assert 'src="/static/js/app.js' not in base
         assert not (REPO / "webui" / "static" / "js" / "app.js").exists()
@@ -480,7 +480,7 @@ def test_css_vpill_shape_exists():
     assert ".v-pill-lg" in css
     base = (REPO / "webui" / "templates" / "base.html").read_text(encoding="utf-8")
     # [v2.2.1.2] the pins ride the CURRENT bumps (js v=163; css v=166)
-    assert "00-bootstrap.js?v=191" in base and "app.css?v=189" in base
+    assert "00-bootstrap.js?v=192" in base and "app.css?v=190" in base
     assert "v1.28.6" in base
 
 
@@ -878,7 +878,7 @@ def test_v2016_client_fixes_present():
     assert "/financeiro/red-flags" in tpl   # the href stays a deep link
     # (2) the current asset-version pins ([v2.2.1.5] — js v=166;
     # css v=169)
-    assert "00-bootstrap.js?v=191" in base and "app.css?v=189" in base
+    assert "00-bootstrap.js?v=192" in base and "app.css?v=190" in base
 
 def test_v2020_client_contracts_present():
     """[v2.0.20] The round's client contracts: (1) the ⭐ table's
@@ -1423,8 +1423,8 @@ def test_static_version_bumped():
     base = (TPL / "base.html").read_text(encoding="utf-8")
     # [v2.2.1.13] js v=177 / css v=176 (the SIGNED-BASIS + HONEST
     # WIDGETS + COPY-BUTTON round)
-    assert "app.css?v=189" in base
-    assert "00-bootstrap.js?v=191" in base
+    assert "app.css?v=190" in base
+    assert "00-bootstrap.js?v=192" in base
     assert "?v=102" not in base
 
 
@@ -2054,8 +2054,8 @@ def test_v220_the_cache_bust_bump():
     🧮 Termo + 🌙 After Hours subtabs, the indicator groups)."""
     base = _BASE
     # [v2.2.1.3] css rides v=167
-    assert 'app.css?v=189' in base
-    assert '00-bootstrap.js?v=191' in base
+    assert 'app.css?v=190' in base
+    assert '00-bootstrap.js?v=192' in base
 
 
 
@@ -4231,7 +4231,7 @@ class TestTheV22111Round:
         """The user's ask — the ⚠️ Alertas de preço tab rides every
         page's ⚙️ sidebar: the base template carries NO carteira gate
         on it and the JS version bumped (the module's own cache-bust)."""
-        assert '00-bootstrap.js?v=191' in self.BASE
+        assert '00-bootstrap.js?v=192' in self.BASE
         # the trio's top-level home + the panel bridge
         assert "function _alertsById(id) {" in self.JS
         assert "window.__cartAlertsRender = renderAlertsSection;" \
@@ -4388,8 +4388,8 @@ class TestTheV22112Round:
         assert "window.__cartRefreshState = null;" in self.JS
 
     def test_the_versions_bumped(self):
-        assert "00-bootstrap.js?v=191" in self.BASE
-        assert "app.css?v=189" in self.BASE
+        assert "00-bootstrap.js?v=192" in self.BASE
+        assert "app.css?v=190" in self.BASE
 
     def test_the_boot_normalizes_the_persisted_scope_first(self):
         """[v2.2.1.14] openai 1 (on v2.2.1.13) — the boot path re-read a
@@ -4682,8 +4682,8 @@ class TestTheV22116Round:
         assert 'f"COALESCE({c}, char(1))" for c in grp_cols' not in self.TK
 
     def test_the_versions_bumped_216(self):
-        assert "00-bootstrap.js?v=191" in self.BASE
-        assert "app.css?v=189" in self.BASE
+        assert "00-bootstrap.js?v=192" in self.BASE
+        assert "app.css?v=190" in self.BASE
 
 
 class TestTheV2216UserUiRound:
@@ -4978,20 +4978,23 @@ class TestTheV2224AlignmentRound:
             "the cluster ROW must ride the SAME fixed tracks as the "
             "header — the alignment contract")
         # the has-ex shape: Ticker(52) · Tipo(44) · DPA(72) ·
-        # Data ex(66, dd/mm/aaaa) · Data pag.(1fr) — header AND rows
+        # Data ex(58, dd/mm/aaaa at 10.5px — the [v2.2.2.6] fit ask)
+        # · Data pag.(the 44px-min tail) — header AND rows
         assert (".home-alert-cols.home-alert-cols-ex {" in css
-                and "grid-template-columns: 52px 44px 72px 66px "
-                "minmax(0, 1fr);" in css)
+                and "grid-template-columns: 52px 44px 72px 58px "
+                "minmax(44px, 1fr);" in css)
         m2 = _re.search(
             r"\.home-alert-item\.home-alert-has-ex \{[^}]*\}", css)
-        assert m2 and "52px 44px 72px 66px minmax(0, 1fr)" in m2.group(0)
+        assert m2 and "52px 44px 72px 58px minmax(44px, 1fr)" \
+            in m2.group(0)
         # the TABBED rows ride the same template (the old tabbed
         # space-between splay — the leftover spread BETWEEN the tracks
         # — is dead) and every cell ellipsizes into its fixed track
         m4 = _re.search(
             r"\.home-alert-tabbed \.home-alert-item"
             r"\.home-alert-has-ex \{[^}]*\}", css)
-        assert m4 and "52px 44px 72px 66px minmax(0, 1fr)" in m4.group(0)
+        assert m4 and "52px 44px 72px 58px minmax(44px, 1fr)" \
+            in m4.group(0)
         assert "justify-content: space-between" not in m4.group(0)
         # the tabbed cards' rows wear the 6px gap + space-3 padding —
         # the header riding the same card mirrors BOTH
@@ -5071,8 +5074,11 @@ class TestTheV2224AlignmentRound:
         assert "it.due_fb" in js30
         # the carteira cluster table: th-num on the numeric headers +
         # week_c (dd/mm/aa) + the zero-volume rule
+        # [v2.2.2.6] Registros rides th-pill too (the label sat adrift
+        # in a 291px auto column — the count column shrinks to its
+        # content, the label over the data)
         assert ('<th>Ticker</th><th>Lado</th>'
-                '<th class="th-num">Registros</th>' in js70)
+                '<th class="th-num th-pill">Registros</th>' in js70)
         assert "r.week_c" in js70
         assert "typeof r.vol === 'number'" in js70
         # the sim strip: vendas − compras + the both-sides gate (the
@@ -5087,6 +5093,56 @@ class TestTheV2224AlignmentRound:
         # carteira-proventos anymore; 70 declares it)
         assert "_provFilterState = { type: '', month: '' };" in js70
         assert "var _provFilterState" not in js60
+
+    def test_the_v2226_fit_and_alignment_pins(self):
+        """[v2.2.2.6] the user's four fit/alignment asks + the review's
+        clip fixes, pinned on the shipped sources: the DPA header +
+        chip CENTERED (the proventos pair) · the Data ex/Data pag
+        data at 10.5px + the 58px ex track + the 44px-minimum tail (the
+        "Data pag." never vanishes at a 2-column width) · the Reg.
+        data + label CENTERED + the Semana 10.5px (the cluster) · the
+        compact pill on every alert row (a 6-char ticker never clips)
+        · the header labels' own titles (an ellipsized label discloses)
+        · the deep-linked insiders view boots its loader."""
+        js30 = self._js("30-ticker-tools.js")
+        js70 = self._js("70-carteira-page.js")
+        css = (REPO / "webui" / "static" / "css" /
+               "app.css").read_text(encoding="utf-8")
+        # (a) the DPA header centered + the chip under it
+        assert (".home-alert-cols.home-alert-cols-ex "
+                "span:nth-child(3) {\n  text-align: center;\n}") in css
+        assert (".home-alert-item.home-alert-has-ex .alert-val {\n"
+                "  text-align: center;\n}") in css
+        # (b) the smaller date data + the tightened ex track + the
+        # 44px-minimum tail (three template sites: base, header,
+        # tabbed)
+        assert css.count("52px 44px 72px 58px minmax(44px, 1fr)") == 3
+        assert (".home-alert-item .alert-ex {\n"
+                "  /* [v2.2.2.6] the smaller data font") in css
+        assert (".home-alert-item.home-alert-has-ex .alert-due {\n"
+                "  /* [v2.2.2.6] the \"Data pag.\" cell's own smaller read") in css
+        assert "font-size: 10.5px; color: var(--color-text-sec); " \
+            "text-align: right;" in css
+        # (c) the cluster's centered Reg. + the smaller Semana
+        assert (".home-alert-item.home-alert-cluster .alert-n {\n"
+                "  font-family: var(--font-mono); font-size: 12.5px;") in css
+        assert "text-align: center;\n}\n.home-alert-item.home-alert-cluster " \
+            ".alert-wk {" in css
+        assert (".home-alert-cols.home-alert-cols-cluster "
+                "span:nth-child(3) {\n  text-align: center;\n}") in css
+        # (d) the compact pill on every alert row (the 6-char ticker)
+        assert (".home-alert-item .alert-tk .v-pill {\n"
+                "  padding: 1px 5px;\n  font-size: 10.5px;\n}") in css
+        # (e) the header labels carry their own full-text titles (the
+        # renderer writes <span title="LABEL">LABEL</span> — the
+        # ellipsized narrow-card label discloses on hover)
+        assert (chr(39) + '<span title="' + chr(39) + " + valEsc(c) + "
+                + chr(39) + '">' + chr(39) + " + valEsc(c) + "
+                + chr(39) + "</span>" + chr(39)) in js30
+        # (f) the painel cluster week rides week_c first
+        assert "it.week_c || it.week_br || '—'" in js30
+        # (g) the deep-linked insiders view runs its loader on boot
+        assert "if (st.view === 'insiders') loadInsiders();" in js70
 
     def test_the_cluster_volume_wears_the_side_color(self):
         """[v2.2.2.4-fix1] the 🏢 cluster row's volume reads GREEN on
@@ -5121,7 +5177,7 @@ class TestTheV2224AlignmentRound:
         # [v2.2.2.5] the numeric headers ride th-num (the label sits
         # over its right-aligned cells — the alignment ask)
         assert ('<th>Ticker</th><th>Lado</th>'
-                '<th class="th-num">Registros</th>'
+                '<th class="th-num th-pill">Registros</th>'
                 in js70)
         assert ('<th>Semana</th>'
                 '<th class="th-num">Volume</th>'

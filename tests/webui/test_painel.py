@@ -2239,7 +2239,9 @@ class TestV2113InsiderClusterCard:
         # renders five spans + the cols header row)
         assert row["cluster"] is True
         assert row["n_br"] == "3"
-        assert row["week_br"]
+        # [v2.2.2.6] the compact week rides week_c (the ONE vocabulary —
+        # the painel card renamed onto the carteira table's own field)
+        assert row["week_c"]
         assert row["vol_br"]
         assert card["cols"] == ["Ticker", "Lado", "Reg.",
                                 "Semana", "Volume"]
@@ -4523,6 +4525,50 @@ class TestTheV2224Fix1Round:
         # AHEAD of a later resolved ex)
         assert dues.index("05/01/2027") < dues.index("—")
 
+    def test_digest_partial_cluster_group_discloses_when_empty(
+            self, tmp_path, monkeypatch):
+        """[v2.2.2.6] the review's P2 (openai): the partial note rode
+        INSIDE `if clu[:5]` — a VLMO walk where every held ticker
+        missed (not_synced/raised) appended NO 🏢 group at all, and
+        the accumulated partial status never reached the user (a fully
+        unavailable digest read like a silent "nothing happened"). The
+        group rides whenever clusters exist OR the walk missed
+        anything — empty items, the partial note on the group's line."""
+        from datetime import date, datetime
+        from tests.webui.conftest import _isolated_settings
+        homemod = _isolated_settings(tmp_path, monkeypatch)
+        _today = date(2026, 12, 8)
+        monkeypatch.setattr("webui.ports.brazil_now",
+                            lambda: datetime.fromisoformat(
+                                "2026-12-08T16:30:00"),
+                            raising=True)
+        monkeypatch.setattr(homemod.HomeService, "_held_tickers",
+                            staticmethod(lambda: {"PETR4"}), raising=False)
+        # every read misses: purchases raises, sales answers
+        # not_synced — NEITHER cluster can exist, the walk is partial
+        def _boom(company, since_iso, **kw):
+            raise RuntimeError("db locked")
+
+        def _ns(company, since_iso, **kw):
+            return {"status": "not_synced"}
+
+        monkeypatch.setattr(
+            "data_sources.cvm.vlmo.query_engine.purchases_window", _boom)
+        monkeypatch.setattr(
+            "data_sources.cvm.vlmo.query_engine.sales_window", _ns)
+        from webui.services.settings import settings_service
+        settings_service().update(
+            {"painel.last_visit": "2026-12-01T00:00"})
+
+        d = homemod.HomeService._digest(None)
+        clu = next(g for g in d["groups"]
+                   if g["title"] == "Registro de cluster")
+        # the group EXISTS with NO items — the partial note owns the line
+        assert clu["items"] == []
+        assert "nenhum cluster na janela" in clu["note"]
+        assert "leitura parcial" in clu["note"]
+        assert "PETR4" in clu["note"]
+
     def test_prov_last_orders_by_data_ex_newest_first(
             self, tmp_path, monkeypatch):
         """💰 Últimos proventos — the user's ask: "sorting by data ex
@@ -4601,7 +4647,12 @@ class TestTheV2224Fix1Round:
         # user's ask: dd/mm/aa — the digest reads dates that can span
         # years) + the numeric vol rides the payload (the zero-volume
         # rule: R$ 0,00 wears no side color)
-        assert row["week_br"] == "07/12/26"
+        # [v2.2.2.6] the field rides the ONE vocabulary the carteira
+        # table owns — week_c (dd/mm/aa display, the tooltip's full
+        # date in due_br): the same names mean the same things on both
+        # surfaces (the review's cross-surface smell)
+        assert row["week_c"] == "07/12/26"
+        assert "week_br" not in row
         assert row["vol"] == 3.0
         # the full week date survives in the row's own due tooltip
         assert row["due_br"] == "semana de 07/12/2026"

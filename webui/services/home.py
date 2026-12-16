@@ -4328,7 +4328,16 @@ class HomeService:
                         # [v2.2.2.5] the compact week carries the YEAR
                         # back (the user's ask — dd/mm/aa; the due_br
                         # tooltip keeps the full date)
-                        "week_br": f"{wk[8:10]}/{wk[5:7]}/{wk[2:4]}",
+                        # [v2.2.2.6] the field rides the ONE vocabulary
+                        # the carteira table owns — week_c (dd/mm/aa
+                        # display) + the tooltip's own full date; the
+                        # renderer reads week_c || week_br, so both
+                        # surfaces speak the same names for the same
+                        # meanings (the review's cross-surface smell:
+                        # the painel's week_br and the carteira's
+                        # week_br were two different reads under one
+                        # name)
+                        "week_c": f"{wk[8:10]}/{wk[5:7]}/{wk[2:4]}",
                         "vol_br": fmt_brl(w["vol"]),
                         # [v2.2.2.5] the numeric vol rides the payload —
                         # the zero-volume rule (R$ 0,00 wears no side
@@ -5361,7 +5370,16 @@ class HomeService:
                 # leads, the same week reads A→Z)
                 clu.sort(key=lambda x: (x[1], x[2]))
                 clu.sort(key=lambda x: x[0], reverse=True)
-                if clu[:5]:
+                # [v2.2.2.6] THE PARTIAL-ONLY GROUP (the review's P2:
+                # the note rode INSIDE `if clu[:5]` — a walk where
+                # every held ticker missed (or no cluster qualified)
+                # appended NO group, and the accumulated partial
+                # status never reached the user; a fully-unavailable
+                # digest read like a silent "nothing happened"). The
+                # group rides whenever clusters exist OR the walk
+                # missed anything — the renderer paints the note on
+                # the group's own line, empty items or not.
+                if clu[:5] or vlmo_partial:
                     groups.append({
                         "flag": "🏢",
                         "title": "Registro de cluster",
@@ -5372,8 +5390,9 @@ class HomeService:
                         # now) + the partial note when the VLMO walk
                         # missed tickers (a partial group never wears
                         # the complete costume)
-                        "note": "novos registros nas empresas das "
-                                "carteiras"
+                        "note": (("novos registros nas empresas das "
+                                 "carteiras") if clu
+                                else "nenhum cluster na janela")
                                 + (" — leitura parcial (VLMO indisponível "
                                    "para "
                                    + ", ".join(sorted(set(vlmo_partial)))

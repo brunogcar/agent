@@ -428,6 +428,30 @@ Every entry answers the same three questions, always in this order:
 > full engineering detail lives in each round's commit; this is the
 > reader's index, not the history book.
 
+### REVIEW-22 (v2.2.2.6) — THE FIT/CENTERING + BRASÍLIA-BOUND ROUND (the user's four asks + deepseek/openai on v2.2.2.5)
+
+**Result**: shipped; the alignment HOLD was re-verified live (the v2.2.2.5 fixed tracks sit at identical x on header and every row — the user's four asks were the cosmetic layer on top of it, plus one REAL boot bug found under the carteira ask).
+
+**Shipped (the user's four asks):**
+- 💰/📅 — the DPA header + chip read CENTERED (nth-child(3) + the chip's own text-align), the Data ex/Data pag data at 10.5px, the ex track 66→58px, and the tail owns a 44px MINIMUM (the review's P3: the last track could collapse to 0 at a 2-column width and "Data pag." vanished — now it never does, and every header label carries its own full-text title).
+- 🏢 — the Reg. data + label CENTERED (the count sat flush-right under a left label), the Semana data at 10.5px (the fit ask — dd/mm/aa fits the 52px track), the compact pill on EVERY alert row (the review's P2: a 6-char ticker clipped the 52px track at the default 11px/8px pill).
+- Mensal (one home, every surface) — a NEGATIVE volume INVERTS the side colors (vol comprado negativo → RED, vol vendido negativo → GREEN; the positive side colors and the plain zero stay — `_side_vol_cell` owns it).
+- 🕵️ carteira — the Registros th rides th-pill (the label sat adrift in a 291px auto column — width:1%+nowrap shrinks the count column under its label) + THE BOOT BUG: the deep-linked /insiders view never ran its lazy loader (renderAccountPage's list lacked the v2.2.2.2 view — an empty pane on every direct landing).
+
+**Shipped (the two reviews' real findings):**
+- openai P2 + deepseek MEDIUM (both directions) — the VLMO future bound is the BRASÍLIA calendar day now (date('now','-3 hours'); no DST since 2019): the 00h00–02h59 BRT exclusion AND the 21h00–23h59 admission are both dead; the monthly window rides the same convention; the clock-independent pin (today-BRT rides, tomorrow-BRT never) holds at any wall time.
+- openai P2 — the NOT EXISTS anti-join rides the same date universe: a future-dated higher-Versao row suppresses NOTHING (the pair used to vanish entirely — the valid row dropped by the anti-join, the future one by the outer bound).
+- openai P2 — the digest's partial-only 🏢 group rides whenever clusters exist OR the walk missed anything ("nenhum cluster na janela — leitura parcial (VLMO indisponível para X)" — a fully-unavailable walk never reads as a silent nothing-happened).
+- openai P2 — the DDM merge's com bridge never collapses two DISTINCT same-com DDM declarations (a DDM-vs-DDM pair that disagrees on ex dates or on pay dates survives; B3-vs-DDM keeps the v2.2.2.5 convention bridge — the v2.2.2.5 pin holds).
+- openai P3 — js_bundle's guard recognizes `async function` and PINS the 543-name count (the "543 pinned" wording is true now).
+- openai P2 (refuted as stated, fixed as a smell) — the painel's week_br was ALREADY dd/mm/aa (no year clipping on the painel); the real residue was the same-name/two-meanings vocabulary across surfaces → week_c is the ONE compact field everywhere (SPINOFF §16).
+
+**Adjudicated, deliberately deferred to the BraFin CI round (the fresh-clone green contract, SPINOFF §16):**
+- deepseek NIT (the 3 environment-dependent failures — valuation price_source · extra not_synced · data_ex-resolve, all failing on missing local DBs since v2.2.2.3) + openai P3 (the VLMO fixed-date fixtures need a clock past 2026-10) — both become explicit skipifs/relative fixtures when the standalone's CI exists; a fix round that must stay diff-minimal doesn't guess at which DB absences each test needs.
+- deepseek LOW (SCHEMA_SQL's f-string) — verified safe (two `{` in the whole file, both the intended cnpj_norm_sql substitutions).
+
+**The spinoff-prep steps of the round:** the week_c ONE vocabulary (the painel card renamed onto it — same name, same meaning, every surface) · the view-loader-travels-with-its-view rule recorded (the boot bug's Phase-2 lesson) · SPINOFF §16 records the BraFin target (github.com/brunogcar/BraFin at D:\github\brafin — the user's heads-up; Phase 1 starts next round) · pyproject v2.2.2.6 · cache v=192/190 · the local tree's parity deletions (the orphan manifest + the retired audit script, both already gone from the user's HEAD — the zip mechanism can only add, so their deletions had never propagated back).
+
 ### REVIEW-21 (v2.2.2.5) — THE TRUE-ALIGNMENT + FIVE-REVIEWS ROUND (the user's asks + deepseek/openai/claude/minimax/mistral on v2.2.2.4)
 
 **Result**: shipped, every finding read in the code first; the misalignment's ROOT CAUSE was the per-row auto tracks (every row is its own grid and sizes its own columns — the "header not aligned with the data" the user kept seeing on 4 surfaces).

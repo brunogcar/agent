@@ -2159,3 +2159,61 @@ def test_ddm_record_date_only_row_survives_and_com_dedupe(
     jcps = [k for k in kinds if k[0] == "JCP" and k[1] is not None
             and str(k[1]).startswith("2026-06")]
     assert jcps == [("JCP", "2026-06-04", 0.30, "b3")]
+
+
+def test_two_distinct_same_com_ddm_declarations_survive(
+        tmp_path, monkeypatch, fake_ddm):
+    """[v2.2.2.6] openai's P2 — the CONVERSE pin the v2.2.2.5 test
+    lacked: two DISTINCT near-com DDM declarations must BOTH survive.
+    The DDM source's own PRIMARY KEY (ticker, record_date, tipo)
+    already forbids literal same-com same-type twins — so the real
+    hazard is the com-bridge eating PK-legal rows that DISAGREE with
+    each other: a second filing three days apart (its com sits within
+    the 5-day window of the first row's ex) and an installment twin
+    (the first row's own ex, a later pay). The com-anchor bridge is
+    for the B3-vs-DDM twins (the sources disagree on dates BY
+    CONVENTION); the same bridge must not eat a DDM-vs-DDM pair that
+    disagrees with itself.
+
+    Three rows, one type, one rate, three coms (03-01 · 03-03 · 03-05
+    — PK-legal): A (ex 03-02, pay 03-20) · B (ex 03-25, pay 04-20 —
+    the second filing) · C (A's own ex 03-02, pay 05-20 — the
+    installment twin). All three ride the merged events.
+
+    Without the guard the bridge collapsed B and C into A (B's com
+    03-03 within 5d of A's ex; C's ex == A's ex): the agenda
+    published three declarations and the merge answered one."""
+    import sqlite3
+    _seed_b3_events(tmp_path, monkeypatch, [
+        ("PETR4", "JRS CAP PROPRIO", "BRPETRACNPR6", "2026-05-10",
+         "2026-06-04", 0.30, "", "2026-06-30", "AGO 2026"),
+    ])
+    p = fake_ddm
+    conn = sqlite3.connect(p)
+    conn.executemany(
+        "INSERT INTO dividends VALUES (?,?,?,?,?,?,?)",
+        [
+            # A — the first declaration
+            ("PETR4", "Dividendo", 0.40, "2027-03-01", "2027-03-02",
+             "2027-03-20", "2026-11-01"),
+            # B — the SECOND FILING: its com (03-03) sits 1 day from
+            # A's ex — the com bridge alone used to eat it
+            ("PETR4", "Dividendo", 0.40, "2027-03-03", "2027-03-25",
+             "2027-04-20", "2026-11-01"),
+            # C — the INSTALLMENT twin: A's own ex, a different pay —
+            # the ex match alone used to eat it too
+            ("PETR4", "Dividendo", 0.40, "2027-03-05", "2027-03-02",
+             "2027-05-20", "2026-11-01"),
+        ])
+    conn.commit()
+    conn.close()
+    from webui.services.proventos import ProventosService
+    events = ProventosService()._fetch_events("PETR4")
+    trio = [e for e in events
+            if e["source"] == "ddm" and e["rate"] == 0.40]
+    # all THREE distinct declarations survive — none collapsed
+    assert len(trio) == 3
+    exes = sorted(e["ex_date"] for e in trio)
+    pays = sorted(e["pay_date"] for e in trio)
+    assert exes == ["2027-03-02", "2027-03-02", "2027-03-25"]
+    assert pays == ["2027-03-20", "2027-04-20", "2027-05-20"]

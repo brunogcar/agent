@@ -1,6 +1,15 @@
 """Tests for data_sources/cvm/vlmo/ — VLMO insider trading data source.
 
 Uses synthetic SQLite DBs — no network, no real CVM data.
+
+[v2.2.2.6] THE FIXTURE CLOCK (the review's P3): most fixtures carry
+FIXED dates (2026-06…2026-10) and the engine's date bounds compare
+against the RUNNING clock — the suite is green on any machine whose
+clock sits past 2026-10 (the sandbox's own convention; the future-bound
+tests derive their dates from the clock itself). A machine with an
+earlier clock will see the fixed fixtures fall out of the bound —
+regenerating them relative to the clock is a Phase-2 cut step (the
+BraFin CI round) together with the 3 environment-dependent skips.
 """
 from __future__ import annotations
 
@@ -759,6 +768,43 @@ class TestV2225FutureBoundAndOneCnpjHome:
             assert s["status"] == "ok"
             assert all(m["month"] <= date.today().strftime("%Y-%m")
                        for m in s["monthly"])
+        finally:
+            _idx_reset()
+
+    def test_the_bound_is_the_brasilia_day_not_utc(
+            self, tmp_path, monkeypatch):
+        """[v2.2.2.6] the review's P2 (openai + deepseek, BOTH
+        directions): the bound is the BRASÍLIA calendar day —
+        date('now','-3 hours') — never UTC's. A row dated TODAY-BRT
+        rides the windowed read at EVERY hour of the day (the old UTC
+        bound dropped it from 00h00–02h59 BRT, when UTC still sat on
+        yesterday), and a row dated TOMORROW-BRT never rides (the old
+        bound admitted it 21h00–23h59 BRT, when UTC had already
+        rolled). Both fixture dates derive from the same −3h clock
+        the SQL owns, so the pin holds at whatever wall time it runs."""
+        from datetime import datetime, timedelta, timezone
+        from data_sources.cvm.vlmo import query_engine as qe
+        _bnow = datetime.now(timezone.utc) - timedelta(hours=3)
+        brt_today = _bnow.date().isoformat()
+        brt_tomorrow = (_bnow.date() + timedelta(days=1)).isoformat()
+        db = self._db_with_rows(tmp_path, [
+            (self.PETR, brt_today, "Compra", 100.0, brt_today, 1),
+            (self.PETR, brt_tomorrow, "Compra", 999.0, brt_tomorrow, 1),
+        ])
+        monkeypatch.setattr(
+            "data_sources.cvm._db.vlmo_db_path", lambda: db)
+        _idx_reset()
+        try:
+            r = qe.purchases_window(self.PETR, "2000-01-01")
+            assert r["status"] == "ok"
+            # TODAY-BRT rides — the early-morning exclusion is dead
+            assert [m["Data_Movimentacao"]
+                    for m in r["movements"]] == [brt_today]
+            # the history read answers the same: the newest is
+            # TODAY-BRT, never tomorrow-BRT
+            h = qe.query(company=self.PETR, limit=10)
+            assert [m["Data_Movimentacao"]
+                    for m in h["movements"]] == [brt_today]
         finally:
             _idx_reset()
 

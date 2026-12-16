@@ -1280,14 +1280,23 @@ def test_recurrence_tx_market_price_and_fixed(svc, monkeypatch):
 
 def test_recurrence_public_rows_and_state(svc):
     """The public row answers next_date (BR), day_label, active; state()
-    carries the recurrences list (the Agenda's block)."""
+    carries the recurrences list (the Agenda's block).
+    [v2.2.2.6] THE CALENDAR ANCHOR (the midnight-rollover class): the
+    old fixture hard-pinned start 2026-12-01 → next 2026-12-15, a
+    date that flipped from "today" to "yesterday" as the sandbox
+    clock crossed midnight — the healthy rule then read stalled. The
+    15th now rides NEXT month (always strictly future, day-of-month
+    independent) with the same literal asserts computed from it."""
+    from datetime import date as _d, timedelta as _td
     _, aid = _seed(svc)
+    _first_next = (_d.today().replace(day=1) + _td(days=32))
+    _d15 = _first_next.replace(day=15)
     assert _rec_fund(svc, aid, day_of_month=15,
-                     start_date="2026-12-01")["ok"]
+                     start_date=_first_next.isoformat())["ok"]
     rows = svc.recurrences_public()
     assert len(rows) == 1
-    assert rows[0]["next_date"] == "2026-12-15"
-    assert rows[0]["next_br"] == "15/12/2026"
+    assert rows[0]["next_date"] == _d15.isoformat()
+    assert rows[0]["next_br"] == _d15.strftime("%d/%m/%Y")
     assert rows[0]["day_label"] == "todo dia 15 do mês"
     assert rows[0]["active"] is True
     assert rows[0]["account"] == "Principal"

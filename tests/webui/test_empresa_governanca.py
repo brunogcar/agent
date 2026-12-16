@@ -1685,7 +1685,16 @@ class TestV2222InsiderClusterTwins:
     def test_compra_and_venda_twins(self):
         from datetime import date, timedelta
         svc = self._svc()
-        d0 = date.today() - timedelta(days=5)
+        # [v2.2.2.6] THE CALENDAR ANCHOR (the midnight-rollover class):
+        # the old `today − 5d` spanned a WEEK boundary whenever today
+        # sat late in its week (a Wednesday's −5d lands Friday and the
+        # 4 vendas split 3+1 across two Mondays — the twins test then
+        # read two rows). The fixture anchors LAST week's Monday: the
+        # 3 compras and the 4 vendas each ride ONE week, any weekday
+        # the suite runs on.
+        d0 = (date.today()
+              - timedelta(days=date.today().weekday())
+              - timedelta(days=7))
         movs = [
             {"Data_Movimentacao": (d0 + timedelta(days=i)).isoformat(),
              "Tipo_Movimentacao": "Compra", "Volume": 1000.0 * (i + 1)}
@@ -2070,7 +2079,14 @@ def test_the_zero_volume_cells_wear_no_color():
     """[v2.2.2.5] the user's zero rule ("vol comprado and vol vendido
     when the value is 0 dont color font"): a R$ 0,00 volume reads the
     PLAIN string on every insider surface — the side color rides the
-    VALUE, not the column (_side_vol_cell)."""
+    VALUE, not the column (_side_vol_cell).
+    [v2.2.2.6] the NEGATIVE twin (the user's mensal ask: "vol comprado
+    is value is negative, font red / vol vendido if value is negative
+    font green — its the oposite of the regular rule for this case
+    makes sense, keep current rules as well"): a negative volume
+    INVERTS the side colors — comprado negativo → RED, vendido
+    negativo → GREEN — while the positive rules and the plain zero
+    stay untouched."""
     from webui.services.insiders import _side_vol_cell
     assert _side_vol_cell(0.0, "compra") == "R$ 0,00"
     assert _side_vol_cell(0.0, "venda") == "R$ 0,00"
@@ -2078,6 +2094,11 @@ def test_the_zero_volume_cells_wear_no_color():
         "text": "R$ 10,00", "cls": "val-pos"}
     assert _side_vol_cell(10.0, "venda") == {
         "text": "R$ 10,00", "cls": "val-neg"}
+    # [v2.2.2.6] the inverted negative colors
+    assert _side_vol_cell(-10.0, "compra") == {
+        "text": "R$ -10,00", "cls": "val-neg"}
+    assert _side_vol_cell(-10.0, "venda") == {
+        "text": "R$ -10,00", "cls": "val-pos"}
     assert _side_vol_cell(None, "compra") == "—"
     # the Movimentações rows: a ZERO-volume compra reads plain
     from webui.services.insiders import InsiderService

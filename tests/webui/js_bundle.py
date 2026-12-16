@@ -31,6 +31,15 @@ scope, so the module order IS the semantics.
 same top-level name (a duplicate `function NAME` / `var NAME` /
 `window.NAME =` silently last-wins across the shared scope; the
 execution check below fails at import the moment one appears).
+[v2.2.2.6] THE HONEST PIN (the review's P3: "543 names pinned"
+overstated — the guard scanned for UNIQUENESS but never asserted the
+count, and the regex didn't recognize `async function NAME`). The
+regex covers the async form now, and the UNIQUE count is PINNED
+(`EXPECTED_TOP_NAMES == 543`): a deliberate add/rename must update
+the pin in the same breath — an accidental one fails here, at
+import, before any test reads WEBUI_JS. The two same-module var
+redeclarations (recalcFib · corrSetWindow) are legal JS and stay
+allowed by the home-map check.
 """
 from __future__ import annotations
 
@@ -87,12 +96,14 @@ assert len(_TAG_VERSIONS) == 1 and "" not in _TAG_VERSIONS, (
 # const/let twins are per-script scoped but the codebase keeps them
 # unique too (pinned so a stranger's edit cannot introduce one).
 _TOPNAME_RE = re.compile(
-    r"^(?:function\s+([A-Za-z0-9_$]+)"
+    r"^(?:(?:async\s+)?function\s+([A-Za-z0-9_$]+)"
     r"|var\s+([A-Za-z0-9_$]+)"
     r"|window\.([A-Za-z0-9_$]+)\s*=(?!=)"
     r"|const\s+([A-Za-z0-9_$]+)"
     r"|let\s+([A-Za-z0-9_$]+))",
     re.M)
+# [v2.2.2.6] the async form joins the guard (the review's P3 — a
+# top-level `async function NAME` was invisible to the old regex).
 _NAME_HOME: dict[str, str] = {}
 for _p, _tag in zip(JS_MODULES, _JS_TAGS):
     for _m in _TOPNAME_RE.finditer(
@@ -104,6 +115,18 @@ for _p, _tag in zip(JS_MODULES, _JS_TAGS):
                 f"BOTH {_NAME_HOME[_nm]} and {_p.name} — one shared "
                 f"lexical scope owns one name (last-wins is silent)")
         _NAME_HOME[_nm] = _p.name
+
+# [v2.2.2.6] THE PINNED COUNT — 543 unique top-level names across the
+# nine modules as of this round (the [v2.2.2.5] wording said "pinned"
+# while only uniqueness was checked; the count is the contract now:
+# adding or removing a top-level name is a deliberate act that must
+# touch this pin in the same commit).
+EXPECTED_TOP_NAMES = 543
+assert len(_NAME_HOME) == EXPECTED_TOP_NAMES, (
+    f"the nine modules declare {len(_NAME_HOME)} unique top-level names "
+    f"— the pin says {EXPECTED_TOP_NAMES}. A deliberate add/rename "
+    f"updates EXPECTED_TOP_NAMES in the same commit; an accidental "
+    f"one dies here (import-time, before any test reads WEBUI_JS).")
 
 WEBUI_JS = "".join(
     p.read_text(encoding="utf-8") for p in JS_MODULES)

@@ -1783,6 +1783,14 @@ function initCarteiraPage() {
     if (st.view === 'events') loadEvents();
     if (st.view === 'perf') loadPerf();
     if (st.view === 'alloc') loadAlloc();
+    // [v2.2.2.6] THE MISSING BOOT LOADER: every deep-linked view rides
+    // this list EXCEPT insiders — the v2.2.2.2 view never joined it, so
+    // a direct /conta/{id}/insiders landing (or any reload on that
+    // URL) rendered an EMPTY pane until the user clicked the pill by
+    // hand (switchView owns the loaders; the boot's own first render
+    // never ran one for this view — live-verified: the pane's HTML
+    // stayed "" with zero insiders API calls on the deep link).
+    if (st.view === 'insiders') loadInsiders();
     loadAlertBanner();
     loadNotas();
   }
@@ -4617,7 +4625,15 @@ function initCarteiraPage() {
         // numeric columns' th rides th-num so each label sits over
         // its right-aligned cells — a left th over a right td was the
         // skew the user saw on this table.
-        '<th>Ticker</th><th>Lado</th><th class="th-num">Registros</th>' +
+        // [v2.2.2.6] THE RESIDUE (the user's re-report): th-num alone
+        // right-aligned the label INSIDE a 291px auto column — the
+        // "Registros" text floated far from its 1-digit data (the
+        // surplus width the 100%-stretched table hands the column).
+        // th-pill (width:1% + nowrap, the vocabulary the pill columns
+        // own) shrinks the count column to its own content: the label
+        // sits directly over the count, and the surplus lands on the
+        // wide Volume tail where it belongs.
+        '<th>Ticker</th><th>Lado</th><th class="th-num th-pill">Registros</th>' +
         '<th>Semana</th><th class="th-num">Volume</th>' +
         '</tr></thead><tbody>' +
         rows.map(function(r) {

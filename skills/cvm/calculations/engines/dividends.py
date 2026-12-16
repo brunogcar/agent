@@ -901,6 +901,25 @@ def _merge_ddm(tk: str, events: list[dict],
             if ev.get("type_key") != type_key:
                 continue
             ev_ex = ev.get("ex_date") or ev.get("event_date") or ""
+            # [v2.2.2.6] openai P2 — THE DISTINCT-EVENT GUARD: the com
+            # anchor must never collapse two DIFFERENT DDM declarations.
+            # When the candidate is itself a DDM row (this loop appends
+            # DDM rows onto B3 rows + earlier DDM rows), a pair the two
+            # DDM rows DISAGREE on — ex dates more than 5 days apart, or
+            # both owning pay dates that differ — reads as two distinct
+            # declarations (two installments of one announcement, or
+            # two filings), and this candidate is skipped: the com/
+            # proximity bridges below belong to the B3-vs-DDM twins
+            # (those two sources disagree on dates BY CONVENTION — the
+            # v2.2.2.5 com-pair case; the same-convention rule must not
+            # eat a same-source pair that disagrees with itself).
+            if (ev.get("source") or "b3") == "ddm":
+                if (ex_date and ev_ex
+                        and abs(_days_between(ev_ex, ex_date)) > 5):
+                    continue
+                if (pay_date and ev.get("pay_date")
+                        and ev.get("pay_date") != pay_date):
+                    continue
             near_date = ((ex_date and abs(_days_between(ev_ex, ex_date)) <= 5)
                          or (data_com and ev_ex
                              and abs(_days_between(ev_ex, data_com)) <= 5)

@@ -3758,7 +3758,12 @@ function homeAlertBodyHtml(card, list) {
             valEsc(it.type_label || '') + '</span></span>' +
             '<span class="alert-n">' + valEsc(it.n_br || '—') + '</span>' +
             '<span class="alert-wk" title="' + valEsc(it.due_br || '') +
-              '">' + valEsc(it.week_br || '—') + '</span>' +
+              '">' +
+              // [v2.2.2.6] the compact week rides week_c FIRST (the one
+              // vocabulary the carteira table already owns — dd/mm/aa
+              // display + the tooltip's full date; week_br stays as the
+              // fallback an older payload could still ship)
+              valEsc(it.week_c || it.week_br || '—') + '</span>' +
             '<span class="alert-vol' + volCls + '" title="' +
               valEsc(it.vol_br || '') + '">' +
             valEsc(it.vol_br || '—') + '</span>' +
@@ -3865,7 +3870,11 @@ function homeAlertBodyHtml(card, list) {
         : (items.some(function(x) { return x && x.ex_br && !x.cluster; })
            ? ' home-alert-cols-ex' : '');
       h = '<div class="home-alert-cols' + _sh + '">' + _cols.map(function(c) {
-        return '<span>' + valEsc(c) + '</span>';
+        // [v2.2.2.6] every label carries its own full-text title — the
+        // review's P3: a narrow card can ellipsize the "Data pag." label
+        // away entirely, and an ellipsized label with no tooltip left
+        // the column unidentifiable (the title discloses on hover)
+        return '<span title="' + valEsc(c) + '">' + valEsc(c) + '</span>';
       }).join('') + '</div>' + h;
     }
     if (list && list.extra_br) {

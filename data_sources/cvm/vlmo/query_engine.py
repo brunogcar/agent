@@ -308,11 +308,19 @@ def _movements_window(company: str, since_iso: str,
              /* [v2.2.2.5] THE FUTURE BOUND (the review's date-semantics
                 residue: a future-dated row — a data error at the source
                 — must never cluster as a "newest" week nor out-window
-                the read). date('now') is UTC; the 21h-23h59 BRT window
-                where UTC runs a day AHEAD can admit a next-BRT-day row
-                by one day — the callers' own brazil_now guards close
-                that gap. */
-             AND m.Data_Movimentacao <= date('now')
+                the read).
+                [v2.2.2.6] THE BRASÍLIA DAY (the review's P2, BOTH
+                directions): date('now') is UTC — from 21h00–23h59 BRT
+                it already sits on TOMORROW (a next-BRT-day row was
+                admissible for up to 3 hours a day), and from 00h00–
+                02h59 BRT it still sits on YESTERDAY (a legitimate
+                today-BRT movement was EXCLUDED until 03h00 — the
+                caller-side brazil_now belts could never restore rows
+                the SQL had already dropped). Brazil has had no DST
+                since 2019: date('now','-3 hours') IS the Brasília
+                calendar day at every instant — one expression, every
+                consumer, no caller belt needed. */
+             AND m.Data_Movimentacao <= date('now','-3 hours')
              AND m.Tipo_Movimentacao LIKE ?
              AND NOT EXISTS (
                     SELECT 1 FROM vlmo_movements m2
@@ -320,6 +328,17 @@ def _movements_window(company: str, since_iso: str,
                           = {cnpj_norm_sql("m")}
                       AND m2.Data_Referencia = m.Data_Referencia
                       AND CAST(m2.Versao AS INTEGER) > CAST(m.Versao AS INTEGER)
+                      /* [v2.2.2.6] THE ANTI-JOIN'S OWN BOUND (the
+                         review's P2: the superseding-version test
+                         considered ALL versions — a future-dated
+                         higher-Versao row suppressed the valid older
+                         filing and was then itself dropped by the
+                         outer bound, leaving NEITHER version
+                         visible. The m2 candidate must live in the
+                         SAME accepted date universe as the row it
+                         would supersede.) */
+                      AND m2.Data_Movimentacao
+                          <= date('now','-3 hours')
                  )
            ORDER BY m.Data_Movimentacao DESC""",
             (cnpj, since_iso, f"{tipo_prefix}%"),
@@ -392,14 +411,25 @@ def _query_history(conn, cnpj: str, company: str, limit: int) -> dict:
             WHERE {cnpj_norm_sql("m")} = ?
             /* [v2.2.2.5] THE FUTURE BOUND — a future-dated row must
                never read as the "newest" insider trade (the review's
-               date-semantics residue). */
-            AND m.Data_Movimentacao <= date('now')
+               date-semantics residue).
+               [v2.2.2.6] THE BRASÍLIA DAY — date('now','-3 hours')
+               replaces date('now') (UTC): the bound now means the
+               Brasília calendar day at every instant (the review's
+               P2 in BOTH directions — the 00h00–02h59 BRT exclusion
+               AND the 21h00–23h59 admission). */
+            AND m.Data_Movimentacao <= date('now','-3 hours')
             AND NOT EXISTS (
                     SELECT 1 FROM vlmo_movements m2
                     WHERE {cnpj_norm_sql("m2")}
                           = {cnpj_norm_sql("m")}
                       AND m2.Data_Referencia = m.Data_Referencia
                       AND CAST(m2.Versao AS INTEGER) > CAST(m.Versao AS INTEGER)
+                      /* [v2.2.2.6] the anti-join's own date universe —
+                         a future-dated superseding version suppresses
+                         NOTHING (the review's P2: the pair would
+                         vanish entirely) */
+                      AND m2.Data_Movimentacao
+                          <= date('now','-3 hours')
                  )
          """
     order_sql = """
@@ -614,12 +644,19 @@ def _query_summary(conn, cnpj: str, company: str) -> dict:
              /* [v2.1.11] openai 1.4 — the 24 rows were the 24 months
                 WITH events, which for an infrequently-traded company
                 spanned several YEARS while the KPIs said "24 meses".
-                The window is now the last 24 CALENDAR months. */
-             AND Data_Movimentacao >= date('now', 'start of month', '-23 months')
+                The window is now the last 24 CALENDAR months.
+                [v2.2.2.6] the month window rides the Brasília day
+                too (the -3 hours convention the bounds above own; a
+                UTC month edge could shave a legitimate first-of-
+                month BRT row off the window). */
+             AND Data_Movimentacao >= date('now','-3 hours',
+                            'start of month', '-23 months')
              /* [v2.2.2.5] THE FUTURE BOUND — a future-dated row must
                 never land as a future month bucket on the Mensal
-                table (the review's date-semantics residue). */
-             AND Data_Movimentacao <= date('now')
+                table (the review's date-semantics residue).
+                [v2.2.2.6] THE BRASÍLIA DAY — the same -3 hours
+                convention (the review's P2, both directions). */
+             AND Data_Movimentacao <= date('now','-3 hours')
            GROUP BY substr(Data_Movimentacao, 1, 7)
            ORDER BY month DESC
            LIMIT 24""",

@@ -29,7 +29,7 @@
 name = "agent-webui"
 description = "The Brazilian Financial Data WebUI (the agent repo's webui package, seed of the standalone)"
 requires-python = ">=3.10"
-version = "2.2.2.5"
+version = "2.2.2.6"
 
 dependencies = [
     # the measured moving-tree set (frozen at v2.2.2.3 — the
